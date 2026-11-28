@@ -3359,7 +3359,7 @@ fixed_panel_grob <- function(p, panel_w_mm, panel_h_mm, wrap_legend = TRUE) {
   for (k in 2:16) {
     g2 <- tryCatch(fixed_panel_grob_once(legend_with_rows(p, k, ov$row), panel_w_mm, panel_h_mm), error = function(e) NULL)
     if (is.null(g2)) break
-    best <- g2
+    best <- g2; attr(best, "kc_legend_wrap") <- list(k = k, row = ov$row)   # v2.29.1: so the standalone key can be laid out the same
     if (is.null(tryCatch(legend_overflow(g2), error = function(e) NULL))) break
   }
   best
@@ -8391,28 +8391,50 @@ COLOUR_WORD_RGB <- list(black = c(0, 0, 0), white = c(255, 255, 255), grey = c(1
                         # v2.26.1: four more words for the colours past the eighth sample (none is nearer an earlier palette colour)
                         navy = c(0, 0, 128), olive = c(128, 128, 0), maroon = c(128, 0, 0), magenta = c(255, 0, 255),
                         crimson = c(220, 20, 60))   # v2.28.3: #CC0066-like colours were called "red"
+# v2.29.1 (audit gap 9): the nearest word by RGB distance is wrong for pale and for grey swatches (the app's own Grayscale
+# palette read "pink" and "white", its Blues "white", "pink" and "grey"). A swatch with no colour in it is black / grey /
+# white by its lightness; a coloured swatch whose nearest word is a grey word, or a word of quite another hue, takes the
+# word of its own hue (the dark words navy / olive / maroon / brown are never chosen that way).
+COLOUR_WORD_GREYS <- c("black", "white", "grey")
 colour_word <- function(hex) {
   ref <- do.call(rbind, COLOUR_WORD_RGB)
+  hue_of <- function(m) as.numeric(grDevices::rgb2hsv(m[1], m[2], m[3])["h", 1]) * 360
+  ref_hue <- apply(ref, 1, hue_of)
+  by_hue <- setdiff(rownames(ref), c(COLOUR_WORD_GREYS, "navy", "olive", "maroon", "brown"))
+  hue_gap <- function(a, b) { d <- abs(a - b); pmin(d, 360 - d) }
   vapply(as.character(hex), function(h) {
     rgb <- if (is.na(h) || !nzchar(h)) NULL else tryCatch(grDevices::col2rgb(h)[, 1], error = function(e) NULL)
     if (is.null(rgb)) return(NA_character_)
-    rownames(ref)[which.min(rowSums(sweep(ref, 2, rgb)^2))]
+    w <- rownames(ref)[which.min(rowSums(sweep(ref, 2, rgb)^2))]
+    spread <- max(rgb) - min(rgb)
+    if (spread <= 16) return(if (max(rgb) <= 40) "black" else if (min(rgb) >= 245) "white" else "grey")
+    sat <- as.numeric(grDevices::rgb2hsv(rgb[1], rgb[2], rgb[3])["s", 1]); hue <- hue_of(rgb)
+    if (spread >= 30 && sat >= 0.12 && (w %in% COLOUR_WORD_GREYS || hue_gap(hue, ref_hue[[w]]) > 90))
+      return(by_hue[which.min(hue_gap(hue, ref_hue[by_hue]))])
+    w
   }, "", USE.NAMES = FALSE)
 }
-# v2.23.6: the words for a SET of colours. When two different colours share a word ("#0072B2" and "#56B4E9" are both
-# "blue"), the darker one becomes "dark blue" and the lighter one "light blue" (three or more: the darkest and the lightest
-# are qualified, the middle keeps the plain word). Identical colours keep identical words; a single colour is colour_word().
+# v2.23.6: the words for a SET of colours. When different colours share a word ("#0072B2" and "#56B4E9" are both "blue")
+# they are told apart by lightness: two = dark / light; three = dark, the plain word, light. v2.29.1: four = dark,
+# medium-dark, medium-light, light; five = very dark, dark, the plain word, light, very light; six or more carry their
+# hex code ("blue #377EB8"), so no two different colours ever get the same words. The same colour drawn opaque and
+# translucent (a Compare overlay "by transparency") is the plain word and "faded ...". Identical colours keep identical
+# words; a single colour is colour_word().
 colour_words <- function(hex) {
   hex <- as.character(hex); w <- colour_word(hex)
-  lum <- vapply(hex, function(h) { rgb <- if (is.na(h) || !nzchar(h)) NULL else tryCatch(grDevices::col2rgb(h)[, 1], error = function(e) NULL)
-                                   if (is.null(rgb)) NA_real_ else sum(c(0.2126, 0.7152, 0.0722) * rgb) }, 0, USE.NAMES = FALSE)
+  rgba <- lapply(hex, function(h) if (is.na(h) || !nzchar(h)) NULL else tryCatch(grDevices::col2rgb(h, alpha = TRUE)[, 1], error = function(e) NULL))
+  lum <- vapply(rgba, function(v) if (is.null(v)) NA_real_ else { a <- v[4] / 255; sum(c(0.2126, 0.7152, 0.0722) * (a * v[1:3] + (1 - a) * 255)) }, 0)
+  key <- vapply(rgba, function(v) if (is.null(v)) NA_character_ else paste(v, collapse = ","), "")          # one colour = one RGBA
+  rgb3 <- vapply(rgba, function(v) if (is.null(v)) NA_character_ else paste(v[1:3], collapse = ","), "")
+  ladder <- list(c("dark", "light"), c("dark", "", "light"), c("dark", "medium-dark", "medium-light", "light"), c("very dark", "dark", "", "light", "very light"))
   for (word in unique(w[!is.na(w)])) {
-    idx <- which(w == word); cols <- toupper(hex[idx]); u <- unique(cols[!is.na(lum[idx])])
+    idx <- which(w == word & !is.na(lum)); u <- unique(key[idx])
     if (length(u) < 2L) next
-    ul <- vapply(u, function(c0) lum[idx][match(c0, cols)], 0); o <- order(ul)
-    dark <- u[o[1]]; light <- u[o[length(o)]]
-    w[idx[cols == dark]]  <- paste("dark", word)
-    w[idx[cols == light]] <- paste("light", word)
+    ul <- vapply(u, function(k) lum[idx][match(k, key[idx])], 0); o <- order(ul); u <- u[o]
+    q <- if (length(unique(rgb3[idx])) == 1L && length(u) == 2L) c("", "faded")                     # the same colour, one of them translucent
+         else if (length(u) <= 5L) ladder[[length(u) - 1L]] else NULL
+    for (j in seq_along(u)) { hit <- idx[key[idx] == u[j]]
+      w[hit] <- if (is.null(q)) paste(word, toupper(substr(hex[hit], 1L, 7L))) else trimws(paste(q[j], word)) }
   }
   w
 }
@@ -9191,7 +9213,14 @@ apply_panel_cfg <- function(pg, cfg, subscripts = TRUE) {
   if (tru(cfg$hide_errors)) pg <- drop(function(l) inherits(l$geom, c("GeomErrorbar", "GeomRibbon", "GeomLinerange", "GeomPointrange", "GeomCrossbar")) || rep_layer(l))
   if (tru(cfg$hide_points)) pg <- drop(function(l) (inherits(l$geom, "GeomPoint") && !rep_layer(l) && "shape" %in% names(l$mapping)) ||
                                           inherits(l$geom, "GeomKcCapPastMarker"))   # v2.28.1: no marker, nothing to reach past
-  if (tru(cfg$hide_lines))  pg <- drop(function(l) inherits(l$geom, "GeomLine") && !rep_layer(l))
+  if (tru(cfg$hide_lines)) {
+    pg <- drop(function(l) inherits(l$geom, "GeomLine") && !rep_layer(l))
+    # v2.29.1 (audit gap 8): the error bars' key glyph is a line; with this panel's lines hidden and its markers drawn, the
+    # panel's legend showed a line through each marker. The bar layers of THIS panel's copy give no glyph (a layer is
+    # shared by reference: a child object is changed, never the layer itself).
+    if (any(vapply(pg$layers, function(l) inherits(l$geom, "GeomPoint") && !rep_layer(l) && "shape" %in% names(l$mapping), NA)))
+      pg$layers <- lapply(pg$layers, function(l) if (inherits(l$geom, c("GeomErrorbar", "GeomLinerange")) && !isFALSE(l$show.legend)) ggplot2::ggproto(NULL, l, show.legend = FALSE) else l)
+  }
   s1 <- function(v) { v <- as.character(if (is.null(v)) "" else v)[1]; if (is.na(v)) "" else trimws(v) }
   n1 <- function(v) { v <- suppressWarnings(as.numeric(if (is.null(v)) NA else v)[1]); if (length(v) == 1L && is.finite(v)) v else NA_real_ }
   if (nzchar(s1(cfg$title))) pg <- pg + ggplot2::labs(title = text_label(s1(cfg$title)))
@@ -12318,9 +12347,10 @@ ui <- fluidPage(lang = "en",
               fluidRow(
                 column(4, selectInput("s22_qq_metric", "Q-Q plot of:", choices = setNames(names(ANALYSIS_METRIC_LABELS), ANALYSIS_METRIC_LABELS),
                                       selected = APP_DEFAULTS$s22_qq_metric)),
-                column(8, br(), downloadButton("downloadQQFigure", "Q-Q figure"),
+                column(8, br(), downloadButton("downloadQQFigure", "Q-Q figure"), downloadButton("downloadQQLegendKey", "Q-Q legend key"),   # v2.29.1: the legend-key rule here too
                        downloadButton("downloadNormalityCSV", "Normality (CSV)"), downloadButton("downloadVarianceCSV", "Variance tests (CSV)"))),
-              uiOutput("s22_qq_container"))),
+              uiOutput("s22_qq_container"),
+              div(class = "kc-key-tools", uiOutput("s22_qq_legend_text")))),
           tags$details(class = "stats-section",
             tags$summary(tags$b("Post-hoc comparison (method)")),
             div(class = "panel-section",
@@ -12490,7 +12520,8 @@ ui <- fluidPage(lang = "en",
           downloadButton("downloadFitExtCSV", "Fit statistics (CSV)"),
           h5("Residuals of the best model", style = "margin-top:14px;"),
           uiOutput("fit_resid_container"),
-          downloadButton("downloadFitResidFigure", "Residual figure"),
+          downloadButton("downloadFitResidFigure", "Residual figure"), downloadButton("downloadFitResidLegendKey", "Residual figure legend key"),   # v2.29.1
+          div(class = "kc-key-tools", uiOutput("fit_resid_legend_text")),
           h4("Lysis models (decay after the peak)", style = "margin-top:22px;"),
           div(class = "analysis-controls",
             fluidRow(
@@ -16048,7 +16079,10 @@ server <- function(input, output, session) {
       }
       rp_all
     }
-    kg <- if (isTRUE(input$hide_lines)) list(key_glyph = "point") else list()    # v2.22: with the lines hidden the key is a point
+    # v2.22: with the lines hidden the key is a point. v2.29.1 (audit gap 8): that point was drawn UNDER the sample's marker
+    # in the key (a disc behind every triangle and diamond). With markers drawn, the marker alone is the key; the error
+    # bars give no glyph. Only a figure of bars alone (no markers, no lines) keeps the point.
+    kg <- if (!isTRUE(input$hide_lines)) list() else if (isTRUE(input$show_points)) list(show.legend = FALSE) else list(key_glyph = "point")
     if (sel1("error_type", APP_DEFAULTS$error_type) != "none" && dm0 %in% c("bars", "shadow", "combo")) {
       ec     <- switch(sel1("error_type", APP_DEFAULTS$error_type), sd="sd_value", sem="sem_value", ci95="ci95_value", "sd_value")
       em     <- nin("error_multiplier")
@@ -17330,6 +17364,22 @@ server <- function(input, output, session) {
   # legend_key_grob() / write_legend_key() do the work; each figure tab has a thin download handler of the same two
   # helpers. A figure with no legend of its own (the metric summary, the time-to-threshold bars ...) gets a key made
   # from what it draws (v2.29.0, figure_key_entries(); it used to get the main figure's key, which was not the same).
+  # v2.29.1 (audit gap 7): a legend at the top / bottom (or a tall one at the side) that does not fit the fixed-size figure
+  # is re-wrapped into rows (columns) when the figure is built, read row by row. The key was cut from the plot BEFORE that,
+  # so 12 samples were 4 x 3 on the figure and 3 x 4, read by column, in the key. The plot is wrapped as its figure is.
+  # Only where the figure is the fixed-size one (kind = its panel kind); a figure drawn at a typed size keeps ggplot's
+  # own layout, and so does its key.
+  legend_as_on_figure <- function(p, kind = "main") {
+    if (!inherits(p, "ggplot") || !fixed_mode() || is_placeholder_plot(p)) return(p)
+    pos <- tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], error = function(e) "inside")
+    if (!isTRUE(pos %in% c("top", "bottom", "left", "right"))) return(p)
+    w <- tryCatch({ d <- panel_dims_mm(kind); if (identical(kind, "compare")) d[1] <- d[1] * compare_panel_count(p)
+                    attr(fixed_panel_grob(p, d[1], d[2]), "kc_legend_wrap") }, error = function(e) NULL)
+    if (is.null(w)) return(p)
+    q <- legend_with_rows(p, w$k, w$row); at <- attributes(p)
+    for (nm in setdiff(names(at), names(attributes(q)))) attr(q, nm) <- at[[nm]]
+    q
+  }
   legend_key_for <- function(p) {
     if (inherits(p, "gtable") && !is.null(attr(p, "width_in"))) return(p)   # v2.26.0: already a key (main_legend_key)
     k <- tryCatch(legend_key_grob(p), error = function(e) NULL)
@@ -17449,7 +17499,11 @@ server <- function(input, output, session) {
   main_legend_key <- function() {
     if (panel_legend_mode()) {
       sm <- sel_samples(); pm <- panel_membership_now(sm, resolve_aesthetics(sm))
-      if (!is.null(pm) && any(vapply(pm$levels, function(g) length(panel_smp_get(g, sm)) > 0L, NA))) {
+      # v2.29.1 (audit gap 8): also when a panel hides its points, lines or bars, or has a legend title of its own (the key
+      # showed markers and lines that panel does not draw)
+      own_legend <- function(g) { cf <- panel_cfg_get(g); yes <- function(v) isTRUE(v) || identical(toupper(as.character(v)[1]), "TRUE")
+        length(panel_smp_get(g, sm)) > 0L || yes(cf$hide_points) || yes(cf$hide_lines) || yes(cf$hide_errors) || nzchar(trimws(as.character(cf$legend_title %||% "")[1])) }
+      if (!is.null(pm) && any(vapply(pm$levels, own_legend, NA))) {
         pl <- main_group_plots(min_panels = 2L); lv <- sub("^main_by_group:", "", names(pl))
         let <- sel1("facet_letters", "none")
         L <- if (let %in% FACET_LETTER_STYLES) panel_letter(match(lv, pm$levels), let, input$panel_label) else rep("", length(lv))
@@ -17458,7 +17512,7 @@ server <- function(input, output, session) {
         if (!is.null(k)) return(k)
       }
     }
-    legend_key_for(generate_plot())
+    legend_key_for(legend_as_on_figure(generate_plot(), "main"))
   }
   legend_key_main <- reactive({
     plot_inputs_debounced(); req(rv$data, sel_samples())
@@ -17510,9 +17564,9 @@ server <- function(input, output, session) {
     })
   output$downloadAnalysisLegendKey <- legend_key_download(function() sel1("analysis_type", "figure"),
                                                           function() generate_analysis_plot(sel1("analysis_type", "metric_summary")))
-  output$downloadFitLegendKey      <- legend_key_download(function() "fit", function() generate_analysis_plot("fit_overlay"))
+  output$downloadFitLegendKey      <- legend_key_download(function() "fit", function() legend_as_on_figure(generate_analysis_plot("fit_overlay"), "fit_overlay"))
   output$downloadComposeLegendKey  <- legend_key_download(function() "compose", function() compose_legend_key() %||% legend_key_for(generate_plot()))   # v2.29.0: the composed panels' own keys
-  output$downloadCompareLegendKey  <- legend_key_download(function() "compare", function() { req(rv_cmp$ds); generate_compare_plot() })
+  output$downloadCompareLegendKey  <- legend_key_download(function() "compare", function() { req(rv_cmp$ds); legend_as_on_figure(generate_compare_plot(), "compare") })
 
   # ── Analysis figures (v2.11) ─────────────────────────────────────────────────
   # v2.12.4: lysis-onset threshold as a fraction (input is a percentage; default 5 %)
@@ -19560,7 +19614,7 @@ server <- function(input, output, session) {
   s22_note <- function(...) { x <- c(...); x <- x[!is.na(x) & nzchar(x)]; if (length(x)) div(lapply(x, function(n) div(class = "stats-note", n))) }
   s22_posthoc_method <- function() s22_choice(input$posthoc_method, unname(S22_POSTHOC_CHOICES), "holm_welch")
   # a figure with its own fixed-panel preview, size and download (the same path as the other analysis figures)
-  s22_figure_shell <- function(raw_build, kind, container_id, img_id, plot_id, download_id, stem) {
+  s22_figure_shell <- function(raw_build, kind, container_id, img_id, plot_id, download_id, stem, key_id = NULL, text_id = NULL) {
     build <- function() {
       req(rv$data, sel_samples())
       tryCatch(raw_build(), error = function(e) {
@@ -19587,6 +19641,10 @@ server <- function(input, output, session) {
         if (identical(fmt, "tiff")) args$compression <- "lzw"
         do.call(ggsave, args)
       })
+    # v2.29.1 (audit): these figures had a download and no key. The key is cut from the figure's own legend (laid out as on
+    # the figure), and the text starter is read from it; both figures always carry their legend, so there is no switch.
+    if (!is.null(key_id))  output[[key_id]]  <- legend_key_download(function() stem, function() legend_as_on_figure(build(), kind))
+    if (!is.null(text_id)) output[[text_id]] <- renderUI({ req(rv$data, sel_samples()); key_text_ui(build()) })
     list(build = build, obj = obj, size = size)
   }
   # the figure's shared closing: journal theme layers, no clipping (as build_analysis_plot)
@@ -19678,7 +19736,7 @@ server <- function(input, output, session) {
       labs(x = "Theoretical normal quantile", y = axis_y_label(paste0("Residual: ", metric_axis_label(m, tunit = time_unit_from_label(xlab_now()), ylab = input$y_axis_label %||% "OD"))))
     s22_finish_figure(p, xy = list(x = d$theoretical, y = d$residual, g = d$sample))
   }
-  s22_qq_fig <- s22_figure_shell(s22_qq_build, "qq", "s22_qq_container", "s22_qq_img", "s22_qq_plot", "downloadQQFigure", "qq_plot")
+  s22_qq_fig <- s22_figure_shell(s22_qq_build, "qq", "s22_qq_container", "s22_qq_img", "s22_qq_plot", "downloadQQFigure", "qq_plot", key_id = "downloadQQLegendKey", text_id = "s22_qq_legend_text")
 
   # ── Post-hoc comparison (method) ─────────────────────────────────────────────────────────────────────────────────────
   s22_posthoc_current <- reactive({
@@ -19890,7 +19948,7 @@ server <- function(input, output, session) {
       labs(x = input$x_axis_label, y = if (isTRUE(fs$log)) "Residual (ln OD/OD0)" else "Residual (OD change)")
     s22_finish_figure(p, xy = list(x = rf$t, y = rf$residual, g = rf$variable))
   }
-  s22_resid_fig <- s22_figure_shell(fit_resid_build, "fit_residuals", "fit_resid_container", "fit_resid_img", "fit_resid_plot", "downloadFitResidFigure", "fit_residuals")
+  s22_resid_fig <- s22_figure_shell(fit_resid_build, "fit_residuals", "fit_resid_container", "fit_resid_img", "fit_resid_plot", "downloadFitResidFigure", "fit_residuals", key_id = "downloadFitResidLegendKey", text_id = "fit_resid_legend_text")
 
   # ── Lysis models ─────────────────────────────────────────────────────────────────────────────────────────────────────
   lysis_current <- reactive({
@@ -20604,7 +20662,8 @@ server <- function(input, output, session) {
       attempt <- function(label, expr) tryCatch(expr, error = function(e)
         skipped <<- c(skipped, paste0(label, ": ", friendly_error_message(e))))
       # v2.28.3: every figure's own legend key next to it (legend_key_<stem>.svg / .png), per the legend-key rule
-      key_pair <- function(p, stem) {
+      key_pair <- function(p, stem, kind = NULL) {
+        if (!is.null(kind)) p <- tryCatch(legend_as_on_figure(p, kind), error = function(e) p)   # v2.29.1: wrapped as its figure is
         k <- tryCatch(legend_key_for(p), error = function(e) NULL)   # v2.29.0: a figure with no legend of its own gets its key too
         if (!is.null(k)) for (fmt in c("svg", "png"))
           write_legend_key(k, file.path(dir, paste0("legend_key_", stem, ".", fmt)), fmt, export_dpi_for(fmt, attr(k, "width_in"), attr(k, "height_in")))
@@ -20620,7 +20679,7 @@ server <- function(input, output, session) {
             if (fixed_mode()) { g <- fixed_figure(p, ty); sz <- size_from_grob(g, ty); obj <- g }
             else { sz <- export_size_in(); obj <- p }
             write_pair(obj, analysis_file_stem(ty, if (fixed_mode()) sz), sz[1], sz[2])
-            key_pair(p, analysis_file_stem(ty, if (fixed_mode()) sz))
+            key_pair(p, analysis_file_stem(ty, if (fixed_mode()) sz), kind = ty)
           }
         })
       }
@@ -20629,7 +20688,7 @@ server <- function(input, output, session) {
         if (is_placeholder_plot(p)) skipped <- c(skipped, paste0("Compare figure: ", placeholder_reason(p)))
         else if (fixed_mode()) { g <- compare_fixed_info(); sz <- size_from_grob(g, "compare"); write_pair(g, compare_file_stem(), sz[1], sz[2]) }   # v2.28.3: as drawn
         else { sz <- export_size_in(); write_pair(compare_plot_obj(), compare_file_stem(), sz[1], sz[2]) }
-        if (!is_placeholder_plot(p)) key_pair(p, compare_file_stem())
+        if (!is_placeholder_plot(p)) key_pair(p, compare_file_stem(), kind = "compare")
       })
       if (has_patchwork) attempt("Composed figure", {
         comp <- compose_info()
@@ -21717,7 +21776,8 @@ server <- function(input, output, session) {
     sz_custom <- if (!is.null(size_mm)) size_mm / 25.4 else NULL
     # one figure: p = the ggplot, kind = its panel kind, stem = the file stem
     # v2.28.3: with "Legend key" ticked, every exported figure gets its own key (legend_key_<stem>.<fmt>), not only the main one
-    key_for <- function(p, stem) if ("legend_key" %in% as.character(outputs)) {
+    key_for <- function(p, stem, kind = NULL) if ("legend_key" %in% as.character(outputs)) {
+      if (!is.null(kind)) p <- tryCatch(legend_as_on_figure(p, kind), error = function(e) p)   # v2.29.1: wrapped as its fixed-size figure is (a typed size keeps ggplot's own layout, figure and key alike)
       k <- tryCatch(legend_key_for(p), error = function(e) NULL)   # v2.29.0: a figure with no legend of its own gets its key too
       if (!is.null(k)) { f <- file.path(dir, paste0("legend_key_", stem, ".", fmt)); write_legend_key(k, f, fmt, dpi); written <<- c(written, basename(f)) }
     }
@@ -21725,7 +21785,7 @@ server <- function(input, output, session) {
       if (is_placeholder_plot(p)) return(skip(label, placeholder_reason(p)))
       # v2.29.0 (audit gap 10): the key file is named after ITS figure's file (it carried the main figure's size tag)
       if (!is.null(sz_custom)) { key_for(p, stem_fun(sz_custom)); return(put(p, stem_fun(sz_custom), sz_custom[1], sz_custom[2])) }
-      if (fixed_mode()) { g <- fixed_figure(p, kind); s <- size_from_grob(g, kind); key_for(p, stem_fun(s)); return(put(g, stem_fun(s), s[1], s[2])) }
+      if (fixed_mode()) { g <- fixed_figure(p, kind); s <- size_from_grob(g, kind); key_for(p, stem_fun(s), kind = kind); return(put(g, stem_fun(s), s[1], s[2])) }
       key_for(p, stem_fun(NULL))
       s <- export_size_in(); put(p, stem_fun(NULL), s[1], s[2])
     }
