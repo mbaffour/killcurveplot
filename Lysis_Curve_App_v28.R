@@ -16791,8 +16791,9 @@ server <- function(input, output, session) {
     }
     c(w, h)
   }
-  fixed_figure <- function(p, kind = "main") {
-    d <- panel_dims_mm(kind)
+  # v2.29.3: dims = the panel size to use instead of the kind's own (Compose: every panel the size of the main figure's)
+  fixed_figure <- function(p, kind = "main", dims = NULL) {
+    d <- if (is.numeric(dims) && length(dims) == 2L && all(is.finite(dims))) dims else panel_dims_mm(kind)
     if (identical(kind, "compare")) d[1] <- d[1] * compare_panel_count(p)   # v2.22: a facet compare figure keeps the panel size per panel
     fit <- attr(p, "kc_panel_fit")
     if (!is.null(fit) && is.finite(fit[["width"]])) {     # v2.26.0: panels sized so the figure is the journal width
@@ -17727,6 +17728,7 @@ server <- function(input, output, session) {
     fig_notes <- character(0)   # v2.21: lines shown under the figure's controls (attr "figure_note"), never on the artwork
     leg_xy <- NULL     # plotted x/y of this figure, for legend_position "inside-auto"
     leg_log_y <- FALSE
+    od_key <- NULL     # v2.29.3: the bars of the OD-at-chosen-times figure (is a corner free for its key?)
     ehw    <- error_half_width()
     eb_col <- sel1("error_bar_color", "sample")
     samps  <- sel_samples()
@@ -18393,6 +18395,19 @@ server <- function(input, output, session) {
         base <- if (logy) 10^floor(log10(min(c(x$value, summ$lo), na.rm = TRUE) / 1.2)) else 0
         pjit <- position_jitter(width = slot * 0.15, height = 0, seed = 1)
         sg   <- summ[is.finite(summ$lo) & is.finite(summ$hi), , drop = FALSE]
+        # v2.29.3: as a panel of a composed figure its key goes inside when a corner is free of bars (or dots): every
+        # bar as a column of points from its base to its whisker top, against the axes as they are drawn
+        od_key <- tryCatch({
+          tr <- function(v) if (logy) log10(v) else v; inv <- function(v) if (logy) 10^v else v
+          top <- ifelse(is.finite(summ$hi), pmax(summ$hi, summ$mean), summ$mean)
+          lo  <- if (sty == "bar") rep(base, nrow(summ)) else ifelse(is.finite(summ$lo), summ$lo, summ$mean)
+          col <- do.call(rbind, lapply(seq_len(nrow(summ)), function(i) {
+            yy <- inv(seq(tr(lo[i]), tr(top[i]), length.out = 12))
+            data.frame(x = rep(summ$xpos[i] + c(-hw, 0, hw), each = length(yy)), y = rep(yy, 3)) }))
+          y_hi <- max(c(top, x$value), na.rm = TRUE); y_lo <- if (sty == "bar") base else min(c(lo, x$value), na.rm = TRUE)
+          list(x = c(col$x, x$xpos), y = c(col$y, x$value), xrange = c(0.5, length(tms) + 0.5), log_y = logy, n = K,
+               yrange = if (logy) c(y_lo, y_hi) else if (sty == "bar") c(0, y_hi * 1.08) else c(y_lo, y_hi))
+        }, error = function(e) NULL)
         g <- ggplot()
         if (sty == "bar")
           g <- g + geom_rect(data = summ, aes(xmin = xpos - hw, xmax = xpos + hw, ymin = base, ymax = mean, fill = sample),
@@ -18611,6 +18626,35 @@ server <- function(input, output, session) {
       stop("Unknown analysis figure type"))
     p <- p + figure_theme_layers(xy = leg_xy, n_entries = length(samps), log_y = leg_log_y,
                                  label_chars = max(nchar(unname(labs_v)), 1))
+    # v2.29.3 (the multi-panel agreement, legends inside their panels). OD at chosen times keeps its key outside because
+    # its bars fill the panel. As a panel of a composed figure the key goes inside when a corner is free of bars (the
+    # corner box a key of this many entries takes holds none), or where the legend setting names a corner; with bars
+    # in every corner it stays beside the panel, since a key over the data is worse than a key beside it. The landmark
+    # and phase figures (a second block of entries: 10 and more with four samples, which covers the curves in any
+    # corner) and the two heatmaps (a colour bar) keep theirs beside the panel; the panels line up either way.
+    key_inside_panel <- FALSE
+    if (identical(type, "od_at_times") && isTRUE(panel_ctx$inside) && !is.null(od_key) &&
+        identical(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], "inside")) {
+      if (identical(sel1("legend_position", "right"), "inside-auto")) {
+        # the axes as they are drawn (the built figure's own ranges), and the room the key takes as fractions of the
+        # panel: measured on the key itself where the panel size is known (the journal standard), else the estimate
+        # the other figures use
+        bld <- tryCatch(kc_with_measure_device({ b0 <- ggplot2::ggplot_build(p + theme(legend.position = "right")); list(b = b0, g = ggplot2::ggplot_gtable(b0)) }),
+                        error = function(e) NULL)
+        pp <- tryCatch(bld$b$layout$panel_params[[1]], error = function(e) NULL)
+        xr <- if (length(pp$x.range) == 2L && all(is.finite(pp$x.range))) pp$x.range else od_key$xrange
+        yr <- if (length(pp$y.range) == 2L && all(is.finite(pp$y.range))) (if (isTRUE(od_key$log_y)) 10^pp$y.range else pp$y.range) else od_key$yrange
+        box <- tryCatch({
+          if (!fixed_mode() || is.null(bld)) stop("no fixed panel")
+          gb <- bld$g$grobs[[which(bld$g$layout$name == "guide-box-right")[1]]]
+          mm <- kc_with_measure_device(c(grid::convertWidth(sum(gb$widths), "mm", valueOnly = TRUE), grid::convertHeight(sum(gb$heights), "mm", valueOnly = TRUE)))
+          bx <- mm / panel_dims_mm("main") + 0.03      # 2 % from the corner, 1 % clear of the bars
+          if (length(bx) == 2L && all(is.finite(bx)) && all(bx > 0.03)) pmin(bx, 0.95) else stop("not measured")
+        }, error = function(e) inside_legend_box(od_key$n, max(nchar(unname(labs_v)), 1)))
+        cnt <- tryCatch(legend_corner_counts(od_key$x, od_key$y, od_key$log_y, box = box, yrange = yr, xrange = xr), error = function(e) NULL)
+        if (!is.null(cnt) && min(cnt) == 0) { p <- p + inside_legend_theme(names(cnt)[which.min(cnt)]); key_inside_panel <- TRUE }
+      } else key_inside_panel <- TRUE
+    }
     if (type == "metric_summary") { # facet strips: axis-title size, no grey box (theme default is 0.8 x base)
       p <- p + theme(strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
@@ -18633,7 +18677,7 @@ server <- function(input, output, session) {
       p <- p + theme(legend.position = "none",
                      strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
-    if (type == "od_at_times")         # v2.21: bars fill the panel, so the key sits outside
+    if (type == "od_at_times" && !key_inside_panel)   # v2.21: bars fill the panel, so the key sits outside (v2.29.3: unless a corner of a composed panel is free)
       p <- p + theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA))
     if (isTRUE(input$custom_aspect_ratio)) p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
     p <- p + (if (identical(type, "metric_summary") && isTRUE(input$metric_horizontal)) coord_flip(clip = "off") else coord_cartesian(clip = "off")) +
@@ -18810,9 +18854,12 @@ server <- function(input, output, session) {
     h_mm    <- max(rows, 1L) * num_or(input$compose_panel_height_mm, 60, 20, 250)
     fig <- if (n >= 1 && fixed_mode()) {
       # v2.15: every panel keeps its fixed panel size; the grid is as wide / tall as its cells need
+      # v2.29.3: and that size is one size, the main figure's panel (the phenotype heatmap's height followed its rows
+      # and a single large metric panel was 1.5 x: on their own they still are, composed they match the other panels)
+      pd_one <- panel_dims_mm("main")
       items <- lapply(names(plots), function(nm) { p0 <- plots[[nm]]; ml <- attr(p0, "matrix_legend"); p0 <- p0 + labs(tag = NULL)
                                                    if (!is.null(ml)) attr(p0, "matrix_legend") <- ml   # v2.26.1: kept through + labs()
-                                                   fixed_figure(p0, sub(":.*$", "", nm)) })
+                                                   fixed_figure(p0, sub(":.*$", "", nm), dims = pd_one) })
       g <- compose_fixed_figure(items, ncol = ncol, tag_size = nin("compose_tag_size", 8),
                                 font = sel1("font_family", "Arial"), tag_case = input$compose_tag_case %||% "a",
                                 tags_on = isTRUE(input$compose_tags %||% TRUE))
