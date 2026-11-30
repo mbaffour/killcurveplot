@@ -283,8 +283,17 @@ Open the **Legend text** tab:
   Each key and each text starter is read from the figure it belongs to (v2.29.0): a figure with no legend of its own,
   such as the metric summary, gets a key of the samples it draws with the symbol it draws them with; the Compose key is
   the composed panels' keys, one under each panel's letter; Compare side by side lists each file's samples under that
-  file's name. (For figures with no legend of their own the key is a download only: the samples are already named on
-  the figure's axis.)
+  file's name.
+* **Figures that name their samples on the axis** (metric summary, AUC, time to threshold, per-time comparison) carry no
+  key by default. For these figures *Place the key on the figure* is their own switch: tick it and the key is drawn inside
+  the panel (v2.29.1). The downloaded key is that same legend either way. The replicate small multiples name each sample
+  on its panel and keep a download-only key.
+* **Many samples, legend at the bottom or top**: the figure wraps the legend into rows to fit; the downloaded key is laid
+  out the same way (v2.29.1).
+* **Legend text words**: colours that would share a word are told apart (*dark blue*, *medium-dark blue* ...), and beyond
+  five of one word each carries its hex code.
+* The Q-Q figure (Statistics) and the residual figure (Curve fitting) have their own *legend key* button and text starter.
+  A report (HTML, PDF) shows the legend key under the figure legend when the figure itself carries no legend.
 * **Download colour map (CSV)**: the colours as drawn (`"Sample","Hex","Colour_Name"`). **Load colour map** (Save / Load
   Settings) reads it back, so the same strain keeps the same colour across figures and projects.
 
