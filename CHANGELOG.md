@@ -1,5 +1,36 @@
 # Changelog
 
+## v2.29.3 — 2026-11-30
+
+**The panels of a multi-panel figure line up (the panel-alignment items left by the audit).**
+- **Rows share their top edge and columns their left edge**, whatever one panel has in front of its plotting area. It
+  used to take one panel with its legend on top or on the left, a title of its own, wider tick labels or facet strips
+  for that panel's plotting area to sit lower or further right than its neighbours' (split lysis curve with *A legend
+  in each panel*, Compose, Compare side by side). The neighbours of that row or column now move with it, so the
+  plotting areas stay in line; every panel keeps its 65 x 65 mm. The alignment is worked out on the device that draws,
+  so it is exact in SVG, PDF and PNG alike. A figure whose panels all have the same in front of them is unchanged,
+  byte for byte.
+- **Compose: one panel size.** Every composed panel is the size of the main figure's panel. The phenotype heatmap
+  (whose height follows its rows) and a single large metric panel (1.5 x) were a different size from the panels beside
+  them; on their own they keep their own size.
+- **Compose: tops in line across figure kinds.** The lysis curve beside a growth-rate, metric-summary or heatmap panel
+  sat 0.1 to 3 mm higher; they now start at the same height.
+- **OD at chosen times in Compose**: its key goes inside its panel when a corner is free of bars (measured against the
+  key's real size and the axes as drawn), or where the legend setting names a corner. With bars in every corner it
+  stays beside the panel: a key over the data is worse than a key beside it.
+- **Fit size mode (the figure keeps its typed size)**: the panels of a split figure, of Compose and of Compare side by
+  side are now the same size and in line. They used to be laid out each on its own: a panel with its legend at the
+  bottom came out 7 mm shorter than its neighbours, and a panel with its legend on the right of a narrow figure had no
+  width at all. In this mode the panels share the typed figure size (they are equal, not 65 x 65 mm).
+- *Fit a column* with a legend or title on one panel: the figure still comes out at the column width.
+
+Known and not changed: the landmark and phase figures (a second block of entries, 10 and more with four samples) and
+the two heatmaps (a colour bar) keep their key beside their panel in Compose, because inside it would cover the
+curves or the tiles; a panel with more than 8 legend entries still puts its legend beside it. The panels line up and
+are the same size either way.
+
+`tests/test_v2293_panel_alignment.R` (40 checks; the positions are read from the exported SVG).
+
 ## v2.29.2 — 2026-11-30
 
 **A sample's own line type works again in matched panels.** With *Sample styles across panels* on its default (*line
