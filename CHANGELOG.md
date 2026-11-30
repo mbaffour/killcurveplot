@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.29.2 — 2026-11-30
+
+**A sample's own line type works again in matched panels.** With *Sample styles across panels* on its default (*line
+type changes by panel*), a line type set on a sample in Variable Styling did nothing: the panel's line type replaced it.
+A line type set on a sample (anything but the default solid) now wins for that sample; samples left at solid keep the
+panel's line type, and the matching sample in another panel is not dragged along. A panel's own sample styles (the
+per-panel *Line* box) still apply on top. `tests/test_v228_panel_styles.R` (+2 checks).
+
 ## v2.29.1 — 2026-11-30
 
 **The legend-key gaps left by the audit: every figure's key matches its figure, on the figure and as a file.**

@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.29.1"
+APP_VERSION <- "2.29.2"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -9205,6 +9205,10 @@ panel_style_apply <- function(a, full, ld, mode) {
     }
     if (identical(mode, "line")) a$line_types[x] <- PANEL_STYLE_LINES[(j - 1L) %% length(PANEL_STYLE_LINES) + 1L]
     if (identical(mode, "fill")) a$filled_map[x] <- (j %% 2L) == 1L
+    # v2.29.2: a line type set on the sample itself (Variable Styling; anything but the default solid) wins over the panel's
+    # line type and over its leader's: setting one sample's line type used to do nothing while panels were matched
+    own_lt <- if (x %in% names(full$line_types)) as.character(full$line_types[[x]]) else ""
+    if (length(own_lt) == 1L && !is.na(own_lt) && nzchar(own_lt) && !identical(own_lt, "solid")) a$line_types[x] <- own_lt
   }
   a
 }
@@ -11222,7 +11226,8 @@ ui <- fluidPage(lang = "en",
                        conditionalPanel("input.panel_style_match != 'own'",
                          p(style = "font-size:.78em;color:#777;margin-top:-6px;",
                            "The first sample of every panel looks like the first sample of panel 1, the second like the second, and so on ",
-                           "(in the order the samples are listed). Change a sample's colour or marker in the first panel and every panel follows. ",
+                           "(in the order the samples are listed). Change a sample's colour or marker in the first panel and every panel follows; ",
+                           "a line type you set on a sample (Variable Styling) is kept for that sample. ",
                            "A sample shown in every panel keeps its own style. Crosses, X, plus and stars have no open form.")),
                        uiOutput("panel_custom_ui"),
                        fluidRow(

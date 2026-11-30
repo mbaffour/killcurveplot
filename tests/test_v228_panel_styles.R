@@ -87,5 +87,20 @@ check("a selection of some samples: still matched to panel 1", identical(r$sub$c
 check("panels off: the choice does nothing", identical(r$off, r$own2))
 check("Save Settings keeps the choice", identical(r$doc, "line"))
 
+cat("\n--- v2.29.2: a line type set on a sample wins over the panel's line type ---\n")
+r2 <- new.env()
+testServer(app, {
+  S <- session$setInputs
+  ingest_data(d, "d.csv"); do.call(S, env$APP_DEFAULTS); S(selected_samples = rv$od_vars)
+  S(facet_by_group = TRUE, facet_source = "pick", facet_n_panels = 2,
+    panelpick_1_name = "- drug", panelpick_1_samples = strains, panelpick_2_name = "+ drug", panelpick_2_samples = paste(strains, "+ drug"))
+  do.call(S, setNames(list("dotted", "dotdash"), paste0("line_type_", env$safe_id(c("S1", "S2 + drug")))))
+  r2$a <- resolve_aesthetics_drawn(rv$od_vars)
+})
+check("line mode: S1 (panel 1) set to dotted is dotted; S2 + drug (panel 2) set to dotdash is dotdash",
+      identical(r2$a$line_types[["S1"]], "dotted") && identical(r2$a$line_types[["S2 + drug"]], "dotdash"))
+check("line mode: samples left at the default keep the panel's line type (panel 1 solid, panel 2 dashed); S1 + drug is not dragged along",
+      identical(r2$a$line_types[["EV"]], "solid") && identical(r2$a$line_types[["EV + drug"]], "dashed") && identical(r2$a$line_types[["S1 + drug"]], "dashed"))
+
 cat("\n", pass, "passed,", fail, "failed\n")
 if (fail > 0) quit(status = 1)
