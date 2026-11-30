@@ -3405,22 +3405,76 @@ fixed_panel_grob_once <- function(p, panel_w_mm, panel_h_mm) {
   for (i in which(grid::unitType(g$heights) == "null")) g$heights[i] <- grid::unit(0, "mm")
   g$respect <- FALSE
   attr(g, "size_mm") <- figure_size_mm(g)
+  attr(g, "panel_off_mm") <- tryCatch(panel_offset_mm(g), error = function(e) NULL)   # v2.29.3: where its plotting area starts (compose_fixed_figure() lines panels up by it)
   attr(g, "panel_mm") <- c(if (each) panel_w_mm else panel_w_mm / max(1, length(cols)), if (each) panel_h_mm else panel_h_mm / max(1, length(rows)))   # v2.26.0: one panel
   g
 }
-# Panels laid out as an ncol-column grid of fixed-panel gtables (each placed top-left in a cell as
-# wide / tall as the largest one), with a, b, c tags at each cell's top-left corner.
-compose_fixed_figure <- function(items, ncol = 2, tag_size = 8, font = "Arial", tag_case = "a", tags_on = TRUE,
-                                 tag_labels = NULL, whole_tag = "", whole_size = 8) {
+# v2.29.3 (the multi-panel agreement: panels line up). Where the plotting area of a fixed-panel figure starts inside
+# the box it is drawn in (its "size_mm"): what lies left of its first panel column and above its first panel row (axis
+# title, tick labels, a legend on the left or on top, a title, strips), plus half of the slack between the box and the
+# figure's own size (a gtable is centred in its viewport; the box is the larger of two devices' measurements).
+# panel_offset_units(): as grid units, resolved on the device that draws, so panels line up exactly in every export
+# format; panel_offset_mm(): the same in mm on a scratch SVG device (for the cell sizes).
+panel_offset_units <- function(g, size_mm = attr(g, "size_mm")) {
+  lay <- g$layout[grepl("^panel", g$layout$name), , drop = FALSE]
+  if (!nrow(lay) || !is.numeric(size_mm) || length(size_mm) != 2L || !all(is.finite(size_mm))) return(NULL)
+  l <- min(lay$l); t <- min(lay$t)
+  list(x = 0.5 * (grid::unit(size_mm[1], "mm") - sum(g$widths))  + (if (l > 1L) sum(g$widths[seq_len(l - 1L)])  else grid::unit(0, "mm")),
+       y = 0.5 * (grid::unit(size_mm[2], "mm") - sum(g$heights)) + (if (t > 1L) sum(g$heights[seq_len(t - 1L)]) else grid::unit(0, "mm")))
+}
+panel_offset_mm <- function(g, size_mm = attr(g, "size_mm")) {
+  u <- panel_offset_units(g, size_mm); if (is.null(u)) return(NULL)
+  f <- tempfile(fileext = ".svg"); old <- grDevices::dev.cur()
+  if (requireNamespace("svglite", quietly = TRUE)) svglite::svglite(f, width = 400 / 25.4, height = 400 / 25.4)
+  else grDevices::pdf(NULL, width = 400 / 25.4, height = 400 / 25.4)
+  on.exit({ grDevices::dev.off(); if (old > 1) tryCatch(grDevices::dev.set(old), error = function(e) NULL); unlink(f) }, add = TRUE)
+  c(grid::convertWidth(u$x, "mm", valueOnly = TRUE), grid::convertHeight(u$y, "mm", valueOnly = TRUE))
+}
+# The grid the panels are laid out on: `items` (fixed-panel gtables) fill an ncol-column grid row by row. Every cell is
+# the same size. The plotting areas of one column start at the same distance from the left of their cells and those of
+# one row at the same distance from the top, so they line up: an item with less in front of its panel than a column /
+# row neighbour is moved right / down by the difference ($dxu, $dyu: grid units, exact on the drawing device, NULL in a
+# column / row where every item has the same in front of its panel; $dx, $dy: the same in mm, for the cell size). Items
+# that say nothing about their panel (no "panel_off_mm") stay at the cell's top-left and move nobody.
+compose_cells <- function(items, ncol = 2) {
   n <- length(items); ncol <- max(1, min(ncol, n)); nrow <- ceiling(n / ncol)
   sz <- vapply(items, function(g) attr(g, "size_mm"), numeric(2))
-  cw <- max(sz[1, ]); ch <- max(sz[2, ])
+  col_of <- (seq_len(n) - 1L) %% ncol + 1L; row_of <- (seq_len(n) - 1L) %/% ncol + 1L
+  off <- lapply(items, function(g) { o <- attr(g, "panel_off_mm"); if (is.numeric(o) && length(o) == 2L && all(is.finite(o))) o else NULL })
+  un  <- lapply(seq_len(n), function(i) if (is.null(off[[i]])) NULL else tryCatch(panel_offset_units(items[[i]]), error = function(e) NULL))
+  known <- !vapply(un, is.null, NA)
+  dx <- dy <- numeric(n); dxu <- dyu <- vector("list", n)
+  shift <- function(idx, k, u) {   # idx: the items of one column (k = 1, u = "x") or of one row (k = 2, u = "y")
+    idx <- idx[known[idx]]; if (length(idx) < 2L) return(invisible())
+    v <- vapply(idx, function(i) off[[i]][k], 0); d <- pmax(0, max(v) - v)
+    if (all(d < 1e-6)) return(invisible())   # nothing to line up: the cells are drawn exactly as before (byte for byte)
+    top <- do.call(grid::unit.pmax, lapply(idx, function(i) un[[i]][[u]]))
+    for (j in seq_along(idx)) {
+      i <- idx[j]
+      if (k == 1) { dx[i] <<- d[j]; dxu[[i]] <<- top - un[[i]]$x } else { dy[i] <<- d[j]; dyu[[i]] <<- top - un[[i]]$y }
+    }
+  }
+  for (cc in seq_len(ncol)) shift(which(col_of == cc), 1, "x")
+  for (r in seq_len(nrow)) shift(which(row_of == r), 2, "y")
+  list(n = n, ncol = ncol, nrow = nrow, sz = sz, col_of = col_of, row_of = row_of, dx = dx, dy = dy, dxu = dxu, dyu = dyu,
+       cw = max(dx + sz[1, ]), ch = max(dy + sz[2, ]))
+}
+# Panels laid out as an ncol-column grid of fixed-panel gtables, each in a cell as wide / tall as the largest one needs,
+# with a, b, c tags at each cell's top-left corner. v2.29.3: the plotting areas of a row share their top edge and those
+# of a column their left edge (compose_cells()); where every panel has the same in front of it, nothing moves and the
+# figure is what it was.
+compose_fixed_figure <- function(items, ncol = 2, tag_size = 8, font = "Arial", tag_case = "a", tags_on = TRUE,
+                                 tag_labels = NULL, whole_tag = "", whole_size = 8) {
+  cl <- compose_cells(items, ncol)
+  n <- cl$n; ncol <- cl$ncol; nrow <- cl$nrow; sz <- cl$sz; cw <- cl$cw; ch <- cl$ch
   master <- gtable::gtable(widths = grid::unit(rep(cw, ncol), "mm"), heights = grid::unit(rep(ch, nrow), "mm"))
   tags <- if (length(tag_labels) >= n) tag_labels else if (identical(tag_case, "A")) LETTERS else letters   # v2.26.0: 1, 2 / i, ii / A1, A2
   for (i in seq_len(n)) {
     r <- (i - 1) %/% ncol + 1; cc <- (i - 1) %% ncol + 1
     cell <- grid::gTree(children = grid::gList(items[[i]]),
-                        vp = grid::viewport(x = 0, y = 1, width = grid::unit(sz[1, i], "mm"),
+                        vp = grid::viewport(x = if (is.null(cl$dxu[[i]])) 0 else cl$dxu[[i]],
+                                            y = if (is.null(cl$dyu[[i]])) 1 else grid::unit(1, "npc") - cl$dyu[[i]],
+                                            width = grid::unit(sz[1, i], "mm"),
                                             height = grid::unit(sz[2, i], "mm"), just = c("left", "top")))
     master <- gtable::gtable_add_grob(master, cell, t = r, l = cc, name = paste0("cell-", i), clip = "off")
     if (!isTRUE(tags_on)) next   # v2.16: "Add panel letters" off
@@ -15811,8 +15865,8 @@ server <- function(input, output, session) {
       tw <- journal_width_mm(fam, sub("^fit_", "", fsm), input$journal_custom_width_mm %||% 89)
       if (!is.numeric(tw) || !is.finite(tw)) tw <- journal_width_mm(fam, "double", input$journal_custom_width_mm %||% 89)
       mh <- if (fam %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[fam]]$max_h else NA
-      sz <- vapply(items, function(g) attr(g, "size_mm"), numeric(2))
-      ex <- c(max(sz[1, ]) - d[1], max(sz[2, ]) - d[2])
+      cl <- compose_cells(items, nc)   # v2.29.3: the cell as it is laid out (panels lined up), not the largest panel figure
+      ex <- c(cl$cw - d[1], cl$ch - d[2])
       ps <- fit_panel_size(tw, if (is.numeric(mh)) mh else NA, d, c(nc * ex[1], nr * ex[2]), nc, nr)
       items <- lapply(plots, function(pg) fixed_panel_grob(pg, ps[1], ps[2]))
     }
