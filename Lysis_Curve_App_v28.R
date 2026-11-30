@@ -7120,11 +7120,11 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
   if (style == "dot") {   # the v2.11 look (the metric summary itself draws it inline): used by the time-to-threshold figure
     g <- g + (if (identical(eb_col, "sample"))
         geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi, color = sample), width = 0.3,
-                      linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE)
+                      linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE, show.legend = FALSE)   # v2.29.1: the key = the mean bar and the open circle, as drawn
       else geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi), color = eb_col, width = 0.3,
                          linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE)) +
       geom_crossbar(data = summ, aes(x = sample, y = mean, ymin = mean, ymax = mean, color = sample),
-                    width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, na.rm = TRUE)
+                    width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, na.rm = TRUE, key_glyph = "path")
   } else if (style == "bar") {
     g <- g +
       geom_col(data = summ, aes(x = sample, y = mean, fill = sample), width = 0.6, alpha = 0.85, inherit.aes = FALSE) +
@@ -7147,7 +7147,7 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
       geom_violin(aes(color = sample, fill = sample), trim = FALSE, scale = "width", width = 0.8, alpha = 0.3,
                   linewidth = pt2lw(0.5)) +
       geom_crossbar(data = summ, aes(x = sample, y = mean, ymin = mean, ymax = mean, color = sample),
-                    width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE)
+                    width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path")
   }
   g <- g + if (is.null(pt_col))
     geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz * 0.6, stroke = pt2lw(0.5), position = jit)
@@ -17765,13 +17765,13 @@ server <- function(input, output, session) {
         g <- ggplot(long, aes(x = sample, y = value))
         if (eb_col == "sample")
           g <- g + geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi, color = sample),
-                                 width = 0.3, linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE)
+                                 width = 0.3, linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE, show.legend = FALSE)   # v2.29.1: the key = the mean bar and the open circle
         else
           g <- g + geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi),
                                  color = eb_col, width = 0.3, linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE)
         g <- g +
           geom_crossbar(data = summ, aes(x = sample, y = mean, ymin = mean, ymax = mean, color = sample),
-                        width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE) +
+                        width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path") +
           geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz * 0.6,
                      stroke = pt2lw(0.5), position = position_jitter(width = 0.12, height = 0, seed = 1)) +
           facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric))) +

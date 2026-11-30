@@ -513,9 +513,12 @@ testServer(app, {
   session$setInputs(hide_lines = TRUE)
   ph <- generate_plot()
   check("hide lines: no GeomLine, the points and the error bars stay", real_fig(ph) && !"GeomLine" %in% layer_classes(ph) && all(c("GeomPoint", "GeomErrorbar") %in% layer_classes(ph)))
-  check("hide lines: the error bar key is drawn as a point (legend glyph)", grepl("pointsGrob", paste(capture.output(print(ph$layers[[which(layer_classes(ph) == "GeomErrorbar")]]$geom$draw_key)), collapse = "")))
+  # v2.29.1: with the markers drawn the marker alone is the key (the point glyph of the bars sat under it as a disc);
+  # the bars keep their point glyph only when nothing else is drawn for a sample (no markers, no lines)
+  check("hide lines, markers drawn: the error bars give no key glyph (the marker is the key)", isFALSE(ph$layers[[which(layer_classes(ph) == "GeomErrorbar")[1]]]$show.legend))
   session$setInputs(show_points = FALSE)
   ph2 <- generate_plot()
+  check("hide lines, no markers: the error bar key is drawn as a point (legend glyph)", grepl("pointsGrob", paste(capture.output(print(ph2$layers[[which(layer_classes(ph2) == "GeomErrorbar")[1]]]$geom$draw_key)), collapse = "")))
   check("hide lines with points off: error bars only, the figure still builds", real_fig(ph2) && identical(layer_classes(ph2), "GeomErrorbar"))
   session$setInputs(show_points = TRUE, hide_lines = FALSE)
   check("hide lines off: the line is back", "GeomLine" %in% layer_classes(generate_plot()))
