@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.29.0"
+APP_VERSION <- "2.29.1"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -2517,6 +2517,11 @@ build_html_report <- function(meta, img_b64, stats_df, metrics_df, analysis = NU
            else html_table(meta$qc_df, class = "wrap"))
   legend_html <- if (nzchar(trimws(meta$legend %||% "")))
     paste0("<h3>Figure legend</h3><p class='legend'>", gsub("\n", "<br/>", html_escape(trimws(meta$legend))), "</p>") else ""
+  # v2.29.1: when the figure carries no legend (the key is kept off the figure), the report shows the legend key under it
+  kb <- meta$key_b64; kw <- suppressWarnings(as.numeric(meta$key_width_in))
+  if (is.character(kb) && length(kb) == 1L && nzchar(kb))
+    legend_html <- paste0(legend_html, "<h3>Legend key</h3><img alt='Legend key: each sample with its colour, marker and line' style='border:1px solid #dee2e6;",
+                          if (length(kw) == 1L && is.finite(kw) && kw > 0) sprintf("width:%.2fin;", kw) else "", "max-width:100%;height:auto;' src='data:image/png;base64,", kb, "'/>")
 
   font_pt <- meta$font_pt %||% 14
 
@@ -2689,6 +2694,14 @@ build_pdf_report <- function(file, meta, plot_obj, stats_df, metrics_df,
     print(plot_obj, newpage = FALSE, vp = grid::viewport(y = 1, height = 0.8, just = "top"))
     draw_legend(0.17)
   } else print(plot_obj)
+
+  # v2.29.1: the legend key on its own page when the figure carries no legend
+  if (inherits(meta$key, "gtable") && is.finite(attr(meta$key, "width_in") %||% NA) && is.finite(attr(meta$key, "height_in") %||% NA)) {
+    grid::grid.newpage()
+    grid::grid.text("Legend key", y = 0.97, gp = grid::gpar(fontsize = 13 * fscale, fontface = "bold"))
+    grid::grid.draw(grid::grobTree(meta$key, vp = grid::viewport(x = 0.06, y = 0.93, just = c("left", "top"),
+                                                                 width = grid::unit(attr(meta$key, "width_in"), "in"), height = grid::unit(attr(meta$key, "height_in"), "in"))))
+  }
 
   # ── Analysis figure pages (v2.11.1): title, figure, caption; one per page ──
   text_page <- function(title, paragraphs, wrap = 95) {
@@ -3936,7 +3949,8 @@ APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(89, 65)),   # 
                   list(panel_style_match = "line"),   # v2.28.0: sample styles across panels (appended at the end); v2.28.2: matched, line type by panel, by default
                   list(error_cap_past_marker = TRUE),                        # v2.28.1: a bar the marker would cover gets caps that reach past it
                   list(analysis_key_on_figure = TRUE, fit_key_on_figure = TRUE, compose_key_on_figure = TRUE, compare_key_on_figure = TRUE),   # v2.28.3: the key switch of every figure tab
-                  list(lysis_complete_od = 0.1, lysis_require_complete = FALSE))   # v2.28.3: the lab's definitions: lysis is complete at OD 0.1
+                  list(lysis_complete_od = 0.1, lysis_require_complete = FALSE),   # v2.28.3: the lab's definitions: lysis is complete at OD 0.1
+                  list(analysis_key_on_axis_figure = FALSE))   # v2.29.1: the key switch for the figures that name their samples on the axis (off: they look as before)
 # ── Sample groups (v2.18) ─────────────────────────────────────────────────────
 # The group of each sample as a named character vector (names = samples; a blank group is "Other"), or
 # NULL when fewer than `min_groups` distinct non-blank groups exist. attr(, "levels") = the groups in
@@ -7097,8 +7111,8 @@ METRIC_STYLE_CHOICES <- c("Dot plot (replicates, mean bar)"         = "dot",
 # replicates and a mean bar. facet = FALSE draws one panel (used by the time-to-threshold figure).
 metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long, summ, cols_by_label,
                                   eb_col = "sample", ptsz = 3, x_guide = ggplot2::waiver(),
-                                  y_exp = c(0.08, 0.18), facet = TRUE, x_drop = TRUE) {
-  style <- match.arg(style)
+                                  y_exp = c(0.08, 0.18), facet = TRUE, x_drop = TRUE, key = FALSE) {
+  style <- match.arg(style); kg <- if (isTRUE(key)) "legend" else "none"   # v2.29.1: the key on the figure when asked for
   err_col <- if (identical(eb_col, "sample")) "grey15" else eb_col
   pt_col  <- if (identical(style, "bar")) "grey15" else NULL   # circles on a coloured bar are drawn dark
   jit     <- position_jitter(width = 0.12, height = 0, seed = 1)
@@ -7140,8 +7154,8 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
   else
     geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz * 0.6, stroke = pt2lw(0.5), position = jit)
   if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)))   # v2.22: markup in a facet title
-  g + scale_color_manual(values = cols_by_label, guide = "none") +
-    scale_fill_manual(values = cols_by_label, guide = "none") +
+  g + scale_color_manual(values = cols_by_label, guide = if (style == "bar") "none" else kg, name = NULL) +     # (bars map fill only, dots colour only:
+    scale_fill_manual(values = cols_by_label, guide = if (style == "dot") "none" else kg, name = NULL) +        #  a key only for the scale that has data)
     scale_x_discrete(guide = x_guide, drop = x_drop, labels = if (any(markup_has(levels(long$sample)))) markup_labels else waiver()) +
     scale_y_continuous(expand = expansion(mult = y_exp)) +
     labs(x = NULL, y = NULL)
@@ -9505,10 +9519,20 @@ KC_A11Y_CSS <- paste(
   sep = "\n")
 # v2.28.3: the legend-key rule on every figure tab: one "place the key on the figure" switch and one legend text starter
 # (the key itself is the tab's "Download legend key"). `k` = analysis / fit / compose / compare.
-figure_key_tools_ui <- function(k)
-  div(class = "kc-key-tools", style = "margin-top:8px;",
-      checkboxInput(paste0(k, "_key_on_figure"), "Place the key on the figure", TRUE),
-      uiOutput(paste0(k, "_legend_text")))
+# v2.29.1 (audit gap 1): the metric summary, AUC, time to threshold and per-time figures name their samples on the axis (or
+# at the line ends), so they carry no key by default. The Analysis tab shows ONE switch at a time: for those figures it is
+# their own (off unless ticked), for every other figure the tab's switch as before.
+AXIS_NAMED_FIGURES <- c("metric_summary", "time_to_threshold", "per_time", "auc")
+figure_key_tools_ui <- function(k) {
+  sw <- checkboxInput(paste0(k, "_key_on_figure"), "Place the key on the figure", TRUE)
+  if (identical(k, "analysis")) {
+    is_axis <- paste0("['", paste(AXIS_NAMED_FIGURES, collapse = "','"), "'].indexOf(input.analysis_type) !== -1")
+    sw <- tagList(conditionalPanel(paste0("!(", is_axis, ")"), sw),
+                  conditionalPanel(is_axis, checkboxInput("analysis_key_on_axis_figure", "Place the key on the figure", APP_DEFAULTS$analysis_key_on_axis_figure),
+                                   p(class = "kc-leg-help", style = "font-size:.78em;margin-top:-6px;", "This figure names its samples on its axis, so its key is off the figure unless you tick this.")))
+  }
+  div(class = "kc-key-tools", style = "margin-top:8px;", sw, uiOutput(paste0(k, "_legend_text")))
+}
 # Names for controls that have none, sliders as ARIA sliders, notifications announced, dialogs named, focus returned after a
 # dialog, scrollable tables reachable by keyboard, and the figure as an image whose name is the figure legend text.
 KC_A11Y_JS <- "
@@ -17386,6 +17410,11 @@ server <- function(input, output, session) {
     # v2.29.0 (audit gap 1): a figure with no legend of its own (the metric summary, AUC, time to threshold ...) used to get
     # the MAIN figure's key: samples the figure had dropped, filled markers and lines it does not draw, another order, other
     # colours. Its key is now made from what the figure itself draws (figure_key_entries()).
+    # v2.29.1: a figure that names its samples on the axis: the key is cut from the legend the figure itself shows when
+    # "Place the key on the figure" is ticked for it, so the key on the figure and the downloaded key are the same thing
+    ty <- if (inherits(p, "ggplot")) attr(p, "kc_axis_type") else NULL
+    if (is.null(k) && is.character(ty) && length(ty) == 1L)
+      k <- tryCatch(legend_key_grob(legend_as_on_figure(build_analysis_plot(ty, force_key = TRUE), ty)), error = function(e) NULL)
     if (is.null(k)) k <- tryCatch(key_from_entries(figure_key_entries(p)), error = function(e) NULL)
     k
   }
@@ -17563,7 +17592,7 @@ server <- function(input, output, session) {
       writeLines(c('"Sample","Hex","Colour_Name"', paste(q(d$name), q(d$hex), q(d$colour), sep = ",")), con, sep = "\n", useBytes = TRUE)
     })
   output$downloadAnalysisLegendKey <- legend_key_download(function() sel1("analysis_type", "figure"),
-                                                          function() generate_analysis_plot(sel1("analysis_type", "metric_summary")))
+                                                          function() { ty <- sel1("analysis_type", "metric_summary"); legend_as_on_figure(generate_analysis_plot(ty), ty) })
   output$downloadFitLegendKey      <- legend_key_download(function() "fit", function() legend_as_on_figure(generate_analysis_plot("fit_overlay"), "fit_overlay"))
   output$downloadComposeLegendKey  <- legend_key_download(function() "compose", function() compose_legend_key() %||% legend_key_for(generate_plot()))   # v2.29.0: the composed panels' own keys
   output$downloadCompareLegendKey  <- legend_key_download(function() "compare", function() { req(rv_cmp$ds); legend_as_on_figure(generate_compare_plot(), "compare") })
@@ -17631,7 +17660,10 @@ server <- function(input, output, session) {
   
   # One builder for every analysis figure. Each returns a ggplot that then gets
   # figure_theme_layers(), so it matches the main figure exactly.
-  build_analysis_plot <- function(type) {
+  build_analysis_plot <- function(type, force_key = FALSE) {
+    # v2.29.1: a figure that names its samples on the axis shows its key when its switch is on (force_key: for the
+    # standalone key, which is cut from that same legend whether or not it is on the figure)
+    axis_key <- type %in% AXIS_NAMED_FIGURES && (isTRUE(force_key) || isTRUE(input$analysis_key_on_axis_figure))
     dose_no_legend <- FALSE
     fig_notes <- character(0)   # v2.21: lines shown under the figure's controls (attr "figure_note"), never on the artwork
     leg_xy <- NULL     # plotted x/y of this figure, for legend_position "inside-auto"
@@ -17728,7 +17760,7 @@ server <- function(input, output, session) {
         }
         if (mstyle != "dot") {
           g <- metric_summary_styled(mstyle, long, summ, cols_lab, eb_col = eb_col, ptsz = ptsz,
-                                     x_guide = x_guide, y_exp = y_exp)
+                                     x_guide = x_guide, y_exp = y_exp, key = axis_key)
         } else {
         g <- ggplot(long, aes(x = sample, y = value))
         if (eb_col == "sample")
@@ -17743,7 +17775,7 @@ server <- function(input, output, session) {
           geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz * 0.6,
                      stroke = pt2lw(0.5), position = position_jitter(width = 0.12, height = 0, seed = 1)) +
           facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric))) +
-          scale_color_manual(values = setNames(unname(cols), unname(labs_v[names(cols)])), guide = "none") +
+          scale_color_manual(values = setNames(unname(cols), unname(labs_v[names(cols)])), guide = if (axis_key) "legend" else "none", name = NULL) +
           scale_x_discrete(guide = x_guide, labels = if (any(markup_has(levels(long$sample)))) markup_labels else waiver()) +
           scale_y_continuous(expand = expansion(mult = y_exp)) +   # headroom for marks
           labs(x = NULL, y = NULL)
@@ -18374,7 +18406,7 @@ server <- function(input, output, session) {
           else if (max(nchar(levels(long$sample))) > 6) guide_axis(n.dodge = 2)
           else waiver()
         metric_summary_styled("dot", long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col,
-                              ptsz = ptsz, x_guide = x_guide, facet = FALSE, x_drop = FALSE) +
+                              ptsz = ptsz, x_guide = x_guide, facet = FALSE, x_drop = FALSE, key = axis_key) +
           labs(x = NULL, y = paste0("Time to ", format(th, trim = TRUE), " (", tunit, ")"))
       },
       replicate_facets = {
@@ -18504,7 +18536,7 @@ server <- function(input, output, session) {
         fig_notes <- c(fig_notes, paste0("Baseline: ", c(none = "none", first = "the first reading of each curve", value = "a fixed value", min = "the minimum of each curve")[[s22_choice(input$auc_baseline, c("none", "first", "value", "min"), "none")]],
                                          if (nzchar(trimws(input$auc_from %||% "")) || nzchar(trimws(input$auc_to %||% ""))) "; the window typed under Statistics > Area under the curve" else "; the whole curve", "."))
         metric_summary_styled(ast, long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col, ptsz = ptsz, x_guide = x_guide,
-                              y_exp = if (ast == "bar") c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE) +
+                              y_exp = if (ast == "bar") c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE, key = axis_key) +
           labs(x = NULL, y = axis_y_label(paste0("AUC (", input$y_axis_label %||% "OD", " × ", tunit, ")")))
       },
       heatmap = {
@@ -18520,10 +18552,11 @@ server <- function(input, output, session) {
       stop("Unknown analysis figure type"))
     p <- p + figure_theme_layers(xy = leg_xy, n_entries = length(samps), log_y = leg_log_y,
                                  label_chars = max(nchar(unname(labs_v)), 1))
-    if (type == "metric_summary")   # facet strips: axis-title size, no grey box (theme default is 0.8 x base)
-      p <- p + theme(legend.position = "none",
-                     strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
+    if (type == "metric_summary") { # facet strips: axis-title size, no grey box (theme default is 0.8 x base)
+      p <- p + theme(strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
+      if (!axis_key) p <- p + theme(legend.position = "none")   # v2.29.1: the key stays where the legend setting puts it when its switch is on
+    }
     if (type == "heatmap")        p <- p + theme(legend.position = "right")
     if (type == "phenotype_heatmap")   # v2.19: a tile figure: the colour key sits outside, no grid
       p <- p + theme(legend.position = "right", panel.grid = element_blank())
@@ -18533,9 +18566,9 @@ server <- function(input, output, session) {
       p <- p + theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA))
     if (type == "phases")      # v2.20: the phase key sits outside the panel, never over the strips
       p <- p + theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA))
-    if (type == "time_to_threshold")   # v2.21: the x axis names the samples
+    if (type == "time_to_threshold" && !axis_key)   # v2.21: the x axis names the samples
       p <- p + theme(legend.position = "none")
-    if (type %in% c("per_time", "auc"))   # v2.22: the curves are labelled at their ends / the x axis names the samples
+    if (type %in% c("per_time", "auc") && !axis_key)   # v2.22: the curves are labelled at their ends / the x axis names the samples
       p <- p + theme(legend.position = "none")
     if (type == "replicate_facets")    # v2.21: strips name the samples (like the metric summary's facets)
       p <- p + theme(legend.position = "none",
@@ -18547,6 +18580,7 @@ server <- function(input, output, session) {
     p <- p + (if (identical(type, "metric_summary") && isTRUE(input$metric_horizontal)) coord_flip(clip = "off") else coord_cartesian(clip = "off")) +
       labs(tag = if (nzchar(tag)) tag else NULL)
     if (length(fig_notes)) attr(p, "figure_note") <- fig_notes   # v2.21: shown by output$analysis_figure_note
+    if (type %in% AXIS_NAMED_FIGURES) attr(p, "kc_axis_type") <- type   # v2.29.1: legend_key_for() cuts its key from the legend this figure shows when its switch is on
     if (inherits(p$facet, c("FacetWrap", "FacetGrid"))) attr(p, "kc_panel_each") <- TRUE   # v2.27.3: every panel at the full panel size (the figure grows)
     p
   }
@@ -18605,7 +18639,8 @@ server <- function(input, output, session) {
     req(rv$data, sel_samples())
     tryCatch({
       if (plot_data_is_empty(plot_data_or_empty())) return(empty_state_figure())    # hardening: nothing left after the filters
-      key_switch(build_analysis_plot(type), if (identical(type, "fit_overlay")) "fit" else "analysis")   # v2.28.3
+      if (type %in% AXIS_NAMED_FIGURES) build_analysis_plot(type)   # v2.29.1: its own switch (analysis_key_on_axis_figure), read where the figure is built
+      else key_switch(build_analysis_plot(type), if (identical(type, "fit_overlay")) "fit" else "analysis")   # v2.28.3
     }, error = function(e) {
       ggplot() +
         annotate("text", x = 0.5, y = 0.5,
@@ -20786,12 +20821,20 @@ server <- function(input, output, session) {
                  stringsAsFactors = FALSE)
     } else NULL
 
+    # v2.29.1: the legend key goes into the report when the main figure carries no legend (legend position none /
+    # direct labels / floating labels, i.e. "Place the key on the figure" off); with the legend on the figure it is there already
+    report_key <- tryCatch({
+      if (!(sel1("legend_position", "right") %in% LEGEND_OFF_FIGURE)) list() else {
+        k <- main_legend_key()
+        if (is.null(k)) list() else { f <- tempfile(fileext = ".png"); on.exit(unlink(f), add = TRUE)
+          write_legend_key(k, f, "png", 300); list(k = k, b64 = base64enc::base64encode(f), w = attr(k, "width_in")) } } }, error = function(e) list())
     list(title       = if (nzchar(trimws(input$report_title))) input$report_title
                        else "Lysis Curve Analysis Report",
          author      = input$report_author,
          notes       = input$report_notes,
          methods     = trimws(input$methods_text %||% ""),   # v2.16: edited on the Statistics tab
          legend      = figure_legend_string(),               # v2.17: the Figure Legend Text, under the main figure
+         key         = report_key$k, key_b64 = report_key$b64, key_width_in = report_key$w,   # v2.29.1: the legend key, when the figure carries none
          qc_df       = { q <- qc_current(); if (is.null(q)) NULL else { q$sample <- dname(q$sample); q$detail <- relabel(q$detail); q } },   # v2.17: QC flags section (NULL when not computable)
          generated   = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
          data_file   = rv$data_source %||% "(unknown)",
