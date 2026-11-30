@@ -26,9 +26,10 @@ cat("\n--- the legend-key rule on every figure tab ---\n")
 check("Analysis, Curve fitting, Compose and Compare each have a 'Place the key on the figure' switch and a legend text starter",
       all(vapply(c("analysis", "fit", "compose", "compare"), function(k) grepl(paste0('id="', k, '_key_on_figure"'), h, fixed = TRUE) &&
                    grepl(paste0('id="', k, '_legend_text"'), h, fixed = TRUE), NA)))
-check("the four switches are appended to APP_DEFAULTS, on (then 'lysis complete at OD' 0.1, only-complete off)", identical(tail(names(env$APP_DEFAULTS), 6),
-      c("analysis_key_on_figure", "fit_key_on_figure", "compose_key_on_figure", "compare_key_on_figure", "lysis_complete_od", "lysis_require_complete")) &&
-        all(vapply(tail(env$APP_DEFAULTS, 6)[1:4], isTRUE, NA)) && identical(env$APP_DEFAULTS$lysis_complete_od, 0.1) && identical(env$APP_DEFAULTS$lysis_require_complete, FALSE))
+check("the four switches are appended to APP_DEFAULTS, on (then 'lysis complete at OD' 0.1, only-complete off; v2.29.1 appends after them)", { nm <- names(env$APP_DEFAULTS); i <- match("analysis_key_on_figure", nm)
+      identical(nm[i:(i + 5L)], c("analysis_key_on_figure", "fit_key_on_figure", "compose_key_on_figure", "compare_key_on_figure", "lysis_complete_od", "lysis_require_complete")) &&
+        all(nm[-seq_len(i + 5L)] %in% "analysis_key_on_axis_figure") } &&
+        all(vapply(env$APP_DEFAULTS[c("analysis_key_on_figure", "fit_key_on_figure", "compose_key_on_figure", "compare_key_on_figure")], isTRUE, NA)) && identical(env$APP_DEFAULTS$lysis_complete_od, 0.1) && identical(env$APP_DEFAULTS$lysis_require_complete, FALSE))
 
 cat("\n--- statistics ---\n")
 rm <- data.frame(sample = rep(c("A", "B"), each = 3), replicate = rep(1:3, 2), m = c(1, 2, 3, 10, 11, 12))

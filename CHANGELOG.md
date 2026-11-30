@@ -1,5 +1,31 @@
 # Changelog
 
+## v2.29.1 — 2026-11-30
+
+**The legend-key gaps left by the audit: every figure's key matches its figure, on the figure and as a file.**
+- **Figures that name their samples on the axis** (metric summary, AUC, time to threshold, per-time comparison) can now
+  carry their key. On the Analysis tab the one switch *Place the key on the figure* is, for these figures, their own: off
+  by default, so they look exactly as before; ticked, the key is drawn inside the panel. The downloaded key is cut from
+  that same legend whether or not it is on the figure, so the two are identical. Saved with the settings.
+- **A legend wrapped to fit the figure** (many samples with the legend at the top or bottom): the standalone key is laid
+  out as the figure wraps it, same rows, same reading order. It used to be 4 x 3 on the figure and 3 x 4 in the key.
+- **Lines hidden**: the key no longer draws a disc under each marker (a diamond or triangle read as a disc); the marker
+  alone is the key. A panel that hides its lines no longer shows a line through each marker in its own legend, and a
+  panel that hides its points, lines or bars, or has a legend title of its own, is shown as such in the downloaded key.
+- **Colour words** (legend text): a grey is called grey and a pale blue blue (the Grayscale palette read "pink" and
+  "white", Blues "white", "pink" and "grey"). Four or five colours of one word are told apart (*dark, medium-dark,
+  medium-light, light*; *very dark ... very light*); six or more carry their hex code, so two different colours never get
+  the same wording. The same colour opaque and translucent reads "black" and "faded black". The words of the standard
+  palettes (Okabe-Ito, Set1 and their extensions) are unchanged.
+- **Q-Q and residual figures** have a *legend key* button and a legend text starter.
+- **Reports**: when the main figure carries no legend (legend position none, direct labels or floating labels), the HTML
+  and PDF reports show the legend key under the figure legend. With the legend on the figure nothing is added.
+- Default figures are unchanged. `tests/test_v2291_legend_key_gaps.R` (30 checks).
+
+Not changed: the replicate small multiples name each sample on its panel and keep a download-only key; the slide deck and
+GIF carry no separate key; the panel-alignment items of the audit (a legend above or left of one panel, a title on one
+panel, wider tick labels, the "fit" size mode, more than 8 entries in a panel) are a separate piece of work.
+
 ## v2.29.0 — 2026-11-25
 
 **A colour scheme for a paper: pick from the paper's colours, and every experiment gets the same ones.**
