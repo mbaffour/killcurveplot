@@ -18730,17 +18730,19 @@ server <- function(input, output, session) {
   )
   
   # ── Figure composer (v2.13) ──────────────────────────────────────────────────
-  # compose_figure() is the one place that lays panels out: tools/render_gallery.R
-  # calls it too, so the gallery, the app and the reports agree. Each panel's own
-  # tag is removed, panels are free()d from alignment (an outside legend would
-  # otherwise squeeze the panels beside it), and patchwork adds a, b, c tags in the
-  # journal's panel-label style.
+  # compose_figure() is the one place that lays panels out when the figure keeps its typed size ("fit" size mode):
+  # tools/render_gallery.R calls it too, so the gallery, the app and the reports agree. Each panel's own tag is removed
+  # and patchwork adds a, b, c tags in the journal's panel-label style.
+  # v2.29.3 (the multi-panel agreement): the panels are no longer free()d from alignment. Free panels each took what
+  # their own legend, title and tick labels left of their cell, so they came out unequal and out of line, and a panel
+  # with its legend on the right of a narrow cell had no width at all. Aligned, the plotting areas share the room
+  # equally: same size, rows share their top and bottom edges, columns their left and right edges.
   compose_figure <- function(panels, ncol = 2, tag_size = 8, font = "Arial", tag_case = "a", tags_on = TRUE,
                              tag_labels = NULL, whole_tag = "", whole_size = 8) {
     if (!has_patchwork) stop("The figure composer needs the 'patchwork' package: install.packages('patchwork')")
     panels <- lapply(panels, function(p) {
       ml <- attr(p, "matrix_legend"); p <- p + labs(tag = NULL)
-      if (is.null(ml)) return(patchwork::free(p))
+      if (is.null(ml)) return(p)
       attr(p, "matrix_legend") <- ml; patchwork::wrap_elements(full = drawable_figure(p))   # v2.26.1: the matrix legend comes along
     })
     w <- patchwork::wrap_plots(panels, ncol = ncol)
