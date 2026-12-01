@@ -64,7 +64,7 @@ for (sc in strsplit(Sys.getenv("KC_SCENARIOS", "lysis,moi_series,resistance,hour
     }
     # two-column gallery at a full Nature double column (183 mm): panels keep
     # their native 89 mm size, which is exactly how they would be assembled
-    # the app's own composer (compose_figure(): free() panels, a-h tags), so the gallery and the
+    # the app's own composer (compose_figure(): aligned panels since v2.29.3, a-h tags), so the gallery and the
     # in-app "Compose figure" tab are the same code
     # v2.20: more than 8 panels: three columns at the same 183 mm (cells of 61 mm), 55 mm per panel row;
     # up to 8 panels: two columns as before

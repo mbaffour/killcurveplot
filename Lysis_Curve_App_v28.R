@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.29.2"
+APP_VERSION <- "2.29.3"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3405,22 +3405,76 @@ fixed_panel_grob_once <- function(p, panel_w_mm, panel_h_mm) {
   for (i in which(grid::unitType(g$heights) == "null")) g$heights[i] <- grid::unit(0, "mm")
   g$respect <- FALSE
   attr(g, "size_mm") <- figure_size_mm(g)
+  attr(g, "panel_off_mm") <- tryCatch(panel_offset_mm(g), error = function(e) NULL)   # v2.29.3: where its plotting area starts (compose_fixed_figure() lines panels up by it)
   attr(g, "panel_mm") <- c(if (each) panel_w_mm else panel_w_mm / max(1, length(cols)), if (each) panel_h_mm else panel_h_mm / max(1, length(rows)))   # v2.26.0: one panel
   g
 }
-# Panels laid out as an ncol-column grid of fixed-panel gtables (each placed top-left in a cell as
-# wide / tall as the largest one), with a, b, c tags at each cell's top-left corner.
-compose_fixed_figure <- function(items, ncol = 2, tag_size = 8, font = "Arial", tag_case = "a", tags_on = TRUE,
-                                 tag_labels = NULL, whole_tag = "", whole_size = 8) {
+# v2.29.3 (the multi-panel agreement: panels line up). Where the plotting area of a fixed-panel figure starts inside
+# the box it is drawn in (its "size_mm"): what lies left of its first panel column and above its first panel row (axis
+# title, tick labels, a legend on the left or on top, a title, strips), plus half of the slack between the box and the
+# figure's own size (a gtable is centred in its viewport; the box is the larger of two devices' measurements).
+# panel_offset_units(): as grid units, resolved on the device that draws, so panels line up exactly in every export
+# format; panel_offset_mm(): the same in mm on a scratch SVG device (for the cell sizes).
+panel_offset_units <- function(g, size_mm = attr(g, "size_mm")) {
+  lay <- g$layout[grepl("^panel", g$layout$name), , drop = FALSE]
+  if (!nrow(lay) || !is.numeric(size_mm) || length(size_mm) != 2L || !all(is.finite(size_mm))) return(NULL)
+  l <- min(lay$l); t <- min(lay$t)
+  list(x = 0.5 * (grid::unit(size_mm[1], "mm") - sum(g$widths))  + (if (l > 1L) sum(g$widths[seq_len(l - 1L)])  else grid::unit(0, "mm")),
+       y = 0.5 * (grid::unit(size_mm[2], "mm") - sum(g$heights)) + (if (t > 1L) sum(g$heights[seq_len(t - 1L)]) else grid::unit(0, "mm")))
+}
+panel_offset_mm <- function(g, size_mm = attr(g, "size_mm")) {
+  u <- panel_offset_units(g, size_mm); if (is.null(u)) return(NULL)
+  f <- tempfile(fileext = ".svg"); old <- grDevices::dev.cur()
+  if (requireNamespace("svglite", quietly = TRUE)) svglite::svglite(f, width = 400 / 25.4, height = 400 / 25.4)
+  else grDevices::pdf(NULL, width = 400 / 25.4, height = 400 / 25.4)
+  on.exit({ grDevices::dev.off(); if (old > 1) tryCatch(grDevices::dev.set(old), error = function(e) NULL); unlink(f) }, add = TRUE)
+  c(grid::convertWidth(u$x, "mm", valueOnly = TRUE), grid::convertHeight(u$y, "mm", valueOnly = TRUE))
+}
+# The grid the panels are laid out on: `items` (fixed-panel gtables) fill an ncol-column grid row by row. Every cell is
+# the same size. The plotting areas of one column start at the same distance from the left of their cells and those of
+# one row at the same distance from the top, so they line up: an item with less in front of its panel than a column /
+# row neighbour is moved right / down by the difference ($dxu, $dyu: grid units, exact on the drawing device, NULL in a
+# column / row where every item has the same in front of its panel; $dx, $dy: the same in mm, for the cell size). Items
+# that say nothing about their panel (no "panel_off_mm") stay at the cell's top-left and move nobody.
+compose_cells <- function(items, ncol = 2) {
   n <- length(items); ncol <- max(1, min(ncol, n)); nrow <- ceiling(n / ncol)
   sz <- vapply(items, function(g) attr(g, "size_mm"), numeric(2))
-  cw <- max(sz[1, ]); ch <- max(sz[2, ])
+  col_of <- (seq_len(n) - 1L) %% ncol + 1L; row_of <- (seq_len(n) - 1L) %/% ncol + 1L
+  off <- lapply(items, function(g) { o <- attr(g, "panel_off_mm"); if (is.numeric(o) && length(o) == 2L && all(is.finite(o))) o else NULL })
+  un  <- lapply(seq_len(n), function(i) if (is.null(off[[i]])) NULL else tryCatch(panel_offset_units(items[[i]]), error = function(e) NULL))
+  known <- !vapply(un, is.null, NA)
+  dx <- dy <- numeric(n); dxu <- dyu <- vector("list", n)
+  shift <- function(idx, k, u) {   # idx: the items of one column (k = 1, u = "x") or of one row (k = 2, u = "y")
+    idx <- idx[known[idx]]; if (length(idx) < 2L) return(invisible())
+    v <- vapply(idx, function(i) off[[i]][k], 0); d <- pmax(0, max(v) - v)
+    if (all(d < 1e-6)) return(invisible())   # nothing to line up: the cells are drawn exactly as before (byte for byte)
+    top <- do.call(grid::unit.pmax, lapply(idx, function(i) un[[i]][[u]]))
+    for (j in seq_along(idx)) {
+      i <- idx[j]
+      if (k == 1) { dx[i] <<- d[j]; dxu[[i]] <<- top - un[[i]]$x } else { dy[i] <<- d[j]; dyu[[i]] <<- top - un[[i]]$y }
+    }
+  }
+  for (cc in seq_len(ncol)) shift(which(col_of == cc), 1, "x")
+  for (r in seq_len(nrow)) shift(which(row_of == r), 2, "y")
+  list(n = n, ncol = ncol, nrow = nrow, sz = sz, col_of = col_of, row_of = row_of, dx = dx, dy = dy, dxu = dxu, dyu = dyu,
+       cw = max(dx + sz[1, ]), ch = max(dy + sz[2, ]))
+}
+# Panels laid out as an ncol-column grid of fixed-panel gtables, each in a cell as wide / tall as the largest one needs,
+# with a, b, c tags at each cell's top-left corner. v2.29.3: the plotting areas of a row share their top edge and those
+# of a column their left edge (compose_cells()); where every panel has the same in front of it, nothing moves and the
+# figure is what it was.
+compose_fixed_figure <- function(items, ncol = 2, tag_size = 8, font = "Arial", tag_case = "a", tags_on = TRUE,
+                                 tag_labels = NULL, whole_tag = "", whole_size = 8) {
+  cl <- compose_cells(items, ncol)
+  n <- cl$n; ncol <- cl$ncol; nrow <- cl$nrow; sz <- cl$sz; cw <- cl$cw; ch <- cl$ch
   master <- gtable::gtable(widths = grid::unit(rep(cw, ncol), "mm"), heights = grid::unit(rep(ch, nrow), "mm"))
   tags <- if (length(tag_labels) >= n) tag_labels else if (identical(tag_case, "A")) LETTERS else letters   # v2.26.0: 1, 2 / i, ii / A1, A2
   for (i in seq_len(n)) {
     r <- (i - 1) %/% ncol + 1; cc <- (i - 1) %% ncol + 1
     cell <- grid::gTree(children = grid::gList(items[[i]]),
-                        vp = grid::viewport(x = 0, y = 1, width = grid::unit(sz[1, i], "mm"),
+                        vp = grid::viewport(x = if (is.null(cl$dxu[[i]])) 0 else cl$dxu[[i]],
+                                            y = if (is.null(cl$dyu[[i]])) 1 else grid::unit(1, "npc") - cl$dyu[[i]],
+                                            width = grid::unit(sz[1, i], "mm"),
                                             height = grid::unit(sz[2, i], "mm"), just = c("left", "top")))
     master <- gtable::gtable_add_grob(master, cell, t = r, l = cc, name = paste0("cell-", i), clip = "off")
     if (!isTRUE(tags_on)) next   # v2.16: "Add panel letters" off
@@ -15811,8 +15865,8 @@ server <- function(input, output, session) {
       tw <- journal_width_mm(fam, sub("^fit_", "", fsm), input$journal_custom_width_mm %||% 89)
       if (!is.numeric(tw) || !is.finite(tw)) tw <- journal_width_mm(fam, "double", input$journal_custom_width_mm %||% 89)
       mh <- if (fam %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[fam]]$max_h else NA
-      sz <- vapply(items, function(g) attr(g, "size_mm"), numeric(2))
-      ex <- c(max(sz[1, ]) - d[1], max(sz[2, ]) - d[2])
+      cl <- compose_cells(items, nc)   # v2.29.3: the cell as it is laid out (panels lined up), not the largest panel figure
+      ex <- c(cl$cw - d[1], cl$ch - d[2])
       ps <- fit_panel_size(tw, if (is.numeric(mh)) mh else NA, d, c(nc * ex[1], nr * ex[2]), nc, nr)
       items <- lapply(plots, function(pg) fixed_panel_grob(pg, ps[1], ps[2]))
     }
@@ -16737,8 +16791,9 @@ server <- function(input, output, session) {
     }
     c(w, h)
   }
-  fixed_figure <- function(p, kind = "main") {
-    d <- panel_dims_mm(kind)
+  # v2.29.3: dims = the panel size to use instead of the kind's own (Compose: every panel the size of the main figure's)
+  fixed_figure <- function(p, kind = "main", dims = NULL) {
+    d <- if (is.numeric(dims) && length(dims) == 2L && all(is.finite(dims))) dims else panel_dims_mm(kind)
     if (identical(kind, "compare")) d[1] <- d[1] * compare_panel_count(p)   # v2.22: a facet compare figure keeps the panel size per panel
     fit <- attr(p, "kc_panel_fit")
     if (!is.null(fit) && is.finite(fit[["width"]])) {     # v2.26.0: panels sized so the figure is the journal width
@@ -17673,6 +17728,7 @@ server <- function(input, output, session) {
     fig_notes <- character(0)   # v2.21: lines shown under the figure's controls (attr "figure_note"), never on the artwork
     leg_xy <- NULL     # plotted x/y of this figure, for legend_position "inside-auto"
     leg_log_y <- FALSE
+    od_key <- NULL     # v2.29.3: the bars of the OD-at-chosen-times figure (is a corner free for its key?)
     ehw    <- error_half_width()
     eb_col <- sel1("error_bar_color", "sample")
     samps  <- sel_samples()
@@ -18339,6 +18395,19 @@ server <- function(input, output, session) {
         base <- if (logy) 10^floor(log10(min(c(x$value, summ$lo), na.rm = TRUE) / 1.2)) else 0
         pjit <- position_jitter(width = slot * 0.15, height = 0, seed = 1)
         sg   <- summ[is.finite(summ$lo) & is.finite(summ$hi), , drop = FALSE]
+        # v2.29.3: as a panel of a composed figure its key goes inside when a corner is free of bars (or dots): every
+        # bar as a column of points from its base to its whisker top, against the axes as they are drawn
+        od_key <- tryCatch({
+          tr <- function(v) if (logy) log10(v) else v; inv <- function(v) if (logy) 10^v else v
+          top <- ifelse(is.finite(summ$hi), pmax(summ$hi, summ$mean), summ$mean)
+          lo  <- if (sty == "bar") rep(base, nrow(summ)) else ifelse(is.finite(summ$lo), summ$lo, summ$mean)
+          col <- do.call(rbind, lapply(seq_len(nrow(summ)), function(i) {
+            yy <- inv(seq(tr(lo[i]), tr(top[i]), length.out = 12))
+            data.frame(x = rep(summ$xpos[i] + c(-hw, 0, hw), each = length(yy)), y = rep(yy, 3)) }))
+          y_hi <- max(c(top, x$value), na.rm = TRUE); y_lo <- if (sty == "bar") base else min(c(lo, x$value), na.rm = TRUE)
+          list(x = c(col$x, x$xpos), y = c(col$y, x$value), xrange = c(0.5, length(tms) + 0.5), log_y = logy, n = K,
+               yrange = if (logy) c(y_lo, y_hi) else if (sty == "bar") c(0, y_hi * 1.08) else c(y_lo, y_hi))
+        }, error = function(e) NULL)
         g <- ggplot()
         if (sty == "bar")
           g <- g + geom_rect(data = summ, aes(xmin = xpos - hw, xmax = xpos + hw, ymin = base, ymax = mean, fill = sample),
@@ -18557,6 +18626,35 @@ server <- function(input, output, session) {
       stop("Unknown analysis figure type"))
     p <- p + figure_theme_layers(xy = leg_xy, n_entries = length(samps), log_y = leg_log_y,
                                  label_chars = max(nchar(unname(labs_v)), 1))
+    # v2.29.3 (the multi-panel agreement, legends inside their panels). OD at chosen times keeps its key outside because
+    # its bars fill the panel. As a panel of a composed figure the key goes inside when a corner is free of bars (the
+    # corner box a key of this many entries takes holds none), or where the legend setting names a corner; with bars
+    # in every corner it stays beside the panel, since a key over the data is worse than a key beside it. The landmark
+    # and phase figures (a second block of entries: 10 and more with four samples, which covers the curves in any
+    # corner) and the two heatmaps (a colour bar) keep theirs beside the panel; the panels line up either way.
+    key_inside_panel <- FALSE
+    if (identical(type, "od_at_times") && isTRUE(panel_ctx$inside) && !is.null(od_key) &&
+        identical(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], "inside")) {
+      if (identical(sel1("legend_position", "right"), "inside-auto")) {
+        # the axes as they are drawn (the built figure's own ranges), and the room the key takes as fractions of the
+        # panel: measured on the key itself where the panel size is known (the journal standard), else the estimate
+        # the other figures use
+        bld <- tryCatch(kc_with_measure_device({ b0 <- ggplot2::ggplot_build(p + theme(legend.position = "right")); list(b = b0, g = ggplot2::ggplot_gtable(b0)) }),
+                        error = function(e) NULL)
+        pp <- tryCatch(bld$b$layout$panel_params[[1]], error = function(e) NULL)
+        xr <- if (length(pp$x.range) == 2L && all(is.finite(pp$x.range))) pp$x.range else od_key$xrange
+        yr <- if (length(pp$y.range) == 2L && all(is.finite(pp$y.range))) (if (isTRUE(od_key$log_y)) 10^pp$y.range else pp$y.range) else od_key$yrange
+        box <- tryCatch({
+          if (!fixed_mode() || is.null(bld)) stop("no fixed panel")
+          gb <- bld$g$grobs[[which(bld$g$layout$name == "guide-box-right")[1]]]
+          mm <- kc_with_measure_device(c(grid::convertWidth(sum(gb$widths), "mm", valueOnly = TRUE), grid::convertHeight(sum(gb$heights), "mm", valueOnly = TRUE)))
+          bx <- mm / panel_dims_mm("main") + 0.03      # 2 % from the corner, 1 % clear of the bars
+          if (length(bx) == 2L && all(is.finite(bx)) && all(bx > 0.03)) pmin(bx, 0.95) else stop("not measured")
+        }, error = function(e) inside_legend_box(od_key$n, max(nchar(unname(labs_v)), 1)))
+        cnt <- tryCatch(legend_corner_counts(od_key$x, od_key$y, od_key$log_y, box = box, yrange = yr, xrange = xr), error = function(e) NULL)
+        if (!is.null(cnt) && min(cnt) == 0) { p <- p + inside_legend_theme(names(cnt)[which.min(cnt)]); key_inside_panel <- TRUE }
+      } else key_inside_panel <- TRUE
+    }
     if (type == "metric_summary") { # facet strips: axis-title size, no grey box (theme default is 0.8 x base)
       p <- p + theme(strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
@@ -18579,7 +18677,7 @@ server <- function(input, output, session) {
       p <- p + theme(legend.position = "none",
                      strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
-    if (type == "od_at_times")         # v2.21: bars fill the panel, so the key sits outside
+    if (type == "od_at_times" && !key_inside_panel)   # v2.21: bars fill the panel, so the key sits outside (v2.29.3: unless a corner of a composed panel is free)
       p <- p + theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA))
     if (isTRUE(input$custom_aspect_ratio)) p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
     p <- p + (if (identical(type, "metric_summary") && isTRUE(input$metric_horizontal)) coord_flip(clip = "off") else coord_cartesian(clip = "off")) +
@@ -18676,17 +18774,19 @@ server <- function(input, output, session) {
   )
   
   # ── Figure composer (v2.13) ──────────────────────────────────────────────────
-  # compose_figure() is the one place that lays panels out: tools/render_gallery.R
-  # calls it too, so the gallery, the app and the reports agree. Each panel's own
-  # tag is removed, panels are free()d from alignment (an outside legend would
-  # otherwise squeeze the panels beside it), and patchwork adds a, b, c tags in the
-  # journal's panel-label style.
+  # compose_figure() is the one place that lays panels out when the figure keeps its typed size ("fit" size mode):
+  # tools/render_gallery.R calls it too, so the gallery, the app and the reports agree. Each panel's own tag is removed
+  # and patchwork adds a, b, c tags in the journal's panel-label style.
+  # v2.29.3 (the multi-panel agreement): the panels are no longer free()d from alignment. Free panels each took what
+  # their own legend, title and tick labels left of their cell, so they came out unequal and out of line, and a panel
+  # with its legend on the right of a narrow cell had no width at all. Aligned, the plotting areas share the room
+  # equally: same size, rows share their top and bottom edges, columns their left and right edges.
   compose_figure <- function(panels, ncol = 2, tag_size = 8, font = "Arial", tag_case = "a", tags_on = TRUE,
                              tag_labels = NULL, whole_tag = "", whole_size = 8) {
     if (!has_patchwork) stop("The figure composer needs the 'patchwork' package: install.packages('patchwork')")
     panels <- lapply(panels, function(p) {
       ml <- attr(p, "matrix_legend"); p <- p + labs(tag = NULL)
-      if (is.null(ml)) return(patchwork::free(p))
+      if (is.null(ml)) return(p)
       attr(p, "matrix_legend") <- ml; patchwork::wrap_elements(full = drawable_figure(p))   # v2.26.1: the matrix legend comes along
     })
     w <- patchwork::wrap_plots(panels, ncol = ncol)
@@ -18754,9 +18854,12 @@ server <- function(input, output, session) {
     h_mm    <- max(rows, 1L) * num_or(input$compose_panel_height_mm, 60, 20, 250)
     fig <- if (n >= 1 && fixed_mode()) {
       # v2.15: every panel keeps its fixed panel size; the grid is as wide / tall as its cells need
+      # v2.29.3: and that size is one size, the main figure's panel (the phenotype heatmap's height followed its rows
+      # and a single large metric panel was 1.5 x: on their own they still are, composed they match the other panels)
+      pd_one <- panel_dims_mm("main")
       items <- lapply(names(plots), function(nm) { p0 <- plots[[nm]]; ml <- attr(p0, "matrix_legend"); p0 <- p0 + labs(tag = NULL)
                                                    if (!is.null(ml)) attr(p0, "matrix_legend") <- ml   # v2.26.1: kept through + labs()
-                                                   fixed_figure(p0, sub(":.*$", "", nm)) })
+                                                   fixed_figure(p0, sub(":.*$", "", nm), dims = pd_one) })
       g <- compose_fixed_figure(items, ncol = ncol, tag_size = nin("compose_tag_size", 8),
                                 font = sel1("font_family", "Arial"), tag_case = input$compose_tag_case %||% "a",
                                 tags_on = isTRUE(input$compose_tags %||% TRUE))

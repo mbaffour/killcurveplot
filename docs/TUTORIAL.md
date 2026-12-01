@@ -354,6 +354,10 @@ Or choose **A1, A2, A3**: each part carries the figure's letter, and the separat
 > **One rule for every multi-panel figure** (v2.27.3): the split lysis curve, Compare side by side, the analysis figures
 > with several panels and the Compose tab all give each panel the size of a single figure's panel (all equal; the figure
 > grows), with each legend inside a panel. Fit a double column below is there when the figure must be page width.
+>
+> **The panels line up** (v2.29.3): the plotting areas of a row share their top edge and those of a column their left
+> edge. Give one panel a legend on top or on the left, a title of its own or a wider y range, and its row or column
+> neighbours move with it; every panel stays the same size.
 
 ### 9.3 Fit the figure to the page
 
@@ -558,8 +562,15 @@ reference sample, the style (dot plot, bars, box, violin) and optional significa
 ![The Compose figure tab](tutorial/24_tab_compose.jpg)
 
 Tick the panels in the order you want them (the main curve, *one panel per group*, any analysis figure, the fitted
-curves, the compare figure), pick 1 or 2 **Columns**, and **Download composed figure**. Each panel keeps its native
-size, so text stays at 6 to 8 pt, and the panels are lettered a, b, c (or A, B, C) automatically.
+curves, the compare figure), pick 1 or 2 **Columns**, and **Download composed figure**. Text stays at 6 to 8 pt, and
+the panels are lettered a, b, c (or A, B, C) automatically.
+
+Every composed panel is the size of the main figure's panel (65 x 65 mm in the journal standard) and the panels line
+up: rows by their top edge, columns by their left edge, whatever kind of figure each one is (v2.29.3). Each key sits
+inside its panel. Four figures are the exception, because a key inside would cover what they show: the curve
+landmarks and growth phases (a long key with a second block of entries) and the two heatmaps (a colour bar) keep
+theirs beside the panel. *OD at chosen times* puts its key inside when a corner is free of bars and beside the panel
+when bars fill every corner.
 
 ---
 
