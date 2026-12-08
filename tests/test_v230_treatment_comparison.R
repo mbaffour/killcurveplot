@@ -160,6 +160,20 @@ testServer(app, {
   R$auc_note <- as.character(output$s22_auc_note$html)
   S(auc_from = "", auc_to = "", analysis_type = "treatment_effects"); session$flushReact()
 })
+# a sample whose readings stop early (as a well that lysed and was no longer read): the span warning travels with the result
+d3 <- d; for (j in which(names(d3) == "Phage MOI 10")) d3[d3$Time > 60, j] <- NA   # the replicate columns share the name: by position
+testServer(app, {
+  S <- session$setInputs
+  ingest_data(d3, "short.csv"); do.call(S, env$APP_DEFAULTS); S(selected_samples = rv$od_vars, export_format = "svg")
+  S(metrics_ref_sample = "Uninfected", analysis_type = "treatment_effects"); session$flushReact()
+  R$sw <- tcmp_current()$warnings
+  f <- tempfile(fileext = ".txt"); writeLines(c(tcmp_current()$findings, "", tcmp_current()$warnings), f); R$sw_txt <- readLines(f)
+  R$sw_note <- attr(build_analysis_plot("treatment_effects"), "figure_note")
+  R$sw_screen <- as.character(output$tcmp_note$html)
+})
+check("short-span sample: the comparison's warnings, the findings text and the figure note all name it (once on screen)",
+      any(grepl("not read over the same times \\(Phage MOI 10: 0 to 60", R$sw)) && any(grepl("Phage MOI 10: 0 to 60", R$sw_txt)) &&
+        any(grepl("Phage MOI 10: 0 to 60", R$sw_note)) && lengths(regmatches(R$sw_screen, gregexpr("not read over the same times", R$sw_screen))) == 1)
 check("server: the comparison is against the reference sample, in the sample order", nrow(R$tab) == 12 && all(R$tab$control == "Uninfected"))
 check("the screen table: mean +/- SD, reached, difference and % change with CIs, p and Holm p",
       all(c("Treatment mean ± SD", "Reached (treatment / control)", "Difference (95 % CI)", "Change vs control, % (95 % CI)", "p (Holm)") %in% names(R$disp)) &&

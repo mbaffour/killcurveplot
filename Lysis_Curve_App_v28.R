@@ -18974,6 +18974,7 @@ server <- function(input, output, session) {
         tab$lo <- ifelse(is.finite(tab$pct_low), tab$pct_low, tab$pct_change); tab$hi <- ifelse(is.finite(tab$pct_high), tab$pct_high, tab$pct_change)
         span <- diff(range(c(0, tab$lo, tab$hi))); if (!is.finite(span) || span <= 0) span <- 1
         st <- tab[tab$stars %in% c("*", "**", "***"), , drop = FALSE]
+        fig_notes <- c(fig_notes, res$warnings[grepl("^The samples were not read over the same times", res$warnings)])
         fig_notes <- c(fig_notes, paste0("Change from the control '", dname(tab$control[1]), "' in % of its mean, with the 95 % CI. Stars: Holm-adjusted p < 0.05 (*), < 0.01 (**), < 0.001 (***), as in the table."))
         ylabs <- vapply(mets, function(m) as.character(metric_label(m)), "")
         # the key goes in a corner free of points and intervals ("inside-auto"; the y axis runs downwards, hence -y)
@@ -20392,9 +20393,14 @@ server <- function(input, output, session) {
     req(rv$data, sel_samples())
     rm <- replicate_metric_rows_current(); smp <- sample_levels(sel_samples())
     if (!is.null(rm) && nrow(rm)) rm <- rm[order(match(as.character(rm$sample), smp), seq_len(nrow(rm))), , drop = FALSE]
-    treatment_comparison(rm, s22_ref(), metrics = tcmp_metrics_sel(), method = s22_choice(input$tcmp_method, c("welch", "nonparametric"), "welch"),
+    res <- treatment_comparison(rm, s22_ref(), metrics = tcmp_metrics_sel(), method = s22_choice(input$tcmp_method, c("welch", "nonparametric"), "welch"),
                          adjust_across = isTRUE(input$tcmp_adjust_across), tunit = time_unit_from_label(xlab_now()),
                          labels = setNames(vapply(smp, dname, ""), smp))
+    # the AUCs cover different spans: the warning travels with the result (findings download, report, figure note)
+    st <- auc_settings_current()
+    sw <- if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) auc_span_warning(st, setNames(vapply(smp, dname, ""), smp)) else NA_character_
+    if (!is.na(sw)) res$warnings <- c(res$warnings, sw)
+    res
   })
   # The table as the user reads it: display names, mean +/- SD, the difference and the change with their CIs as text.
   tcmp_display <- function(tab, csv = FALSE) {
@@ -20419,8 +20425,7 @@ server <- function(input, output, session) {
                                      ", on the per-replicate values; p is Holm-adjusted across the treatments of each metric", if (isTRUE(input$tcmp_adjust_across)) " and across the metrics" else "", ".")
              else NA_character_,
              relabel_text(res$warnings[!grepl("^Rows marked 'exact log-rank'", res$warnings)], rv$display_names),   # (said above the menus)
-             if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) paste0("AUC: ", auc_settings_text(st), " (set under Area under the curve below).") else NA_character_,
-             if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) auc_span_warning(st, setNames(vapply(sel_samples(), dname, ""), sel_samples())) else NA_character_)
+             if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) paste0("AUC: ", auc_settings_text(st), " (set under Area under the curve below).") else NA_character_)   # (the span warning, if any, is among res$warnings)
   })
   output$tcmp_findings <- renderUI({
     req(rv$data, sel_samples()); res <- tcmp_current(); req(nrow(res$table) > 0)
