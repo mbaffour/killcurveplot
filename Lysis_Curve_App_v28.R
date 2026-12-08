@@ -7380,6 +7380,19 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
     warns <- c(warns, "Some groups have fewer than 3 replicates: low power, so a non-significant result is not evidence of no difference.")
   out(tab[, cols], warns)
 }
+# The methods sentence of a treatment comparison (tab = its table; control = the control's display name).
+treatment_methods_sentence <- function(tab, control, method = "welch", adjust_across = FALSE, auc_text = NULL) {
+  if (is.null(tab) || !nrow(tab)) return(character(0))
+  labs <- unique(tab$metric_label)
+  s <- paste0("Each treatment was compared with the control (", control, ") on the per-replicate values of ", paste(labs, collapse = ", "), " by ",
+              if (identical(method, "nonparametric")) "the Mann-Whitney test" else "Welch's t test", ", with p-values Holm-adjusted across the treatments of each metric",
+              if (isTRUE(adjust_across)) " and across the metrics" else "", "; changes are given as a percentage of the control mean with 95 % confidence intervals from the log ratio of the means (delta method).")
+  if (any(grepl("log-rank", tab$test)))
+    s <- paste0(s, " Event times that a replicate did not reach by its last reading were treated as censored at that reading and compared by an exact permutation log-rank test.")
+  if ("auc" %in% tab$metric && length(auc_text) == 1L && nzchar(auc_text))
+    s <- paste0(s, " The area under the curve was computed for each replicate by the trapezoidal rule ", auc_text, ".")
+  s
+}
 
 # ── end v2.22 statistics and fitting UI helpers ──
 
@@ -18886,8 +18899,8 @@ server <- function(input, output, session) {
           else if (max(nchar(levels(long$sample))) > 6) guide_axis(n.dodge = 2)
           else waiver()
         ast <- if (identical(input$auc_style, "bar")) "bar" else "dot"
-        fig_notes <- c(fig_notes, paste0("Baseline: ", c(none = "none", first = "the first reading of each curve", value = "a fixed value", min = "the minimum of each curve")[[s22_choice(input$auc_baseline, c("none", "first", "value", "min"), "none")]],
-                                         if (nzchar(trimws(input$auc_from %||% "")) || nzchar(trimws(input$auc_to %||% ""))) "; the window typed under Statistics > Area under the curve" else "; the whole curve", "."))
+        st_auc <- auc_settings_current()   # v2.30.0: the settings in words (the shared time range included)
+        fig_notes <- c(fig_notes, paste0("AUC ", if (is.null(st_auc)) "over the whole curve, no baseline" else auc_settings_text(st_auc), " (Statistics > Area under the curve)."))
         metric_summary_styled(ast, long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col, ptsz = ptsz, x_guide = x_guide,
                               y_exp = if (ast == "bar") c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE, key = axis_key) +
           labs(x = NULL, y = axis_y_label(paste0("AUC (", input$y_axis_label %||% "OD", " × ", tunit, ")")))
@@ -20016,7 +20029,9 @@ server <- function(input, output, session) {
         div(class = "stats-note", paste0("Not bootstrapped: ", paste(metric_label(b$dropped), collapse = ", "),
                                          " (relative to the reference sample, so not a property of one curve; the engine does not resample them).")),
       if (!is.null(b$note) && !is.na(b$note)) div(class = "stats-note", b$note),
-      if (few) div(class = "stats-note", "A sample with fewer than two replicates has no interval (NA)."))
+      if (few) div(class = "stats-note", "A sample with fewer than two replicates has no interval (NA)."),
+      if ("auc" %in% b$metrics && isTRUE(tryCatch(auc_settings_current()$active, error = function(e) FALSE)))   # v2.30.0
+        div(class = "stats-note", "The bootstrap AUC is the area under the whole mean curve with no baseline; the baseline and window set under Area under the curve apply to the other tables, not to this interval."))
   })
   output$boot_table <- renderTable({
     req(rv$data, sel_samples())
@@ -20716,6 +20731,11 @@ server <- function(input, output, session) {
     }
     tc <- function(expr) tryCatch(expr, error = function(e) NULL)
     if (isTRUE(s22_stats_seen()) || force) {
+      tcm <- tc(tcmp_current())   # v2.30.0: the treatment comparison first, with its sentences
+      if (!is.null(tcm) && nrow(tcm$table))
+        add("treatment_comparison.csv", paste0("Treatment comparison: each treatment vs the control '", dname(s22_ref()), "'"),
+            paste(c(tcm$findings, relabel_text(tcm$warnings, rv$display_names)), collapse = " "),
+            tcmp_display(tcm$table, csv = TRUE), s22_sig(tcmp_display(tcm$table), 3))
       d <- tc(s22_describe_current())
       if (!is.null(d)) {
         sh <- d[c("sample", "metric_label", "n", "mean", "sd", "sem", "cv_pct", "ci_lo", "ci_hi", "median", "iqr", "min", "max", "skewness", "kurtosis", "geo_mean")]
@@ -20822,6 +20842,10 @@ server <- function(input, output, session) {
   stats22_methods_sentences <- function(force = FALSE) {
     out <- character(0); tc <- function(expr) tryCatch(expr, error = function(e) NULL)
     if (isTRUE(s22_stats_seen()) || force) {
+      tcm <- tc(tcmp_current())   # v2.30.0
+      if (!is.null(tcm) && nrow(tcm$table)) { st <- tc(auc_settings_current())
+        out <- c(out, treatment_methods_sentence(tcm$table, dname(s22_ref()), s22_choice(input$tcmp_method, c("welch", "nonparametric"), "welch"),
+                                                 isTRUE(input$tcmp_adjust_across), if (is.null(st)) NULL else auc_settings_text(st))) }
       d <- tc(s22_describe_current()); n_rep <- if (!is.null(d)) d$n else NULL
       if (!is.null(d)) out <- c(out, stats_method_sentence(d, "describe", what = "Each metric", n = n_rep),
                                 stats_method_sentence(tc(s22_normality_current()), "normality", what = "the metrics", n = n_rep),
