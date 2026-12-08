@@ -107,7 +107,8 @@ testServer(app, {
 
   p0 <- quiet(generate_analysis_plot("metric_summary"))
   check("default: the dot plot (error bar, crossbar, points), no segment layer", is_real_fig(p0) &&
-        identical(layer_classes(p0), c("GeomErrorbar", "GeomCrossbar", "GeomPoint", "GeomText")) && is.null(attr(p0, "figure_note")))
+        identical(layer_classes(p0)[1:4], c("GeomErrorbar", "GeomCrossbar", "GeomPoint", "GeomText")) && all(layer_classes(p0)[-(1:4)] == "GeomText") &&
+        !any(grepl("^Brackets", attr(p0, "figure_note"))))   # v2.31.0: stars vs the control and "n.r." are drawn and noted by default
   for (st in c("dot", "bar", "box", "violin")) {
     session$setInputs(metric_style = st)
     p <- quiet(generate_analysis_plot("metric_summary"))

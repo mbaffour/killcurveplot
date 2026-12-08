@@ -18584,7 +18584,8 @@ server <- function(input, output, session) {
           data.frame(metric = metric_axis_label(m, tunit = tunit, ylab = input$y_axis_label %||% "OD"), raw = z, n = as.integer(n[z]), stringsAsFactors = FALSE)
         }))
         if (!is.null(nr) && nrow(nr)) {
-          fig_notes <- c(fig_notes, paste0("Not reached in the run (no point drawn): ", paste0(nr$metric, ": ", vapply(nr$raw, dname, ""), " (0 of ", nr$n, ")", collapse = "; "), "."))
+          by_m <- split(paste0(vapply(nr$raw, dname, ""), " (0 of ", nr$n, ")"), factor(nr$metric, levels = unique(nr$metric)))
+          fig_notes <- c(fig_notes, paste0("Not reached in the run (no point drawn): ", paste0(names(by_m), ": ", vapply(by_m, paste, "", collapse = ", "), collapse = "; "), "."))
           if (isTRUE(input$stats_mark) && nzchar(ref) && !brk) {
             nr$sample <- factor(unname(labs_v[nr$raw]), levels = levels(long$sample)); nr$metric <- factor(nr$metric, levels = levels(long$metric))
             nr <- nr[!is.na(nr$sample) & !is.na(nr$metric), , drop = FALSE]
