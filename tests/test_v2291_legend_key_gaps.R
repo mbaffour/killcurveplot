@@ -18,7 +18,7 @@ pass <- 0L; fail <- 0L
 check <- function(desc, cond) { if (isTRUE(cond)) { pass <<- pass + 1L; cat("PASS:", desc, "\n") } else { fail <<- fail + 1L; cat("FAIL:", desc, "\n") } }
 env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 check("APP_VERSION is 2.29.1 or later", package_version(env$APP_VERSION) >= "2.29.1")
-check("the axis-figure switch is appended to APP_DEFAULTS, off", identical(tail(names(env$APP_DEFAULTS), 1), "analysis_key_on_axis_figure") && identical(env$APP_DEFAULTS$analysis_key_on_axis_figure, FALSE))
+check("the axis-figure switch is appended to APP_DEFAULTS, off", { nm <- names(env$APP_DEFAULTS); all(nm[-seq_len(match("analysis_key_on_axis_figure", nm))] %in% c("auc_common_window", "tcmp_metrics", "tcmp_method", "tcmp_adjust_across")) } && identical(env$APP_DEFAULTS$analysis_key_on_axis_figure, FALSE))
 
 cat("\n--- gap 9: colour words ---\n")
 cw <- env$colour_words; w1 <- env$colour_word

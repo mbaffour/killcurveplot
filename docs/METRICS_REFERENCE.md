@@ -57,7 +57,7 @@ scenario).
 | `initial_od`, `final_od` | First / last mean value |
 | `max_od`, `time_max_od` | Peak and its time |
 | `global_min_od`, `time_global_min_od` | The curve's global minimum and its time — usually the inoculum, near `t_start`. **Not** the post-lysis floor; see `residual_od` for that. |
-| `auc` | Trapezoidal area under the mean curve |
+| `auc` | Trapezoidal area under the curve. v2.30.0: over the window and above the baseline set under Statistics > Area under the curve (default: the whole curve, no baseline; with "Same time range for every curve" ticked, the range all samples share), the same AUC in every table, figure and test |
 | `mu_max` | Largest centered rolling-window regression slope of ln(mean) vs time (window = smoothing setting, default 5 points; slopes must exceed 1e-10 so flat curves report NA). Any window touching a non-positive OD reading is excluded rather than clamped — see `n_nonpositive_od` below. It is the maximum anywhere on the curve, so on a regrowth curve it can come from the regrowth phase rather than the first growth (the resistant demo curve shows μmax at about 180 min); the landmarks figure draws it where it was found. |
 | `n_nonpositive_od` | Count of time points with OD ≤ 0 (e.g. a blank-subtraction artefact). Windows touching one of these contribute no `mu_max` slope; `mu_max`/`doubling_time`/`lag_phase` may be NA or based on fewer windows when this is > 0. |
 | `doubling_time` | `ln(2)/mu_max`; NA without growth |
@@ -146,7 +146,7 @@ consistent relative order across time points.
 | Metric | Definition |
 |---|---|
 | `relative_growth` | `auc / auc_ref` |
-| `infection_strength` | `1 − auc/auc_ref` over the full run (≡ PhageScore/100 — **not** the Storms virulence index, which uses a bounded integration window) |
+| `infection_strength` | `1 − auc/auc_ref` over the full run (or the AUC window set under Statistics, v2.30.0) (≡ PhageScore/100 — **not** the Storms virulence index, which uses a bounded integration window) |
 | `relative_mu_max`, `relative_max_od` | Ratios vs the reference |
 | `lysis_onset_delta` | `lysis_time − lag_phase` |
 | `centroid_index` | `1 − (centroid_x · centroid_y) / (centroid_x · centroid_y of the reference)` (Hosseini et al. 2024). With replicates the denominator is the **mean of the reference replicates' `centroid_x · centroid_y` products** (not the product of the means), which makes the reference's own index average exactly 0. |

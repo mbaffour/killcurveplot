@@ -599,6 +599,23 @@ paragraph for the reports is drafted and editable here.
 
 ![The Statistics tab](tutorial/27_tab_statistics.jpg)
 
+**Is a treatment different from the control?** Open *Statistics > Treatment comparison* (the first section). Choose
+the control (your untreated or uninfected sample; it is the same setting as the reference sample under Stats &
+Reports) and what to compare: area under the curve (overall growth), peak OD (highest growth), time of peak (when the
+OD starts to fall), lysis onset (the first drop after the peak), lysis complete (the time the OD falls below 0.1),
+μmax and more. Each selected sample is compared with the control on the per-replicate values, and the section gives
+one sentence per comparison, for example *"AUC: Phage MOI 10 lower than Uninfected by 86 % [Welch t, p (Holm) =
+0.00074 \*\*\*]"*, with the significant ones in bold, and the table behind them (means ± SD, the difference and the % change
+with 95 % confidence intervals, p and the Holm-adjusted p). *Treatment effects vs the control* under Analysis figures
+draws it.
+
+- A control that never lyses is not dropped: *Reached* says how many replicates got to the event, and the times are
+  compared by an exact log-rank test that counts the others as not reached by the end of the run. With 3 replicates per
+  sample that test cannot go below p = 0.1, so plan 4 or more replicates when the comparison is "lyses vs never lyses".
+- The AUC is set once, under *Area under the curve* (baseline, time window): every table, figure and test uses it.
+  When the samples were read for different lengths of time, a note says which ones: type a window, or tick *Same
+  time range for every curve*, so every AUC covers the same span.
+
 **Curve fitting**: logistic, Gompertz and Baranyi growth models fitted up to the peak (or the whole curve) on the mean
 curve or each replicate, with the best model by AIC drawn, confidence or prediction bands, lysis-decay fits, the
 exponential-growth window and parameter intervals. Fit warnings (too few points, poorly determined parameters) are

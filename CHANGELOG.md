@@ -1,5 +1,50 @@
 # Changelog
 
+## v2.30.0 — 2026-12-08
+
+**Treatment comparison: is a treatment significantly different from the control? And one AUC everywhere.**
+- **Statistics > Treatment comparison** (first on the tab, open): pick the control and the metrics, and every selected
+  sample is compared with the control on its per-replicate values. One row per metric and treatment: mean ± SD of both,
+  the difference with its 95 % CI, the change in % of the control mean with a 95 % CI (log ratio of the means, delta
+  method), Welch t (default) or Mann-Whitney (no CI beside the mean difference: its interval is for a location shift and
+  cannot reach 95 % with 3 vs 3), p and the Holm-adjusted p (across the treatments of each metric; a box
+  adjusts across all the metrics too), stars, and one sentence per comparison ("AUC: Phage MOI 10 lower than Uninfected
+  by 86 % [Welch t, p (Holm) = 0.00074 ***]"). The significant ones are in bold. CSV and text downloads; the table and
+  its methods sentence go into the reports, the figure bundle and the all-tables archive.
+- **The metrics in the lab's words**: area under the curve (overall growth), peak OD (highest growth), time of peak (when
+  the OD starts to fall), lysis onset (first drop after the peak), lysis complete (time the OD falls below 0.1),
+  μmax (fastest growth rate), and ten more (lag, doubling time, OD drop, lysis efficiency, lysis rate, time to half
+  peak, residual OD, final OD, time of first peak, extinction time). Defaults: the first six.
+- **A control that never lyses is not dropped here.** The replicate comparison under Analysis figures leaves out a sample
+  whose curves never reach lysis and compares the other samples with each other instead (it says so in a note; unchanged).
+  In the treatment comparison "Reached" says how many replicates
+  got there (3 of 3 vs 0 of 3), and when some did not, the pair is compared by an **exact log-rank test** with those
+  replicates counted as not reached by their last reading (censored). With 3 replicates per sample this test cannot give
+  p below 0.1, whatever the data; 4 or more per sample can reach p < 0.05. The app says so next to the table.
+- **No spread within either group** (every replicate peaks at the same reading, common for the time of peak): there is
+  no t statistic, so those rows use the exact permutation test of the difference in means (3 vs 3: smallest p 0.1)
+  instead of reporting "not possible".
+- **One curve per sample**: the differences are given in words without p-values, and a note says a test needs the
+  replicate wells under the same sample name.
+- **The control is the reference sample**: the menu in the section and Stats & Reports > Reference sample are one
+  setting, so every relative metric, star and table is against the same sample.
+- **New figure: Treatment effects vs the control** (Analysis figures and Compose): one row per metric, one point per
+  treatment at its % change with the 95 % CI, a dashed line at no change, stars from the table. It has its legend key,
+  legend text starter and "Place the key on the figure" switch like every figure. Rows with no % change (an event the
+  control never reached) are named under the figure, not drawn.
+- **One AUC everywhere.** The baseline and time window set under Statistics > Area under the curve now give the AUC of
+  the metric summary, the curve and per-replicate metrics, relative growth, infection strength, the all-metrics table
+  and the treatment comparison, not only of that section (they could disagree before). At the default settings (no
+  baseline, whole curve) the numbers are unchanged. The metric definitions in the
+  CSV files and reports, and the metric summary's note, say which AUC was used.
+- **AUCs over different time spans are flagged.** When the samples were not read over the same times, the AUC section,
+  the treatment comparison and the AUC figure say which samples were read over a shorter span, since a curve read for
+  longer gets more area for that alone, and offer the two fixes: type a window, or tick *Same time range for every
+  curve* (the range all samples share; per sample, so one well missing a reading does not shorten it). That box is off
+  by default: a sample whose readings stop once it has lysed (e.g. a fast-lysing sample read only to 40 min while the others run to 360) would
+  otherwise cut every sample's AUC to that short span. The bootstrap AUC (whole mean curve) is labelled when the
+  settings differ.
+
 ## v2.29.3 — 2026-11-30
 
 **The panels of a multi-panel figure line up (the panel-alignment items left by the audit).**
