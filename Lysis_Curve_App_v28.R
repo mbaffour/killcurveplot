@@ -7360,28 +7360,33 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
   unit <- if (nzchar(tunit)) paste0(" ", tunit) else ""
   tab$finding <- vapply(seq_len(nrow(tab)), function(i) {
     x <- tab[i, ]; who <- lab_of(x$sample); ctl <- lab_of(x$control)
-    padj <- if (is.finite(x$p_adj)) paste0(x$test, ", p", if (isTRUE(adjust_across)) " (Holm, all metrics)" else " (Holm)", " = ", fmt_p(x$p_adj), if (x$stars %in% c("*", "**", "***")) paste0(" ", x$stars) else "") else x$test
+    padj <- if (is.finite(x$p_adj)) paste0(x$test, ", p", if (isTRUE(adjust_across)) " (Holm, all metrics)" else " (Holm)", " = ", fmt_p(x$p_adj), if (x$stars %in% c("*", "**", "***")) paste0(" ", x$stars) else "") else ""
     reach <- if (nzchar(x$reached)) paste0(" (reached in ", x$reached, " replicates vs ", x$reached_control, ")") else ""
     if (is.finite(x$z) || grepl("log-rank", x$test)) {   # an event some replicates never reached: say who got there, then the verdict
       when <- function(m, ok) if (ok && is.finite(m)) paste0(" (mean ", fmt(m), unit, ")") else ""
       got <- paste0(who, " reached it in ", x$reached, " replicates", when(x$mean, TRUE), ", ", ctl, " in ", x$reached_control, when(x$mean_control, TRUE))
       verdict <- switch(x$direction, "not tested" = "not tested", "no significant difference" = "not significant",
                         paste0("significantly ", x$direction))
-      return(paste0(x$metric_label, ": ", got, "; ", verdict, " [", padj, "].")) }
+      return(paste0(x$metric_label, ": ", got, "; ", if (nzchar(padj)) paste0(verdict, " [", padj, "]") else x$test, ".")) }
     size <- if (is.finite(x$z)) ""
             else if (tm[i] && is.finite(x$difference)) paste0(" by ", fmt(abs(x$difference)), unit)
             else if (is.finite(x$pct_change)) paste0(" by ", fmt(abs(x$pct_change), 2), " %")
             else if (is.finite(x$difference)) paste0(" by ", fmt(abs(x$difference)))
             else ""
+    why <- sub("^not tested \\((.*)\\)$", "\\1", x$test)
+    raw_dir <- if (!is.finite(x$difference) || x$difference == 0) "" else if (tm[i]) (if (x$difference > 0) "later" else "earlier") else (if (x$difference > 0) "higher" else "lower")
     verdict <- switch(x$direction,
-      "not tested" = paste0("not tested against ", ctl),
+      "not tested" = if (nzchar(raw_dir)) paste0(raw_dir, " than ", ctl, size) else paste0("not tested against ", ctl),
       "no significant difference" = paste0("no significant difference from ", ctl),
       paste0(x$direction, " than ", ctl, size))
-    paste0(x$metric_label, ": ", who, " ", verdict, reach, " [", padj, "].")
+    paste0(x$metric_label, ": ", who, " ", verdict, reach, if (identical(x$direction, "not tested") && nzchar(raw_dir)) paste0("; not tested (", why, ")"),
+           if (nzchar(padj)) paste0(" [", padj, "]"), ".")
   }, character(1))
   tab$z <- NULL
   if (any(grepl("^exact log-rank", tab$test)))
     warns <- c(warns, "Rows marked 'exact log-rank' include replicates that never reached the event in the run; they are counted as not reached by their last reading (censored), not dropped. With 3 against 3 replicates the smallest possible p is 0.1.")
+  if (all(!is.finite(tab$p)) && all(pmax(tab$n, tab$n_control) < 2 | grepl("^not tested", tab$test)) && max(c(0, table(rm$sample))) < 2)
+    warns <- c(warns, "Each sample has a single curve, so nothing can be tested: the differences are shown without p-values. Give the replicate wells of a sample the same column name to compare them.")
   if (any(tab$n < 3 & tab$n >= 2 | tab$n_control < 3 & tab$n_control >= 2))
     warns <- c(warns, "Some groups have fewer than 3 replicates: low power, so a non-significant result is not evidence of no difference.")
   out(tab[, cols], warns)
