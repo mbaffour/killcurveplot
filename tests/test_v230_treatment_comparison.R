@@ -87,6 +87,10 @@ check("one curve per sample: the differences in words, no p, and a note saying w
 check("Mann-Whitney rows carry no CI beside the mean difference (its interval is for a location shift and cannot reach 95 % at 3 vs 3)",
       all(is.na(tcm$table$ci_low[tcm$table$test == "Mann-Whitney"])) && all(is.finite(tcm$table$difference[tcm$table$test == "Mann-Whitney"])))
 rz <- rm; rz$time_max_od[rz$sample == "Phage MOI 10"] <- 60; rz$time_max_od[rz$sample == "Uninfected"] <- 165
+rn <- rm; rn$auc[rn$sample == "Phage MOI 10"] <- NA_real_
+fn <- env$treatment_comparison(rn, "Uninfected", metrics = "auc")$findings
+check("a sample with no value at all says why it was not tested",
+      any(grepl("^AUC: Phage MOI 10 not tested against Uninfected \\(no value in any replicate of Phage MOI 10\\)\\.$", fn)))
 z1 <- env$treatment_comparison(rz, "Uninfected", metrics = "time_max_od", tunit = "min")$table
 check("no spread within either group (time of peak on the reading grid): exact permutation test, not 'not possible'",
       identical(z1$test[z1$sample == "Phage MOI 10"], "exact permutation (no spread within the groups)") && isTRUE(all.equal(z1$p[z1$sample == "Phage MOI 10"], 0.1)) &&

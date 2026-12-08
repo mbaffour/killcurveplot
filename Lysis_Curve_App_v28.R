@@ -7407,7 +7407,9 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
     why <- sub("^not tested \\((.*)\\)$", "\\1", x$test)
     raw_dir <- if (!is.finite(x$difference) || x$difference == 0) "" else if (tm[i]) (if (x$difference > 0) "later" else "earlier") else (if (x$difference > 0) "higher" else "lower")
     verdict <- switch(x$direction,
-      "not tested" = if (nzchar(raw_dir)) paste0(raw_dir, " than ", ctl, size) else paste0("not tested against ", ctl),
+      "not tested" = if (nzchar(raw_dir)) paste0(raw_dir, " than ", ctl, size)
+                     else paste0("not tested against ", ctl, if (!nzchar(reach)) paste0(" (", if (isTRUE(x$n == 0) || isTRUE(x$n_control == 0))
+                       paste0("no value in any replicate of ", if (isTRUE(x$n == 0)) who else ctl) else why, ")")),
       "no significant difference" = paste0("no significant difference from ", ctl),
       paste0(x$direction, " than ", ctl, size))
     paste0(x$metric_label, ": ", who, " ", verdict, reach, if (identical(x$direction, "not tested") && nzchar(raw_dir)) paste0("; not tested (", why, ")"),
