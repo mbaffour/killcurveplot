@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.29.3"
+APP_VERSION <- "2.30.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3555,7 +3555,8 @@ ANALYSIS_FIGURE_CHOICES <- c("Metric summary (replicates, mean \u00b1 SD)" = "me
                              "Fraction of replicates lysed vs time"      = "lysed_fraction",       # v2.21
                              "Per-time comparisons vs reference (stars)" = "per_time",             # v2.22
                              "AUC per sample"                            = "auc",                  # v2.22
-                             "Rate of OD change (dOD/dt)"                = "od_rate")              # v2.22
+                             "Rate of OD change (dOD/dt)"                = "od_rate",              # v2.22
+                             "Treatment effects vs the control (% change, 95 % CI)" = "treatment_effects")   # v2.30.0
 COMPOSE_PANEL_CHOICES <- c("Lysis curve (main)" = "main",
                            "Lysis curve, one panel per group" = "main_by_group",   # v2.18
                            ANALYSIS_FIGURE_CHOICES,
@@ -4004,7 +4005,9 @@ APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(89, 65)),   # 
                   list(error_cap_past_marker = TRUE),                        # v2.28.1: a bar the marker would cover gets caps that reach past it
                   list(analysis_key_on_figure = TRUE, fit_key_on_figure = TRUE, compose_key_on_figure = TRUE, compare_key_on_figure = TRUE),   # v2.28.3: the key switch of every figure tab
                   list(lysis_complete_od = 0.1, lysis_require_complete = FALSE),   # v2.28.3: the lab's definitions: lysis is complete at OD 0.1
-                  list(analysis_key_on_axis_figure = FALSE))   # v2.29.1: the key switch for the figures that name their samples on the axis (off: they look as before)
+                  list(analysis_key_on_axis_figure = FALSE),   # v2.29.1: the key switch for the figures that name their samples on the axis (off: they look as before)
+                  list(auc_common_window = TRUE, tcmp_metrics = c("auc", "max_od", "time_max_od", "lysis_time", "lysis_complete_time", "mu_max"),
+                       tcmp_method = "welch", tcmp_adjust_across = FALSE))   # v2.30.0: one AUC over a shared time range; the treatment comparison
 # ── Sample groups (v2.18) ─────────────────────────────────────────────────────
 # The group of each sample as a named character vector (names = samples; a blank group is "Other"), or
 # NULL when fewer than `min_groups` distinct non-blank groups exist. attr(, "levels") = the groups in
@@ -7145,6 +7148,239 @@ auc_settings_from_inputs <- function(baseline = "none", baseline_value = 0, from
   f <- s22_num(from); t <- s22_num(to)
   list(baseline = bl, baseline_value = bv, t_from = if (is.finite(f)) f else NULL, t_to = if (is.finite(t)) t else NULL)
 }
+# ── v2.30.0: one AUC everywhere, and each treatment against the control ───────────────────────────────────────────────
+# The area under the curve set under Statistics > Area under the curve (baseline, time window) is the AUC of every table,
+# figure and test (the metric summary, the curve and replicate metrics, relative growth, infection strength, the
+# treatment comparison), not only of its own section. With no window typed, curves that end (or start) at different
+# times are integrated over the time range they all share, so their areas are comparable; auc_common_window() gives it.
+# rp: a replicate (or mean-curve) frame with time, variable (or sample) and value (or mean_value / od) columns.
+auc_common_window <- function(rp) {
+  d <- .s22_as_long(if (!is.null(rp) && "mean_value" %in% names(rp) && !"value" %in% names(rp)) transform(rp, value = mean_value) else rp)
+  if (is.null(d)) return(NULL)
+  d <- d[is.finite(d$od), , drop = FALSE]
+  if (!nrow(d)) return(NULL)
+  lo <- tapply(d$time, d$well, min); hi <- tapply(d$time, d$well, max)
+  w <- c(max(lo), min(hi))
+  list(from = w[1], to = w[2], trimmed = any(lo < w[1] - 1e-9) || any(hi > w[2] + 1e-9), valid = w[2] > w[1])
+}
+# The settings auc_table() is run with: the typed window, else (common = TRUE) the shared range when the curves differ.
+# $active is FALSE when they give the engine's own whole-curve AUC (no baseline, no window): nothing is replaced then.
+auc_settings_resolved <- function(settings, rp, common = TRUE) {
+  s <- settings %||% list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL)
+  s$trimmed <- FALSE
+  if (is.null(s$t_from) && is.null(s$t_to) && isTRUE(common)) {
+    cw <- auc_common_window(rp)
+    if (!is.null(cw) && isTRUE(cw$trimmed) && isTRUE(cw$valid)) { s$t_from <- cw$from; s$t_to <- cw$to; s$trimmed <- TRUE }
+  }
+  s$active <- !identical(s$baseline, "none") || !is.null(s$t_from) || !is.null(s$t_to)
+  s
+}
+# Plain words for the settings (notes, figure notes, methods).
+auc_settings_text <- function(s, fmt = function(x) format(signif(x, 4))) {
+  bl <- c(none = "no baseline", first = "above the first reading of each curve", value = paste0("above a fixed baseline of ", fmt(s$baseline_value %||% 0)),
+          min = "above the minimum of each curve")[[s$baseline %||% "none"]]
+  win <- if (isTRUE(s$trimmed)) paste0("from ", fmt(s$t_from), " to ", fmt(s$t_to), " (the time range every curve covers)")
+         else if (!is.null(s$t_from) || !is.null(s$t_to)) paste0("from ", if (is.null(s$t_from)) "the start" else fmt(s$t_from), " to ", if (is.null(s$t_to)) "the end" else fmt(s$t_to))
+         else "over the whole curve"
+  paste0(win, ", ", bl)
+}
+# Replace the auc column of a metrics table (per replicate: sample + replicate; mean curve: sample) by auc_table() with
+# the resolved settings, and re-derive the two AUC ratios to the reference. Unchanged when the settings are not active.
+apply_auc_settings <- function(m, curves, settings, ref = NULL) {
+  if (is.null(m) || !nrow(m) || !"auc" %in% names(m) || is.null(settings) || !isTRUE(settings$active)) return(m)
+  cv <- if ("mean_value" %in% names(curves) && !"value" %in% names(curves)) transform(curves, value = mean_value) else curves
+  at <- auc_table(cv, baseline = settings$baseline, baseline_value = settings$baseline_value, t_from = settings$t_from, t_to = settings$t_to)$replicates
+  if (is.null(at) || !nrow(at)) return(m)
+  by_rep <- "replicate" %in% names(m) && "replicate" %in% names(cv)
+  key_m  <- if (by_rep) paste(m$sample, m$replicate, sep = "\r") else as.character(m$sample)
+  key_a  <- if (by_rep) paste(at$sample, at$replicate, sep = "\r") else as.character(at$sample)
+  m$auc  <- at$auc[match(key_m, key_a)]
+  if (!is.null(ref) && length(ref) == 1L && nzchar(ref) && ref %in% m$sample) {
+    ra <- mean(m$auc[m$sample == ref], na.rm = TRUE)
+    if ("relative_growth" %in% names(m))    m$relative_growth    <- if (is.finite(ra) && ra > 0) m$auc / ra else NA_real_
+    if ("infection_strength" %in% names(m)) m$infection_strength <- if (is.finite(ra) && ra > 0) 1 - m$auc / ra else NA_real_
+  }
+  attr(m, "auc_settings") <- settings
+  m
+}
+
+# Metrics that are the time of an event a curve may never reach in the run (NA = not reached by its last reading).
+EVENT_TIME_METRICS <- c("lysis_time", "lysis_complete_time", "extinction_time", "t_half_max_decline")
+# Metrics in time units (the treatment comparison says "earlier" / "later" for these, "higher" / "lower" for the rest).
+TIME_UNIT_METRICS <- c(EVENT_TIME_METRICS, "time_max_od", "t_first_peak", "lag_phase", "doubling_time", "centroid_x")
+# The questions the treatment comparison answers, in the lab's words, and the metric that answers each.
+TCMP_METRIC_CHOICES <- c(
+  "Area under the curve (overall growth)"                   = "auc",
+  "Peak OD (highest growth)"                                = "max_od",
+  "Time of peak (when the OD starts to fall)"               = "time_max_od",
+  "Lysis onset (first drop after the peak)"                 = "lysis_time",
+  "Lysis complete (time the OD falls below the set OD)"     = "lysis_complete_time",
+  "μmax (fastest growth rate)"                          = "mu_max",
+  "Lag phase"                                               = "lag_phase",
+  "Doubling time"                                           = "doubling_time",
+  "OD drop (peak minus the lowest OD after it)"             = "od_drop",
+  "Lysis efficiency (fraction of the peak lost)"            = "lysis_efficiency",
+  "Lysis rate"                                              = "lysis_rate",
+  "Time to half peak"                                       = "t_half_max_decline",
+  "Residual OD after lysis"                                 = "residual_od",
+  "Final OD"                                                = "final_od",
+  "Time of first peak"                                      = "t_first_peak",
+  "Extinction time"                                         = "extinction_time")
+TCMP_DEFAULT_METRICS <- c("auc", "max_od", "time_max_od", "lysis_time", "lysis_complete_time", "mu_max")
+
+# Two-group log-rank statistic (O - E) / sqrt(V) for group g (logical) with right-censored times (event FALSE =
+# not reached by that time). Positive: group g reaches the event sooner than expected.
+logrank_z <- function(time, event, g) {
+  ut <- sort(unique(time[event]))
+  if (!length(ut)) return(NA_real_)
+  O <- 0; E <- 0; V <- 0
+  for (t in ut) {
+    at <- time >= t; n <- sum(at); n1 <- sum(at & g); d <- sum(time == t & event); d1 <- sum(time == t & event & g)
+    O <- O + d1; E <- E + d * n1 / n
+    if (n > 1) V <- V + d * (n1 / n) * (1 - n1 / n) * (n - d) / (n - 1)
+  }
+  if (!is.finite(V) || V <= 0) return(NA_real_)
+  (O - E) / sqrt(V)
+}
+# Log-rank test of group a against group b. Exact: the two-sided permutation p over every way of splitting the pooled
+# replicates into groups of these sizes (20 splits for 3 vs 3, so the smallest p is 0.1: three replicates cannot show
+# more), used whenever there are at most max_exact splits; otherwise the normal approximation.
+logrank_test <- function(t_a, e_a, t_b, e_b, max_exact = 20000L) {
+  time <- c(t_a, t_b); event <- as.logical(c(e_a, e_b)); na <- length(t_a); n <- length(time)
+  z0 <- logrank_z(time, event, seq_len(n) <= na)
+  if (!is.finite(z0)) return(list(p = NA_real_, z = NA_real_, method = "log-rank"))
+  if (na >= 1L && na < n && choose(n, na) <= max_exact) {
+    cmb <- utils::combn(n, na)
+    zs <- apply(cmb, 2, function(ix) { g <- rep(FALSE, n); g[ix] <- TRUE; logrank_z(time, event, g) })
+    zs[!is.finite(zs)] <- 0
+    return(list(p = mean(abs(zs) >= abs(z0) - 1e-9), z = z0, method = "exact log-rank"))
+  }
+  list(p = 2 * stats::pnorm(-abs(z0)), z = z0, method = "log-rank (normal approximation)")
+}
+
+# Each treatment against the control, for each metric: n, mean +/- SD of both, the difference with its CI, the change in %
+# of the control mean with a log-delta CI, the test, p, the Holm-adjusted p (across the treatments of a metric; with
+# adjust_across = TRUE across the whole table), stars, the direction and a sentence. rm: compute_replicate_metric_rows().
+# An event a replicate never reached in the run (lysis onset, lysis complete, extinction, time to half peak) is never
+# dropped: "reached" says how many got there, and when any replicate of the pair did not, the two are compared by an
+# exact log-rank test with the replicates that did not reach it censored at their last reading (difference and % change
+# are then left out: a mean of the replicates that got there is not the group's mean). The control is never swapped for
+# another sample. tunit: the time unit for the sentences.
+treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, method = c("welch", "nonparametric"),
+                                 adjust_across = FALSE, level = 0.95, tunit = "", labels = NULL, alpha = 0.05) {
+  method <- match.arg(method)
+  cols <- c("metric", "metric_label", "sample", "control", "n", "n_control", "reached", "reached_control", "mean", "sd",
+            "mean_control", "sd_control", "difference", "ci_low", "ci_high", "pct_change", "pct_low", "pct_high",
+            "test", "p", "p_adj", "stars", "direction", "finding")
+  empty <- data.frame(matrix(nrow = 0, ncol = length(cols), dimnames = list(NULL, cols)))
+  for (k in c("n", "n_control", "mean", "sd", "mean_control", "sd_control", "difference", "ci_low", "ci_high", "pct_change", "pct_low", "pct_high", "p", "p_adj"))
+    empty[[k]] <- numeric(0)
+  for (k in setdiff(cols, names(Filter(is.numeric, empty)))) empty[[k]] <- character(0)
+  out <- function(tab, w) list(table = tab, warnings = w, findings = if (nrow(tab)) tab$finding else character(0))
+  if (is.null(rm) || !nrow(rm)) return(out(empty, "No per-replicate metrics: load data with replicates."))
+  if (is.null(control) || !length(control) || !nzchar(control) || !control %in% rm$sample)
+    return(out(empty, "Choose the control sample."))
+  lab_of <- function(s) { s <- as.character(s); if (!is.null(labels) && all(s %in% names(labels))) unname(labels[s]) else s }
+  fmt <- function(x, d = 3) sub("\\.$", "", formatC(signif(x, d), format = "fg", digits = d, flag = "#"))
+  fmt_p <- function(p) if (!is.finite(p)) "NA" else if (p < 1e-4) "< 0.0001" else fmt(p, 2)
+  treat <- setdiff(unique(as.character(rm$sample)), control)
+  if (!length(treat)) return(out(empty, "Select at least one sample besides the control."))
+  metrics <- metrics[metrics %in% names(rm)]
+  warns <- character(0); rows <- list()
+  b_all <- rm[rm$sample == control, , drop = FALSE]
+  for (m in metrics) {
+    mlab <- as.character(metric_label(m)); is_event <- m %in% EVENT_TIME_METRICS; is_time <- m %in% TIME_UNIT_METRICS
+    vb_all <- suppressWarnings(as.numeric(b_all[[m]]))
+    if (!any(is.finite(vb_all)) && !any(is.finite(suppressWarnings(as.numeric(rm[[m]]))))) {
+      warns <- c(warns, paste0(mlab, ": no sample has a value (", if (is_event) "no curve reached it" else "not computed for these curves", ")."))
+      if (!is_event) next
+    }
+    for (s in treat) {
+      a_all <- rm[rm$sample == s, , drop = FALSE]
+      va_all <- suppressWarnings(as.numeric(a_all[[m]]))
+      a <- va_all[is.finite(va_all)]; b <- vb_all[is.finite(vb_all)]
+      Na <- length(va_all); Nb <- length(vb_all)
+      r <- list(metric = m, metric_label = mlab, sample = s, control = control, n = length(a), n_control = length(b),
+                reached = if (is_event) paste0(length(a), " of ", Na) else "", reached_control = if (is_event) paste0(length(b), " of ", Nb) else "",
+                mean = if (length(a)) mean(a) else NA_real_, sd = if (length(a) >= 2) stats::sd(a) else NA_real_,
+                mean_control = if (length(b)) mean(b) else NA_real_, sd_control = if (length(b) >= 2) stats::sd(b) else NA_real_,
+                difference = NA_real_, ci_low = NA_real_, ci_high = NA_real_, pct_change = NA_real_, pct_low = NA_real_, pct_high = NA_real_,
+                test = "", p = NA_real_, z = NA_real_)
+      censored <- is_event && (length(a) < Na || length(b) < Nb)
+      if (censored) {
+        if (!length(a) && !length(b)) r$test <- "not tested (neither reached it)"
+        else if (Na < 2 || Nb < 2) r$test <- "not tested (fewer than 2 replicates)"
+        else {
+          ta <- ifelse(is.finite(va_all), va_all, suppressWarnings(as.numeric(a_all$t_end)))
+          tb <- ifelse(is.finite(vb_all), vb_all, suppressWarnings(as.numeric(b_all$t_end)))
+          if (any(!is.finite(c(ta, tb)))) r$test <- "not tested (no last reading to censor at)"
+          else { lr <- logrank_test(ta, is.finite(va_all), tb, is.finite(vb_all)); r$p <- lr$p; r$z <- lr$z; r$test <- lr$method }
+        }
+      } else if (length(a) >= 2 && length(b) >= 2) {
+        r$difference <- mean(a) - mean(b)
+        if (method == "welch") {
+          tt <- tryCatch(stats::t.test(a, b, conf.level = level), error = function(e) NULL)
+          r$test <- "Welch t"
+        } else {
+          exact <- length(unique(c(a, b))) == length(c(a, b)) && length(a) + length(b) < 50
+          tt <- tryCatch(suppressWarnings(stats::wilcox.test(a, b, exact = exact, conf.int = TRUE, conf.level = level)), error = function(e) NULL)
+          r$test <- "Mann-Whitney"
+        }
+        if (is.null(tt)) r$test <- paste0(r$test, " (not possible: no spread in either group)")
+        else { r$p <- unname(tt$p.value); if (!is.null(tt$conf.int)) { r$ci_low <- tt$conf.int[1]; r$ci_high <- tt$conf.int[2] } }
+        # the change in % of the control mean; CI from the log of the ratio of means (delta method, Welch-Satterthwaite df)
+        if (mean(a) > 0 && mean(b) > 0) {
+          rr <- mean(a) / mean(b); r$pct_change <- (rr - 1) * 100
+          va <- stats::var(a) / length(a); vb <- stats::var(b) / length(b)
+          se <- sqrt(va / mean(a)^2 + vb / mean(b)^2)
+          df <- if (va + vb > 0) (va / mean(a)^2 + vb / mean(b)^2)^2 / ((va / mean(a)^2)^2 / (length(a) - 1) + (vb / mean(b)^2)^2 / (length(b) - 1)) else NA_real_
+          if (is.finite(se) && se > 0 && is.finite(df)) {
+            q <- stats::qt(1 - (1 - level) / 2, df)
+            r$pct_low <- (rr * exp(-q * se) - 1) * 100; r$pct_high <- (rr * exp(q * se) - 1) * 100
+          }
+        }
+      } else {
+        r$test <- "not tested (fewer than 2 values)"
+        if (length(a) && length(b)) { r$difference <- mean(a) - mean(b); if (mean(b) > 0 && mean(a) > 0) r$pct_change <- (mean(a) / mean(b) - 1) * 100 }
+      }
+      rows[[length(rows) + 1L]] <- r
+    }
+  }
+  if (!length(rows)) return(out(empty, warns))
+  tab <- do.call(rbind, lapply(rows, function(r) as.data.frame(r, stringsAsFactors = FALSE)))
+  tab$p_adj <- NA_real_
+  fam <- if (isTRUE(adjust_across)) rep("all", nrow(tab)) else tab$metric
+  for (f in unique(fam)) { i <- which(fam == f & is.finite(tab$p)); if (length(i)) tab$p_adj[i] <- stats::p.adjust(tab$p[i], method = "holm") }
+  tab$stars <- ifelse(is.finite(tab$p_adj), sig_stars(tab$p_adj), "")
+  sig <- is.finite(tab$p_adj) & tab$p_adj < alpha
+  up  <- ifelse(is.finite(tab$z), tab$z > 0, tab$difference > 0)   # log-rank: z > 0 = the treatment reaches the event sooner
+  tm  <- tab$metric %in% TIME_UNIT_METRICS; ev <- is.finite(tab$z)
+  tab$direction <- ifelse(!is.finite(tab$p_adj), "not tested", ifelse(!sig, "no significant difference",
+                     ifelse(ev, ifelse(up, "earlier", "later"), ifelse(tm, ifelse(up, "later", "earlier"), ifelse(up, "higher", "lower")))))
+  unit <- if (nzchar(tunit)) paste0(" ", tunit) else ""
+  tab$finding <- vapply(seq_len(nrow(tab)), function(i) {
+    x <- tab[i, ]; who <- lab_of(x$sample); ctl <- lab_of(x$control)
+    padj <- if (is.finite(x$p_adj)) paste0(x$test, ", p", if (isTRUE(adjust_across)) " (Holm, all metrics)" else " (Holm)", " = ", fmt_p(x$p_adj), if (x$stars %in% c("*", "**", "***")) paste0(" ", x$stars) else "") else x$test
+    reach <- if (nzchar(x$reached)) paste0(" (reached in ", x$reached, " replicates vs ", x$reached_control, ")") else ""
+    size <- if (is.finite(x$z)) ""
+            else if (tm[i] && is.finite(x$difference)) paste0(" by ", fmt(abs(x$difference)), unit)
+            else if (is.finite(x$pct_change)) paste0(" by ", fmt(abs(x$pct_change), 2), " %")
+            else if (is.finite(x$difference)) paste0(" by ", fmt(abs(x$difference)))
+            else ""
+    verdict <- switch(x$direction,
+      "not tested" = paste0("not tested against ", ctl),
+      "no significant difference" = paste0("no significant difference from ", ctl),
+      paste0(x$direction, " than ", ctl, size))
+    paste0(x$metric_label, ": ", who, " ", verdict, reach, " [", padj, "].")
+  }, character(1))
+  tab$z <- NULL
+  if (any(grepl("^exact log-rank", tab$test)))
+    warns <- c(warns, "Rows marked 'exact log-rank' include replicates that never reached the event in the run; they are counted as not reached by their last reading (censored), not dropped. With 3 against 3 replicates the smallest possible p is 0.1.")
+  if (any(tab$n < 3 & tab$n >= 2 | tab$n_control < 3 & tab$n_control >= 2))
+    warns <- c(warns, "Some groups have fewer than 3 replicates: low power, so a non-significant result is not evidence of no difference.")
+  out(tab[, cols], warns)
+}
+
 # ── end v2.22 statistics and fitting UI helpers ──
 
 # ── v2.21 figure helpers ──
@@ -12007,6 +12243,11 @@ ui <- fluidPage(lang = "en",
                     "sample's time points, p < 0.05: * < 0.05, ** < 0.01, *** < 0.001), in the sample's colour. The adjustment and the repeated-measures ",
                     "ANOVA are under Statistics > Time-course ANOVA; the reference is set under Stats & Reports. Samples are labelled at the end of their ",
                     "curves (no legend). Exploratory with n = 3.")),
+                conditionalPanel("input.analysis_type == 'treatment_effects'",
+                  p(style = "font-size:.78em;color:#777;",
+                    "Each treatment's change from the control, in % of the control mean, with its 95 % confidence interval, one row per metric; ",
+                    "stars mark a Holm-adjusted p < 0.05. The control, the metrics and the test are chosen under Statistics > Treatment comparison, ",
+                    "where the full table and the sentences are.")),
                 conditionalPanel("input.analysis_type == 'auc'",
                   selectInput("auc_style", "Style:", choices = c("Dot plot (replicates, mean bar)" = "dot", "Bar (mean \u00b1 error, replicates as points)" = "bar"),
                               selected = APP_DEFAULTS$auc_style),
@@ -12122,7 +12363,7 @@ ui <- fluidPage(lang = "en",
                   p(style = "font-size:.78em;color:#777;",
                     "A replicate counts as lysed after its sample's peak once its OD is below the threshold (0.5 = half of the ",
                     "peak). The step curve is the fraction of replicates lysed at each time; the point marks when half are.")),
-                conditionalPanel("['metric_summary', 'od_at_times', 'time_to_threshold', 'replicate_facets', 'lysed_fraction', 'per_time', 'auc', 'dose_response', 'metric_explorer'].indexOf(input.analysis_type) >= 0",
+                conditionalPanel("['metric_summary', 'od_at_times', 'time_to_threshold', 'replicate_facets', 'lysed_fraction', 'per_time', 'auc', 'dose_response', 'metric_explorer', 'treatment_effects'].indexOf(input.analysis_type) >= 0",
                   uiOutput("analysis_figure_note"))
               ),
               column(3,
@@ -12274,6 +12515,34 @@ ui <- fluidPage(lang = "en",
           p(style = "font-size:.85em;color:#555;",
             "Everything the reports and CSV downloads contain, in one place: review it here, ",
             "download each table, and edit the Methods paragraph that goes into the reports."),
+          # v2.30.0: the comparisons the lab makes most, in one place: each treatment against the control
+          tags$details(open = NA, class = "stats-section", id = "tcmp_section",
+            tags$summary(tags$b("Treatment comparison (each treatment vs the control)")),
+            div(class = "panel-section",
+              p(style = "font-size:.78em;color:#777;",
+                "Is a treatment significantly different from the control? Each metric is computed on every replicate curve, then each selected ",
+                "sample is compared with the control: means \u00b1 SD, the difference and the change in % of the control with 95 % confidence ",
+                "intervals, the test, p and the Holm-adjusted p, and one sentence per comparison. Lysis onset is the first drop after the peak ",
+                "(the decline set under Stats & Reports, 5 % by default); lysis complete is the time the OD falls below the 'lysis complete' OD (0.1)."),
+              p(class = "stats-note",
+                "A replicate that never reaches an event in the run (an uninfected control never lyses) is not dropped: 'Reached' counts them and ",
+                "the pair is compared by an exact log-rank test with those replicates counted as not reached by their last reading. With 3 ",
+                "replicates per sample that test cannot give p below 0.1, whatever the data; 4 or more replicates per sample can reach p < 0.05."),
+              fluidRow(
+                column(4, uiOutput("tcmp_control_ui")),
+                column(8, selectInput("tcmp_metrics", "Compare:", choices = TCMP_METRIC_CHOICES, selected = APP_DEFAULTS$tcmp_metrics,
+                                      multiple = TRUE, width = "100%"))),
+              fluidRow(
+                column(4, radioButtons("tcmp_method", "Test:", choices = c("Welch t (default)" = "welch", "Mann-Whitney" = "nonparametric"),
+                                       selected = APP_DEFAULTS$tcmp_method, inline = TRUE)),
+                column(8, checkboxInput("tcmp_adjust_across", "Also adjust p across all the metrics compared (stricter)", APP_DEFAULTS$tcmp_adjust_across))),
+              uiOutput("tcmp_note"),
+              uiOutput("tcmp_findings"),
+              div(style = "overflow-x:auto;", tableOutput("tcmp_table")),
+              p(style = "font-size:.78em;color:#777;margin-top:6px;",
+                "The figure is 'Treatment effects vs the control' under Analysis figures (and the Compose figure panels)."),
+              downloadButton("downloadTreatmentCSV", "Treatment comparison (CSV)"),
+              downloadButton("downloadTreatmentFindings", "Findings (text)"))),
           tags$details(open = NA, class = "stats-section",
             tags$summary(tags$b("Summary statistics")),
             div(class = "panel-section",
@@ -12481,6 +12750,8 @@ ui <- fluidPage(lang = "en",
                 column(2, textInput("auc_from", "From time:", APP_DEFAULTS$auc_from, placeholder = "start")),
                 column(2, textInput("auc_to", "To time:", APP_DEFAULTS$auc_to, placeholder = "end")),
                 column(2, checkboxInput("auc_relative", "Relative to the reference", APP_DEFAULTS$auc_relative))),
+              checkboxInput("auc_common_window", "Same time range for every curve (when the curves end at different times, use the range they all share)",
+                            APP_DEFAULTS$auc_common_window),
               uiOutput("s22_auc_note"),
               h5("AUC per sample"),
               div(style = "overflow-x:auto;", tableOutput("s22_auc_table")),
@@ -17669,14 +17940,22 @@ server <- function(input, output, session) {
     if (!is.numeric(p) || !is.finite(p)) p <- 5
     structure(min(max(p, 1), 50) / 100, complete_od = lysis_floor_current(), require_complete = isTRUE(input$lysis_require_complete))
   }
+  # v2.30.0: the AUC of Statistics > Area under the curve (baseline, window; the time range every curve covers when they
+  # differ) is the AUC of every metric table, figure and test. NULL when it cannot be read: the engine's own AUC stays.
+  auc_settings_current <- function(rp = prepare_replicate_data()) tryCatch(
+    auc_settings_resolved(auc_settings_from_inputs(input$auc_baseline, input$auc_baseline_value, input$auc_from, input$auc_to),
+                          rp, common = isTRUE(input$auc_common_window %||% APP_DEFAULTS$auc_common_window)),
+    error = function(e) { reraise_time_limit(e); NULL })
   replicate_metric_rows_current <- function() {
-    compute_replicate_metric_rows(prepare_replicate_data(),
+    rp <- prepare_replicate_data()
+    rm <- compute_replicate_metric_rows(rp,
                                   smooth_window      = smooth_win(),
                                   peak_smooth_window = peak_win(),
                                   ref_sample         = sel1("metrics_ref_sample"),
                                   peak_mode          = sel1("metrics_peak_mode", "global"),
                                   lysis_threshold    = lysis_threshold_current(),
                                   extinction_threshold = extinction_current(), t_stat_override = t_stat_override_current())   # v2.22
+    apply_auc_settings(rm, rp, auc_settings_current(rp), sel1("metrics_ref_sample"))   # v2.30.0: one AUC everywhere
   }
   analysis_stat_metric <- function() {
     if (identical(sel1("analysis_type"), "dose_response")) sel1("analysis_dose_metric", "lysis_time")
@@ -18613,6 +18892,38 @@ server <- function(input, output, session) {
                               y_exp = if (ast == "bar") c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE, key = axis_key) +
           labs(x = NULL, y = axis_y_label(paste0("AUC (", input$y_axis_label %||% "OD", " × ", tunit, ")")))
       },
+      treatment_effects = {
+        # v2.30.0: Statistics > Treatment comparison drawn: one row per metric, one point per treatment at its change from the
+        # control (% of the control mean) with the 95 % CI, a line at 0 (no change), stars = the Holm-adjusted p of the table.
+        # Rows without a % change (an event the control never reached: tested by the log-rank test, no mean to compare) are
+        # named in the figure note, not drawn.
+        res <- tcmp_current(); tab <- res$table
+        if (is.null(tab) || !nrow(tab)) stop(if (length(res$warnings)) res$warnings[1] else "Nothing to compare: choose the control under Statistics > Treatment comparison.")
+        ok <- is.finite(tab$pct_change)
+        if (any(!ok)) fig_notes <- c(fig_notes, paste0("Not drawn (no % change: see the table): ",
+          paste(unique(paste0(tab$metric_label[!ok], " (", vapply(tab$sample[!ok], dname, ""), ")")), collapse = "; "), "."))
+        tab <- tab[ok, , drop = FALSE]
+        if (!nrow(tab)) stop("No metric has a % change to draw: every compared event was never reached by the control. See the table under Statistics.")
+        mets <- unique(tab$metric); tr <- intersect(sample_levels(samps), unique(tab$sample)); k <- length(tr)
+        off <- if (k > 1) (seq_len(k) - (k + 1) / 2) * min(0.7 / k, 0.22) else 0
+        tab$y <- match(tab$metric, mets) + off[match(tab$sample, tr)]
+        tab$variable <- factor(tab$sample, levels = tr)
+        tab$lo <- ifelse(is.finite(tab$pct_low), tab$pct_low, tab$pct_change); tab$hi <- ifelse(is.finite(tab$pct_high), tab$pct_high, tab$pct_change)
+        span <- diff(range(c(0, tab$lo, tab$hi))); if (!is.finite(span) || span <= 0) span <- 1
+        st <- tab[tab$stars %in% c("*", "**", "***"), , drop = FALSE]
+        fig_notes <- c(fig_notes, paste0("Change from the control '", dname(tab$control[1]), "' in % of its mean, with the 95 % CI. Stars: Holm-adjusted p < 0.05 (*), < 0.01 (**), < 0.001 (***), as in the table."))
+        ylabs <- vapply(mets, function(m) as.character(metric_label(m)), "")
+        g <- ggplot(tab, aes(x = pct_change, y = y, color = variable, shape = variable, fill = variable)) +
+          geom_vline(xintercept = 0, linewidth = pt2lw(0.5), colour = "grey45", linetype = "dashed") +
+          geom_linerange(aes(xmin = lo, xmax = hi, y = y, color = variable), linewidth = pt2lw(0.75), inherit.aes = FALSE, show.legend = FALSE) +
+          geom_point(size = ptsz)
+        if (nrow(st)) g <- g + geom_text(data = st, aes(x = hi + 0.03 * span, y = y, label = stars, color = variable), hjust = 0, vjust = 0.75,
+                                         size = ptsz * 1.2, fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
+        g + base_scales_nf[1] + marker_scales(samps, aes_v, labs_m) +
+          scale_y_continuous(breaks = seq_along(mets), labels = ylabs, trans = "reverse", expand = expansion(add = 0.5)) +
+          scale_x_continuous(expand = expansion(mult = c(0.06, 0.14))) +
+          labs(x = paste0("Change vs ", dname(tab$control[1]), " (%)"), y = NULL)
+      },
       heatmap = {
         pd <- prepare_plot_data()
         pd$variable <- factor(pd$variable, levels = rev(sample_levels(samps)), labels = rev(unname(labs_v[sample_levels(samps)])))
@@ -19114,6 +19425,7 @@ server <- function(input, output, session) {
                           lysis_threshold     = lysis_threshold_current(),
                           extinction_threshold = extinction_current(),            # v2.22: Stats & Reports boxes
                           t_stat_override     = t_stat_override_current())
+    m <- apply_auc_settings(m, prepare_plot_data(), auc_settings_current(), sel1("metrics_ref_sample"))   # v2.30.0: one AUC everywhere
     # only while a sample is renamed, so an untouched session returns exactly the engine's table
     if (is.data.frame(m) && "sample" %in% names(m) && !"sample_display" %in% names(m) && any(dname(m$sample) != m$sample)) {
       nms <- names(m); pos <- match("sample", nms)
@@ -19945,7 +20257,7 @@ server <- function(input, output, session) {
 
   # ── Area under the curve ─────────────────────────────────────────────────────────────────────────────────────────────
   s22_auc_current <- reactive({
-    st  <- auc_settings_from_inputs(input$auc_baseline, input$auc_baseline_value, input$auc_from, input$auc_to)
+    st  <- auc_settings_current(s22_curves()$rp) %||% auc_settings_from_inputs(input$auc_baseline, input$auc_baseline_value, input$auc_from, input$auc_to)   # v2.30.0: + the shared time range
     ref <- if (isTRUE(input$auc_relative %||% TRUE)) s22_ref() else ""
     auc_table(s22_curves()$rp, baseline = st$baseline, baseline_value = st$baseline_value, t_from = st$t_from, t_to = st$t_to,
               relative_to = if (nzchar(ref)) ref else NULL)
@@ -19958,10 +20270,12 @@ server <- function(input, output, session) {
   output$s22_auc_note <- renderUI({
     req(rv$data, sel_samples()); a <- s22_auc_current()
     nts <- unique(unlist(strsplit(paste(a$replicates$note[!is.na(a$replicates$note) & nzchar(a$replicates$note)], collapse = "; "), "; ", fixed = TRUE)))
-    s22_note(paste0("Trapezoid area of max(", input$y_axis_label %||% "OD", " - baseline, 0) over ",
-                    if (nzchar(trimws(input$auc_from %||% "")) || nzchar(trimws(input$auc_to %||% ""))) "the typed window" else "the whole curve",
-                    "; baseline: ", c(none = "none (0)", first = "the first reading of each replicate", value = "the fixed value", min = "the minimum of each replicate")[[s22_choice(input$auc_baseline, c("none", "first", "value", "min"), "none")]], ". ",
+    st <- auc_settings_current(s22_curves()$rp)
+    s22_note(paste0("Trapezoid area of max(", input$y_axis_label %||% "OD", " - baseline, 0) ",
+                    if (is.null(st)) "over the whole curve" else auc_settings_text(st), ". ",
                     "Units: ", input$y_axis_label %||% "OD", " x ", time_unit_from_label(xlab_now()), "."),
+             if (isTRUE(st$trimmed)) "The curves cover different time ranges, so every AUC is taken over the range they all share (untick 'Same time range for every curve' to use each curve's own)." else NA_character_,
+             "These settings give the AUC everywhere: the metric summary, the curve and per-replicate metrics, relative growth, infection strength and the treatment comparison.",
              if (isTRUE(input$auc_relative %||% TRUE) && !nzchar(s22_ref())) "Set the reference sample (Stats & Reports) for the relative AUC." else NA_character_,
              if (length(nts)) paste0("Notes: ", paste(utils::head(nts, 4), collapse = "; "), ".") else NA_character_,
              "The relative AUC is the ratio of mean AUCs (log-delta CI, approximate at n = 3). The comparison below uses the post-hoc method chosen above.")
@@ -19981,6 +20295,72 @@ server <- function(input, output, session) {
   s22_dl("downloadAUCCSV", "auc_per_sample", function() s22_csv_df(s22_auc_display()))
   s22_dl("downloadAUCRepCSV", "auc_per_replicate", function() s22_csv_df(s22_order(s22_auc_current()$replicates)))
   s22_dl("downloadAUCCompareCSV", "auc_comparison", function() { d <- s22_auc_compare_current(); if (is.null(d)) NULL else s22_display(d, rv$display_names, c("group1", "group2"), keep_raw = TRUE) })
+
+  # ── v2.30.0: Treatment comparison (each treatment vs the control) ───────────────────────────────────────────────────
+  # The control IS the reference sample (Stats & Reports): the menu here and that one are the same setting, so every
+  # relative metric, star and table in the app is against the same sample.
+  output$tcmp_control_ui <- renderUI({
+    req(rv$od_vars)
+    s <- as.character(rv$od_vars); ref <- sel1("metrics_ref_sample", "")
+    selectInput("tcmp_control", "Control (untreated / uninfected):", choices = c("Choose the control..." = "", setNames(s, vapply(s, dname, ""))),
+                selected = if (ref %in% s) ref else "", width = "100%")
+  })
+  observeEvent(input$tcmp_control, {
+    v <- input$tcmp_control
+    if (!is.character(v) || length(v) != 1L || is.na(v) || !(v == "" || v %in% rv$od_vars)) return()
+    if (!identical(v, sel1("metrics_ref_sample", ""))) updateSelectInput(session, "metrics_ref_sample", selected = v)
+  }, ignoreInit = TRUE)
+  tcmp_metrics_sel <- function() {
+    m <- sel_multi("tcmp_metrics", unname(TCMP_METRIC_CHOICES), d = APP_DEFAULTS$tcmp_metrics)
+    if (length(m)) m else TCMP_DEFAULT_METRICS
+  }
+  tcmp_current <- reactive({
+    req(rv$data, sel_samples())
+    rm <- replicate_metric_rows_current(); smp <- sample_levels(sel_samples())
+    if (!is.null(rm) && nrow(rm)) rm <- rm[order(match(as.character(rm$sample), smp), seq_len(nrow(rm))), , drop = FALSE]
+    treatment_comparison(rm, s22_ref(), metrics = tcmp_metrics_sel(), method = s22_choice(input$tcmp_method, c("welch", "nonparametric"), "welch"),
+                         adjust_across = isTRUE(input$tcmp_adjust_across), tunit = time_unit_from_label(xlab_now()),
+                         labels = setNames(vapply(smp, dname, ""), smp))
+  })
+  # The table as the user reads it: display names, mean +/- SD, the difference and the change with their CIs as text.
+  tcmp_display <- function(tab, csv = FALSE) {
+    if (is.null(tab) || !nrow(tab)) return(NULL)
+    if (csv) return(s22_display(tab, rv$display_names, c("sample", "control"), keep_raw = TRUE))
+    f <- function(x) ifelse(is.finite(x), vapply(x, function(v) format(signif(v, 3), trim = TRUE, scientific = abs(v) < 1e-3 && v != 0), ""), "")
+    pm <- function(m, s) ifelse(is.finite(m), paste0(f(m), ifelse(is.finite(s), paste0(" ± ", f(s)), "")), "")
+    ci <- function(e, lo, hi) ifelse(is.finite(e), paste0(f(e), ifelse(is.finite(lo) & is.finite(hi), paste0(" (", f(lo), " to ", f(hi), ")"), "")), "")
+    ev <- nzchar(tab$reached)
+    data.frame(Metric = tab$metric_label, Treatment = display_name_of(tab$sample, rv$display_names),
+               `Treatment mean ± SD` = pm(tab$mean, tab$sd), `Control mean ± SD` = pm(tab$mean_control, tab$sd_control),
+               `Reached (treatment / control)` = ifelse(ev, paste0(tab$reached, " / ", tab$reached_control), ""),
+               `Difference (95 % CI)` = ci(tab$difference, tab$ci_low, tab$ci_high),
+               `Change vs control, % (95 % CI)` = ci(tab$pct_change, tab$pct_low, tab$pct_high),
+               Test = tab$test, p = tab$p, `p (Holm)` = tab$p_adj, ` ` = tab$stars, Result = tab$direction,
+               check.names = FALSE, stringsAsFactors = FALSE)
+  }
+  output$tcmp_note <- renderUI({
+    req(rv$data, sel_samples())
+    res <- tcmp_current(); ref <- s22_ref(); st <- auc_settings_current()
+    s22_note(if (nzchar(ref)) paste0("Every selected sample is compared with the control '", dname(ref), "', ", if (identical(input$tcmp_method, "nonparametric")) "by the Mann-Whitney test" else "by Welch's t test",
+                                     ", on the per-replicate values; p is Holm-adjusted across the treatments of each metric", if (isTRUE(input$tcmp_adjust_across)) " and across the metrics" else "", ".")
+             else NA_character_,
+             relabel_text(res$warnings, rv$display_names),
+             if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) paste0("AUC: ", auc_settings_text(st), " (set under Area under the curve below).") else NA_character_)
+  })
+  output$tcmp_findings <- renderUI({
+    req(rv$data, sel_samples()); res <- tcmp_current(); req(nrow(res$table) > 0)
+    sig <- res$table$direction %in% c("higher", "lower", "earlier", "later")
+    div(class = "tcmp-findings", h5("Findings"),
+        tags$ul(lapply(seq_along(res$findings), function(i) tags$li(if (sig[i]) tags$b(res$findings[i]) else res$findings[i]))))
+  })
+  output$tcmp_table <- renderTable({
+    req(rv$data, sel_samples()); d <- tcmp_display(tcmp_current()$table); req(d); s22_sig(d, 3)
+  }, striped = TRUE, spacing = "xs")
+  s22_dl("downloadTreatmentCSV", "treatment_comparison", function() tcmp_display(tcmp_current()$table, csv = TRUE))
+  output$downloadTreatmentFindings <- downloadHandler(
+    filename = function() paste0("treatment_findings_", s22_stamp(), ".txt"),
+    content  = function(file) { req(rv$data, sel_samples()); res <- tcmp_current(); req(nrow(res$table) > 0)
+      writeLines(c(res$findings, "", relabel_text(res$warnings, rv$display_names)), file, useBytes = FALSE) })
 
   # ── Outliers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
   s22_outliers_current <- reactive({
