@@ -2201,7 +2201,7 @@ METRIC_DEFINITIONS <- c(
   global_min_od      = "Global minimum of the mean curve (usually the inoculum, near t_start) -- NOT the post-lysis floor; see residual_od for that",
   time_global_min_od = "Time at which the global minimum occurs",
   final_od        = "Mean value at the last time point",
-  auc             = "Area under the mean curve (trapezoidal rule)",
+  auc             = "Area under the curve (trapezoidal rule) over the window and above the baseline set under Statistics > Area under the curve: by default the whole curve with no baseline; with 'Same time range for every curve' ticked, the time range all samples share (v2.30.0)",
   mu_max          = "Maximum specific growth rate: largest centered rolling-window regression slope of ln(mean) vs time (window = smoothing setting, default 5 points); NA if the curve never grows",
   n_nonpositive_od = "Count of time points with OD <= 0 (e.g. a blank-subtraction artefact). Any mu_max rolling window touching one of these is excluded rather than clamped, so mu_max/doubling_time/lag_phase may be NA or based on fewer windows when this is > 0",
   doubling_time   = "ln(2) / mu_max; NA when there is no growth phase",
@@ -2225,8 +2225,8 @@ METRIC_DEFINITIONS <- c(
   centroid_x      = "Time coordinate of the centroid of the area under the mean curve (exact trapezoid-strip centroid)",
   centroid_y      = "OD coordinate of the centroid of the area under the mean curve (exact trapezoid-strip centroid)",
   lysis_complete_time = "Lysis complete: first time after the peak at which the curve falls below the 'lysis complete' OD (0.1 by default; linear interpolation); NA if lysis never completes or is not detected",
-  relative_growth    = "auc / auc(reference sample)",
-  infection_strength = "1 - auc / auc(reference sample)",
+  relative_growth    = "auc / auc(reference sample), with the AUC as set under Statistics > Area under the curve",
+  infection_strength = "1 - auc / auc(reference sample), with the AUC as set under Statistics > Area under the curve",
   relative_mu_max    = "mu_max / mu_max(reference sample)",
   relative_max_od    = "max_od / max_od(reference sample)",
   lysis_onset_delta  = "lysis_time - lag_phase",
@@ -4006,7 +4006,7 @@ APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(89, 65)),   # 
                   list(analysis_key_on_figure = TRUE, fit_key_on_figure = TRUE, compose_key_on_figure = TRUE, compare_key_on_figure = TRUE),   # v2.28.3: the key switch of every figure tab
                   list(lysis_complete_od = 0.1, lysis_require_complete = FALSE),   # v2.28.3: the lab's definitions: lysis is complete at OD 0.1
                   list(analysis_key_on_axis_figure = FALSE),   # v2.29.1: the key switch for the figures that name their samples on the axis (off: they look as before)
-                  list(auc_common_window = TRUE, tcmp_metrics = c("auc", "max_od", "time_max_od", "lysis_time", "lysis_complete_time", "mu_max"),
+                  list(auc_common_window = FALSE, tcmp_metrics = c("auc", "max_od", "time_max_od", "lysis_time", "lysis_complete_time", "mu_max"),
                        tcmp_method = "welch", tcmp_adjust_across = FALSE))   # v2.30.0: one AUC over a shared time range; the treatment comparison
 # ── Sample groups (v2.18) ─────────────────────────────────────────────────────
 # The group of each sample as a named character vector (names = samples; a blank group is "Other"), or
@@ -7151,29 +7151,47 @@ auc_settings_from_inputs <- function(baseline = "none", baseline_value = 0, from
 # ── v2.30.0: one AUC everywhere, and each treatment against the control ───────────────────────────────────────────────
 # The area under the curve set under Statistics > Area under the curve (baseline, time window) is the AUC of every table,
 # figure and test (the metric summary, the curve and replicate metrics, relative growth, infection strength, the
-# treatment comparison), not only of its own section. With no window typed, curves that end (or start) at different
-# times are integrated over the time range they all share, so their areas are comparable; auc_common_window() gives it.
+# treatment comparison), not only of its own section. Samples read over different times have AUCs over different spans:
+# the notes say so (auc_span_warning()), and with "Same time range for every curve" (common = TRUE; off by default, since a
+# sample whose readings stop when it lyses would cut every AUC to its short span) they are integrated over the range
+# they all share; auc_common_window() gives it.
 # rp: a replicate (or mean-curve) frame with time, variable (or sample) and value (or mean_value / od) columns.
 auc_common_window <- function(rp) {
   d <- .s22_as_long(if (!is.null(rp) && "mean_value" %in% names(rp) && !"value" %in% names(rp)) transform(rp, value = mean_value) else rp)
   if (is.null(d)) return(NULL)
   d <- d[is.finite(d$od), , drop = FALSE]
   if (!nrow(d)) return(NULL)
-  lo <- tapply(d$time, d$well, min); hi <- tapply(d$time, d$well, max)
+  # per SAMPLE (all its wells together): one well missing its last reading does not shorten every sample's window
+  lo <- tapply(d$time, d$sample, min); hi <- tapply(d$time, d$sample, max)
   w <- c(max(lo), min(hi))
-  list(from = w[1], to = w[2], trimmed = any(lo < w[1] - 1e-9) || any(hi > w[2] + 1e-9), valid = w[2] > w[1])
+  short <- names(hi)[hi < max(hi) - 1e-9 | lo > min(lo) + 1e-9]   # the samples read over a shorter span than the longest
+  list(from = w[1], to = w[2], trimmed = any(lo < w[1] - 1e-9) || any(hi > w[2] + 1e-9), valid = w[2] > w[1], short = short,
+       ranges = data.frame(sample = names(lo), from = as.numeric(lo), to = as.numeric(hi[names(lo)]), stringsAsFactors = FALSE))
 }
 # The settings auc_table() is run with: the typed window, else (common = TRUE) the shared range when the curves differ.
 # $active is FALSE when they give the engine's own whole-curve AUC (no baseline, no window): nothing is replaced then.
-auc_settings_resolved <- function(settings, rp, common = TRUE) {
+auc_settings_resolved <- function(settings, rp, common = FALSE) {
   s <- settings %||% list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL)
-  s$trimmed <- FALSE
-  if (is.null(s$t_from) && is.null(s$t_to) && isTRUE(common)) {
+  s$trimmed <- FALSE; s$differ <- FALSE
+  if (is.null(s$t_from) && is.null(s$t_to)) {
     cw <- auc_common_window(rp)
-    if (!is.null(cw) && isTRUE(cw$trimmed) && isTRUE(cw$valid)) { s$t_from <- cw$from; s$t_to <- cw$to; s$trimmed <- TRUE }
+    if (!is.null(cw) && isTRUE(cw$trimmed)) {
+      s$differ <- TRUE; s$short <- cw$short; s$shared <- c(cw$from, cw$to); s$ranges <- cw$ranges
+      if (isTRUE(common) && isTRUE(cw$valid)) { s$t_from <- cw$from; s$t_to <- cw$to; s$trimmed <- TRUE }
+    }
   }
   s$active <- !identical(s$baseline, "none") || !is.null(s$t_from) || !is.null(s$t_to)
   s
+}
+# The warning when the samples were read over different times and each AUC covers its own span (labels: display names).
+auc_span_warning <- function(s, labels = NULL, fmt = function(x) format(signif(x, 4))) {
+  if (is.null(s) || !isTRUE(s$differ) || isTRUE(s$trimmed) || !is.null(s$t_from) || !is.null(s$t_to)) return(NA_character_)
+  r <- s$ranges; lab <- function(x) if (!is.null(labels) && all(x %in% names(labels))) unname(labels[x]) else x
+  sh <- r[r$sample %in% s$short, , drop = FALSE]
+  paste0("The samples were not read over the same times (", paste(paste0(lab(sh$sample), ": ", fmt(sh$from), " to ", fmt(sh$to)), collapse = "; "),
+         "; the others to ", fmt(max(r$to)), "), so each AUC covers its own span and a curve read for longer has more area for that ",
+         "alone. To compare like with like, type a window under Area under the curve, or tick 'Same time range for every curve' ",
+         "(", fmt(s$shared[1]), " to ", fmt(s$shared[2]), ").")
 }
 # Plain words for the settings (notes, figure notes, methods).
 auc_settings_text <- function(s, fmt = function(x) format(signif(x, 4))) {
@@ -7184,6 +7202,7 @@ auc_settings_text <- function(s, fmt = function(x) format(signif(x, 4))) {
          else "over the whole curve"
   paste0(win, ", ", bl)
 }
+# (A well that lacks readings its sample has is integrated over its own readings, as auc_table() does.)
 # Replace the auc column of a metrics table (per replicate: sample + replicate; mean curve: sample) by auc_table() with
 # the resolved settings, and re-derive the two AUC ratios to the reference. Unchanged when the settings are not active.
 apply_auc_settings <- function(m, curves, settings, ref = NULL) {
@@ -7326,8 +7345,20 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
           tt <- tryCatch(suppressWarnings(stats::wilcox.test(a, b, exact = exact, conf.int = TRUE, conf.level = level)), error = function(e) NULL)
           r$test <- "Mann-Whitney"
         }
-        if (is.null(tt)) r$test <- paste0(r$test, " (not possible: no spread in either group)")
-        else { r$p <- unname(tt$p.value); if (!is.null(tt$conf.int)) { r$ci_low <- tt$conf.int[1]; r$ci_high <- tt$conf.int[2] } }
+        if (is.null(tt)) {
+          # no spread within either group (a time of peak on the reading grid: every replicate peaks at the same reading):
+          # no t statistic exists, so the exact permutation test of the difference in means (3 vs 3: smallest p 0.1)
+          pool <- c(a, b); na_ <- length(a); obs <- abs(mean(a) - mean(b))
+          if (choose(length(pool), na_) <= 20000) {
+            st <- apply(utils::combn(length(pool), na_), 2, function(ix) abs(mean(pool[ix]) - mean(pool[-ix])))
+            r$p <- mean(st >= obs - 1e-9 * max(1, obs)); r$test <- "exact permutation (no spread within the groups)"
+          } else r$test <- "not tested (no spread within the groups)"
+        } else {
+          r$p <- unname(tt$p.value)
+          # Welch: the CI of the difference in means. Mann-Whitney's interval is for a location shift (Hodges-Lehmann) and at
+          # 3 vs 3 cannot reach 95 %, so it is not put beside the mean difference
+          if (method == "welch" && !is.null(tt$conf.int)) { r$ci_low <- tt$conf.int[1]; r$ci_high <- tt$conf.int[2] }
+        }
         # the change in % of the control mean; CI from the log of the ratio of means (delta method, Welch-Satterthwaite df)
         if (mean(a) > 0 && mean(b) > 0) {
           rr <- mean(a) / mean(b); r$pct_change <- (rr - 1) * 100
@@ -12774,7 +12805,7 @@ ui <- fluidPage(lang = "en",
                 column(2, textInput("auc_from", "From time:", APP_DEFAULTS$auc_from, placeholder = "start")),
                 column(2, textInput("auc_to", "To time:", APP_DEFAULTS$auc_to, placeholder = "end")),
                 column(2, checkboxInput("auc_relative", "Relative to the reference", APP_DEFAULTS$auc_relative))),
-              checkboxInput("auc_common_window", "Same time range for every curve (when the curves end at different times, use the range they all share)",
+              checkboxInput("auc_common_window", "Same time range for every curve (when the samples were read over different times, use the range they all share)",
                             APP_DEFAULTS$auc_common_window),
               uiOutput("s22_auc_note"),
               h5("AUC per sample"),
@@ -18058,6 +18089,10 @@ server <- function(input, output, session) {
         rm   <- replicate_metric_rows_current()
         mets <- intersect(sel_multi("analysis_metrics", d = c("lysis_time", "od_drop")), names(rm))
         if (is.null(rm) || !length(mets)) stop("No per-replicate metrics for the selected samples.")
+        if (any(c("auc", "relative_growth", "infection_strength") %in% mets)) {   # v2.30.0: say which AUC when it is not the whole curve
+          st_auc <- auc_settings_current()
+          if (isTRUE(st_auc$active)) fig_notes <- c(fig_notes, paste0("AUC ", auc_settings_text(st_auc), " (Statistics > Area under the curve)."))
+        }
         long <- do.call(rbind, lapply(mets, function(m)
           data.frame(sample = rm$sample, replicate = rm$replicate, metric = m, value = rm[[m]],
                      stringsAsFactors = FALSE)))
@@ -18911,7 +18946,9 @@ server <- function(input, output, session) {
           else waiver()
         ast <- if (identical(input$auc_style, "bar")) "bar" else "dot"
         st_auc <- auc_settings_current()   # v2.30.0: the settings in words (the shared time range included)
-        fig_notes <- c(fig_notes, paste0("AUC ", if (is.null(st_auc)) "over the whole curve, no baseline" else auc_settings_text(st_auc), " (Statistics > Area under the curve)."))
+        fig_notes <- c(fig_notes, paste0("AUC ", if (is.null(st_auc)) "over the whole curve, no baseline" else auc_settings_text(st_auc), " (Statistics > Area under the curve)."),
+                       auc_span_warning(st_auc, labs_v))
+        fig_notes <- fig_notes[!is.na(fig_notes)]
         metric_summary_styled(ast, long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col, ptsz = ptsz, x_guide = x_guide,
                               y_exp = if (ast == "bar") c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE, key = axis_key) +
           labs(x = NULL, y = axis_y_label(paste0("AUC (", input$y_axis_label %||% "OD", " × ", tunit, ")")))
@@ -20304,7 +20341,8 @@ server <- function(input, output, session) {
     s22_note(paste0("Trapezoid area of max(", input$y_axis_label %||% "OD", " - baseline, 0) ",
                     if (is.null(st)) "over the whole curve" else auc_settings_text(st), ". ",
                     "Units: ", input$y_axis_label %||% "OD", " x ", time_unit_from_label(xlab_now()), "."),
-             if (isTRUE(st$trimmed)) "The curves cover different time ranges, so every AUC is taken over the range they all share (untick 'Same time range for every curve' to use each curve's own)." else NA_character_,
+             if (isTRUE(st$trimmed)) "The samples were read over different times, so every AUC is taken over the range they all share (untick 'Same time range for every curve' to use each curve's own)." else NA_character_,
+             auc_span_warning(st, setNames(vapply(sel_samples(), dname, ""), sel_samples())),
              "These settings give the AUC everywhere: the metric summary, the curve and per-replicate metrics, relative growth, infection strength and the treatment comparison.",
              if (isTRUE(input$auc_relative %||% TRUE) && !nzchar(s22_ref())) "Set the reference sample (Stats & Reports) for the relative AUC." else NA_character_,
              if (length(nts)) paste0("Notes: ", paste(utils::head(nts, 4), collapse = "; "), ".") else NA_character_,
@@ -20329,15 +20367,19 @@ server <- function(input, output, session) {
   # ── v2.30.0: Treatment comparison (each treatment vs the control) ───────────────────────────────────────────────────
   # The control IS the reference sample (Stats & Reports): the menu here and that one are the same setting, so every
   # relative metric, star and table in the app is against the same sample.
+  tcmp_rendered <- reactiveVal(NULL)   # what the menu was last drawn with: its echo from the page is not a user's choice
   output$tcmp_control_ui <- renderUI({
     req(rv$od_vars)
     s <- as.character(rv$od_vars); ref <- sel1("metrics_ref_sample", "")
+    tcmp_rendered(if (ref %in% s) ref else "")
     selectInput("tcmp_control", "Control (untreated / uninfected):", choices = c("Choose the control..." = "", setNames(s, vapply(s, dname, ""))),
                 selected = if (ref %in% s) ref else "", width = "100%")
   })
   observeEvent(input$tcmp_control, {
     v <- input$tcmp_control
     if (!is.character(v) || length(v) != 1L || is.na(v) || !(v == "" || v %in% rv$od_vars)) return()
+    if (identical(v, isolate(tcmp_rendered()))) return()   # the menu echoing what it was drawn with (a load, a stale draw)
+    tcmp_rendered(v)
     if (!identical(v, sel1("metrics_ref_sample", ""))) updateSelectInput(session, "metrics_ref_sample", selected = v)
   }, ignoreInit = TRUE)
   tcmp_metrics_sel <- function() {
@@ -20375,7 +20417,8 @@ server <- function(input, output, session) {
                                      ", on the per-replicate values; p is Holm-adjusted across the treatments of each metric", if (isTRUE(input$tcmp_adjust_across)) " and across the metrics" else "", ".")
              else NA_character_,
              relabel_text(res$warnings[!grepl("^Rows marked 'exact log-rank'", res$warnings)], rv$display_names),   # (said above the menus)
-             if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) paste0("AUC: ", auc_settings_text(st), " (set under Area under the curve below).") else NA_character_)
+             if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) paste0("AUC: ", auc_settings_text(st), " (set under Area under the curve below).") else NA_character_,
+             if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) auc_span_warning(st, setNames(vapply(sel_samples(), dname, ""), sel_samples())) else NA_character_)
   })
   output$tcmp_findings <- renderUI({
     req(rv$data, sel_samples()); res <- tcmp_current(); req(nrow(res$table) > 0)

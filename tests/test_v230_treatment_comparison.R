@@ -20,7 +20,7 @@ env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 check("APP_VERSION is 2.30.0 or later", package_version(env$APP_VERSION) >= "2.30.0")
 check("the new settings are appended at the end of APP_DEFAULTS, in order, with their defaults",
       identical(tail(names(env$APP_DEFAULTS), 4), c("auc_common_window", "tcmp_metrics", "tcmp_method", "tcmp_adjust_across")) &&
-        isTRUE(env$APP_DEFAULTS$auc_common_window) && identical(env$APP_DEFAULTS$tcmp_metrics, env$TCMP_DEFAULT_METRICS) &&
+        identical(env$APP_DEFAULTS$auc_common_window, FALSE) && identical(env$APP_DEFAULTS$tcmp_metrics, env$TCMP_DEFAULT_METRICS) &&
         identical(env$APP_DEFAULTS$tcmp_method, "welch") && identical(env$APP_DEFAULTS$tcmp_adjust_across, FALSE))
 check("the lab's questions map onto the metrics (overall growth = AUC, highest growth = peak OD, first drop = lysis onset, time to lysis = lysis complete)",
       all(c("auc", "max_od", "time_max_od", "lysis_time", "lysis_complete_time", "mu_max") %in% env$TCMP_METRIC_CHOICES) &&
@@ -84,6 +84,13 @@ s1 <- env$treatment_comparison(rm[rm$replicate == "1", ], "Uninfected", tunit = 
 check("one curve per sample: the differences in words, no p, and a note saying why",
       all(!is.finite(s1$table$p)) && grepl("^AUC: Phage MOI 0.1 lower than Uninfected by [0-9]+ %; not tested \\(fewer than 2 values\\)\\.$", s1$findings[1]) &&
         any(grepl("single curve", s1$warnings)))
+check("Mann-Whitney rows carry no CI beside the mean difference (its interval is for a location shift and cannot reach 95 % at 3 vs 3)",
+      all(is.na(tcm$table$ci_low[tcm$table$test == "Mann-Whitney"])) && all(is.finite(tcm$table$difference[tcm$table$test == "Mann-Whitney"])))
+rz <- rm; rz$time_max_od[rz$sample == "Phage MOI 10"] <- 60; rz$time_max_od[rz$sample == "Uninfected"] <- 165
+z1 <- env$treatment_comparison(rz, "Uninfected", metrics = "time_max_od", tunit = "min")$table
+check("no spread within either group (time of peak on the reading grid): exact permutation test, not 'not possible'",
+      identical(z1$test[z1$sample == "Phage MOI 10"], "exact permutation (no spread within the groups)") && isTRUE(all.equal(z1$p[z1$sample == "Phage MOI 10"], 0.1)) &&
+        identical(z1$direction[z1$sample == "Phage MOI 10"], "no significant difference"))
 # one replicate of a treatment did not lyse: 2 of 3 reached -> log-rank, not a t test on 2 values
 rm2 <- rm; rm2$lysis_time[rm2$sample == "Phage MOI 10" & rm2$replicate == "3"] <- NA
 r2 <- env$treatment_comparison(rm2, "Phage MOI 0.1", metrics = "lysis_time")$table
@@ -94,9 +101,15 @@ cat("\n--- one AUC everywhere ---\n")
 s0 <- env$auc_settings_resolved(list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL), rp)
 check("defaults on curves of equal length: not active, the metric table is returned untouched", !isTRUE(s0$active) && identical(env$apply_auc_settings(rm, rp, s0, "Uninfected"), rm))
 rpr <- rp[!(rp$variable == "Phage MOI 10" & rp$time > 150), ]
-sr <- env$auc_settings_resolved(list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL), rpr)
-check("curves that end at different times: the shared range (0 to 150) is used", isTRUE(sr$active) && isTRUE(sr$trimmed) && sr$t_from == 0 && sr$t_to == 150)
-check("... unless 'same time range' is off", !isTRUE(env$auc_settings_resolved(list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL), rpr, common = FALSE)$active))
+sr <- env$auc_settings_resolved(list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL), rpr, common = TRUE)
+check("'same time range' ticked, samples read over different times: the shared range (0 to 150) is used", isTRUE(sr$active) && isTRUE(sr$trimmed) && sr$t_from == 0 && sr$t_to == 150)
+rpw <- rp[!(rp$variable == "Phage MOI 10" & rp$replicate == "2" & rp$time == max(rp$time)), ]
+check("one well missing its last reading does not shorten every sample's window (the range is per sample)",
+      !isTRUE(env$auc_settings_resolved(list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL), rpw, common = TRUE)$active))
+sw <- env$auc_settings_resolved(list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL), rpr)
+check("by default (a sample whose readings stop when it lyses must not cut every AUC): not applied, but a warning names the short sample and both ways out",
+      !isTRUE(sw$active) && isTRUE(sw$differ) && grepl("Phage MOI 10: 0 to 150", env$auc_span_warning(sw)) && grepl("the others to 180", env$auc_span_warning(sw)) &&
+        grepl("Same time range for every curve", env$auc_span_warning(sw)) && is.na(env$auc_span_warning(sr)) && is.na(env$auc_span_warning(s0)))
 rmr <- env$compute_replicate_metric_rows(rpr, ref_sample = "Uninfected")
 rma <- env$apply_auc_settings(rmr, rpr, sr, "Uninfected")
 at <- env$auc_table(rpr, t_from = 0, t_to = 150)$replicates

@@ -613,7 +613,8 @@ draws it.
   compared by an exact log-rank test that counts the others as not reached by the end of the run. With 3 replicates per
   sample that test cannot go below p = 0.1, so plan 4 or more replicates when the comparison is "lyses vs never lyses".
 - The AUC is set once, under *Area under the curve* (baseline, time window): every table, figure and test uses it.
-  When the curves were read for different lengths of time, the AUC is taken over the range they all share.
+  When the samples were read for different lengths of time, a note says which ones: type a window, or tick *Same
+  time range for every curve*, so every AUC covers the same span.
 
 **Curve fitting**: logistic, Gompertz and Baranyi growth models fitted up to the peak (or the whole curve) on the mean
 curve or each replicate, with the best model by AIC drawn, confidence or prediction bands, lysis-decay fits, the

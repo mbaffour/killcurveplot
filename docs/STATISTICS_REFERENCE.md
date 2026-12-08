@@ -179,9 +179,11 @@ level = 0.95)` returns `list(replicates, summary)`.
 `auc_compare(auc_rows, reference, method = "holm_welch", level = 0.95)` runs `posthoc_table()` on the per-replicate AUCs.
 *Prism: Area under curve.*
 
-**One AUC everywhere (v2.30.0).** `auc_settings_resolved(settings, rp, common = TRUE)` turns the section's settings into
-the ones `auc_table()` runs with: the typed window, or, with no window typed and curves that do not all cover the same
-times, the range they all share (`auc_common_window()`: the latest first reading to the earliest last reading).
+**One AUC everywhere (v2.30.0).** `auc_settings_resolved(settings, rp, common = FALSE)` turns the section's settings into
+the ones `auc_table()` runs with: the typed window, or, with no window typed, samples that do not all cover the same
+times and `common = TRUE` ("Same time range for every curve", off by default), the range they all share (`auc_common_window()`: the latest first reading to the earliest last reading, per
+sample with its wells pooled, so one well missing a reading does not shorten every sample's window). With the box off,
+`auc_span_warning()` names the samples read over a shorter span and the two ways to compare like with like.
 `apply_auc_settings(m, curves, settings, ref)` replaces the `auc` column of a curve-metrics or per-replicate metrics table
 by that AUC and re-derives `relative_growth` and `infection_strength`; with no baseline and no window (`active = FALSE`)
 it returns the table unchanged, so the default AUC is the engine's whole-curve trapezoid as before.
@@ -191,8 +193,10 @@ it returns the table unchanged, so the default AUC is the engine's whole-curve t
 `treatment_comparison(rm, control, metrics, method = c("welch", "nonparametric"), adjust_across = FALSE, level = 0.95)`
 compares every sample of the per-replicate metrics `rm` with `control`, metric by metric:
 
-* `mean`, `sd` of both; `difference` = mean - control mean with the CI of `t.test()` (Welch) or the Hodges-Lehmann
-  interval of `wilcox.test()` (Mann-Whitney; exact p when there are no ties and n < 50).
+* `mean`, `sd` of both; `difference` = mean - control mean with the CI of `t.test()` (Welch). Mann-Whitney (exact p
+  when there are no ties and n < 50) gives no CI here: `wilcox.test()`'s interval is for a location shift
+  (Hodges-Lehmann), not the difference in means, and at 3 vs 3 it cannot reach 95 %. When neither group has any spread
+  (no t statistic), the exact permutation test of the difference in means is used.
 * `pct_change` = (mean / control mean - 1) x 100, CI from SE(log R) = sqrt(var_a / (n_a m_a^2) + var_b / (n_b m_b^2)) with
   Welch-Satterthwaite df (both means positive).
 * `p_adj`: Holm across the treatments of each metric (many-to-one family); `adjust_across = TRUE`: Holm across the whole
