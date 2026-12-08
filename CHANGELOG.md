@@ -41,7 +41,7 @@
   the treatment comparison and the AUC figure say which samples were read over a shorter span, since a curve read for
   longer gets more area for that alone, and offer the two fixes: type a window, or tick *Same time range for every
   curve* (the range all samples share; per sample, so one well missing a reading does not shorten it). That box is off
-  by default: a sample whose readings stop once it has lysed (N4 r in the lab's WT vs r project stops at 40 min) would
+  by default: a sample whose readings stop once it has lysed (e.g. a fast-lysing sample read only to 40 min while the others run to 360) would
   otherwise cut every sample's AUC to that short span. The bootstrap AUC (whole mean curve) is labelled when the
   settings differ.
 
