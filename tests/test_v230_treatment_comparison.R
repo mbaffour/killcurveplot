@@ -80,6 +80,10 @@ check("Mann-Whitney (exact) when every replicate reached the event; log-rank aga
       identical(mw$test, "Mann-Whitney") && isTRUE(all.equal(mw$p, 0.1)) &&
         identical(tcm$table$test[tcm$table$metric == "lysis_time" & tcm$table$sample == "Uninfected"], "exact log-rank"))
 check("no control: a message, no table", nrow(env$treatment_comparison(rm, "")$table) == 0 && any(grepl("control", env$treatment_comparison(rm, "")$warnings)))
+s1 <- env$treatment_comparison(rm[rm$replicate == "1", ], "Uninfected", tunit = "min")
+check("one curve per sample: the differences in words, no p, and a note saying why",
+      all(!is.finite(s1$table$p)) && grepl("^AUC: Phage MOI 0.1 lower than Uninfected by [0-9]+ %; not tested \\(fewer than 2 values\\)\\.$", s1$findings[1]) &&
+        any(grepl("single curve", s1$warnings)))
 # one replicate of a treatment did not lyse: 2 of 3 reached -> log-rank, not a t test on 2 values
 rm2 <- rm; rm2$lysis_time[rm2$sample == "Phage MOI 10" & rm2$replicate == "3"] <- NA
 r2 <- env$treatment_comparison(rm2, "Phage MOI 0.1", metrics = "lysis_time")$table
