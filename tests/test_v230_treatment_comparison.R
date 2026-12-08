@@ -19,7 +19,7 @@ check <- function(desc, cond) { if (isTRUE(cond)) { pass <<- pass + 1L; cat("PAS
 env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 check("APP_VERSION is 2.30.0 or later", package_version(env$APP_VERSION) >= "2.30.0")
 check("the new settings are appended at the end of APP_DEFAULTS, in order, with their defaults",
-      identical(tail(names(env$APP_DEFAULTS), 4), c("auc_common_window", "tcmp_metrics", "tcmp_method", "tcmp_adjust_across")) &&
+      { nm <- names(env$APP_DEFAULTS); i <- match("auc_common_window", nm); identical(nm[i:(i + 3L)], c("auc_common_window", "tcmp_metrics", "tcmp_method", "tcmp_adjust_across")) } &&
         identical(env$APP_DEFAULTS$auc_common_window, FALSE) && identical(env$APP_DEFAULTS$tcmp_metrics, env$TCMP_DEFAULT_METRICS) &&
         identical(env$APP_DEFAULTS$tcmp_method, "welch") && identical(env$APP_DEFAULTS$tcmp_adjust_across, FALSE))
 check("the lab's questions map onto the metrics (overall growth = AUC, highest growth = peak OD, first drop = lysis onset, time to lysis = lysis complete)",
