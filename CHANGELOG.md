@@ -1,5 +1,41 @@
 # Changelog
 
+## v2.31.0 — 2026-12-08
+
+**The comparison's limits fixed or given a way round, and labels on the figures.**
+- **Lysis needs a real drop.** A decline after the peak is lysis only if the curve falls at least 20 % of the peak below
+  it at some later reading (*Lysis must fall at least this far below the peak*, Stats & Reports; 0 = the old rule). The
+  peak for this test is a 3-point running median, so one high reading does not set it; the onset time is unchanged.
+  Across the lab's 12 projects (276 replicate curves) plateaus and uninfected controls fall at most about 10 % below that
+  peak and lysing cultures 25-96 %. A note names the samples the rule stops from being scored as lysing. The engine's own
+  default is 0 (metrics parity unchanged); the app passes the setting, and the report's provenance lists it.
+- **Events a control never reaches.** New choice *Compare with the end of the run when the control never gets there*:
+  when every treated replicate reached the event and no control replicate did, the treated times are tested against the
+  end of the run (one-sample t); the sentence gives the difference as a minimum ("by at least 320 min"). With replicates
+  on both sides of the line the exact log-rank test is kept (and says why). Every log-rank sentence now says when its
+  replicates cannot give p below 0.05 ("with these replicates p cannot go below 0.10"), and a warning names the ways out.
+- **Mann-Whitney with 3 replicates.** 3 against 3 cannot give p below 0.1 whatever the data, so a 95 % lower AUC read
+  "no significant difference". The sentence now says so and a warning points to Welch's t test or more replicates.
+- **Times on a reading grid.** Three replicates that all peak at the same reading have no spread; the tests now floor a
+  time group's spread at the reading interval / sqrt(12) (labelled "spread floored at the reading interval") instead of
+  falling back to a permutation test that cannot go below p = 0.1.
+- **Time of peak** ("when the OD starts to fall") counts only on curves scored as lysing; on a plateau it is "not
+  reached" (it was the top of the noise). With the stars on, the metric summary draws it the same way ("n.r.", noted).
+- **AUC of a curve read for less time.** *Carry a curve whose readings stop early at its last reading to the end of the
+  run*: only a curve that had already fallen to half its peak (a lysed well no longer read); one cut off while growing is
+  not carried and is named. The notes, the figure note, the downloads and the methods sentence say which were carried.
+- **Stars from the comparison on the figures.** *Mark significance vs the control* now uses the Treatment comparison
+  (its test, its handling of events never reached, its Holm family) on the metric summary, and also marks the AUC figure;
+  a sample that never reached an event is marked "n.r." and named in the figure note. The legend text starter says what
+  the stars and "n.r." mean.
+- **Event marks on the curves** (*Time Point Markers > Mark events on each curve*): time of peak, lysis onset, lysis
+  complete on each mean curve in its colour, at the mean time of the replicates; stacked so close events stay apart; the
+  legend text says what they are.
+- **Arrows from extra labels**: `text -> 60, 0.5` (to a point) or `text -> 120 on Sample` (to that sample's curve); the
+  arrow follows the dragged label, on log axes too.
+- Fix: a settings file saved with no event mark ticked loads without a "wrong type" warning.
+- Tests: `tests/test_v231_stats_annotations.R` (29 checks); v2.30.0's time-of-peak checks follow the new rule.
+
 ## v2.30.0 — 2026-12-08
 
 **Treatment comparison: is a treatment significantly different from the control? And one AUC everywhere.**

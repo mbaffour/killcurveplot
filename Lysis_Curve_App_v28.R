@@ -7439,6 +7439,7 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
           exact <- length(unique(c(a, b))) == length(c(a, b)) && length(a) + length(b) < 50
           tt <- tryCatch(suppressWarnings(stats::wilcox.test(a, b, exact = exact, conf.int = TRUE, conf.level = level)), error = function(e) NULL)
           r$test <- "Mann-Whitney"
+          r$p_min <- min(1, 2 / choose(length(a) + length(b), length(a)))   # v2.31.0: the smallest p these group sizes allow (3 vs 3: 0.1)
         }
         if (is.null(tt)) {
           # no spread within either group (a time of peak on the reading grid: every replicate peaks at the same reading):
@@ -7517,15 +7518,19 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
       "no significant difference" = paste0("no significant difference from ", ctl),
       paste0(x$direction, " than ", ctl, size))
     paste0(x$metric_label, ": ", who, " ", verdict, reach, if (identical(x$direction, "not tested") && nzchar(raw_dir)) paste0("; not tested (", why, ")"),
-           if (nzchar(padj)) paste0(" [", padj, "]"), ".")
+           if (nzchar(padj)) paste0(" [", padj, if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates p cannot go below ", fmt_p(x$p_min)), "]"), ".")
   }, character(1))
   tab$z <- NULL
   if (any(grepl("^exact log-rank", tab$test)))
     warns <- c(warns, "Rows marked 'exact log-rank' include replicates that never reached the event in the run; they are counted as not reached by their last reading (censored), not dropped. With 3 against 3 replicates the smallest possible p is 0.1.")
-  if (any(is.finite(tab$p_min) & tab$p_min >= alpha) && !identical(censor, "runend"))
+  if (any(is.finite(tab$p_min) & tab$p_min >= alpha & grepl("log-rank", tab$test)) && !identical(censor, "runend"))
     warns <- c(warns, paste0("Some events were never reached by every replicate of a group, and with this few replicates the log-rank test cannot reach p < ", alpha,
                              ". When every treated replicate gets there and no control replicate does, choose 'Compare with the end of the run when the control never gets there' ",
                              "(a one-sample t test; the difference is then a minimum). Otherwise add replicates (4 against 4: smallest p 0.029; 5 against 5: 0.008)."))
+  if (any(is.finite(tab$p_min) & tab$p_min >= alpha & tab$test == "Mann-Whitney"))
+    warns <- c(warns, paste0("With this few replicates the Mann-Whitney test cannot reach p < ", alpha, " whatever the data (3 against 3: smallest p 0.1), ",
+                             "so 'no significant difference' there says nothing about the size of the effect. Welch's t test can; or add replicates ",
+                             "(4 against 4: smallest p 0.029; 5 against 5: 0.008)."))
   if (any(grepl("^one-sample t vs the run end", tab$test)))
     warns <- c(warns, "Rows marked 'one-sample t vs the run end': every replicate of one group reached the event and none of the other did, so the times are tested against the end of the run (the earliest last reading of the group that never got there). The difference is a minimum: the true one is at least that.")
   if (all(!is.finite(tab$p)) && all(pmax(tab$n, tab$n_control) < 2 | grepl("^not tested", tab$test)) && max(c(0, table(rm$sample))) < 2)
@@ -12756,11 +12761,14 @@ ui <- fluidPage(lang = "en",
                 "Is a treatment significantly different from the control? Each metric is computed on every replicate curve, then each selected ",
                 "sample is compared with the control: means \u00b1 SD, the difference and the change in % of the control with 95 % confidence ",
                 "intervals, the test, p and the Holm-adjusted p, and one sentence per comparison. Lysis onset is the first drop after the peak ",
-                "(the decline set under Stats & Reports, 5 % by default); lysis complete is the time the OD falls below the 'lysis complete' OD (0.1)."),
+                "(the decline set under Stats & Reports, 5 % by default), counted only when the curve later falls at least the minimum depth (20 % of ",
+                "the peak by default); lysis complete is the time the OD falls below the 'lysis complete' OD (0.1)."),
               p(class = "stats-note",
                 "A replicate that never reaches an event in the run (an uninfected control never lyses) is not dropped: 'Reached' counts them and ",
                 "the pair is compared by an exact log-rank test with those replicates counted as not reached by their last reading. With 3 ",
-                "replicates per sample that test cannot give p below 0.1, whatever the data; 4 or more replicates per sample can reach p < 0.05."),
+                "replicates per sample that test cannot give p below 0.1, whatever the data; 4 or more replicates per sample can reach p < 0.05. ",
+                "When every treated replicate gets there and no control replicate does, 'Compare with the end of the run' (below) tests the ",
+                "treated times against the run end instead."),
               fluidRow(
                 column(4, uiOutput("tcmp_control_ui")),
                 column(8, selectInput("tcmp_metrics", "Compare:", choices = TCMP_METRIC_CHOICES, selected = APP_DEFAULTS$tcmp_metrics,
@@ -18388,8 +18396,15 @@ server <- function(input, output, session) {
           st_auc <- auc_settings_current()
           if (isTRUE(st_auc$active)) fig_notes <- c(fig_notes, paste0("AUC ", auc_settings_text(st_auc), " (Statistics > Area under the curve)."))
         }
+        # v2.31.0: with the control's stars on, the time of peak is drawn only for curves that lyse, as the Treatment
+        # comparison tests it (a curve that never falls has no real peak: its "time of peak" is a point on its plateau)
+        tp_rule <- isTRUE(input$stats_mark) && !isTRUE(input$metric_brackets) && nzchar(ref) && ref %in% rm$sample &&
+          "time_max_od" %in% mets && "lysis_time" %in% names(rm)
+        tp_val  <- if (tp_rule) ifelse(is.finite(suppressWarnings(as.numeric(rm$lysis_time))), rm$time_max_od, NA_real_) else rm$time_max_od
+        if (tp_rule && any(is.finite(suppressWarnings(as.numeric(rm$time_max_od))) & !is.finite(tp_val)))
+          fig_notes <- c(fig_notes, "Time of peak: drawn only for curves that lyse, as in the Treatment comparison (a curve that never falls has no real peak).")
         long <- do.call(rbind, lapply(mets, function(m)
-          data.frame(sample = rm$sample, replicate = rm$replicate, metric = m, value = rm[[m]],
+          data.frame(sample = rm$sample, replicate = rm$replicate, metric = m, value = if (identical(m, "time_max_od")) tp_val else rm[[m]],
                      stringsAsFactors = FALSE)))
         long <- long[is.finite(long$value), , drop = FALSE]
         if (nrow(long) == 0) stop("The selected metrics are NA for every replicate (a relative metric needs a reference sample).")
@@ -18538,6 +18553,11 @@ server <- function(input, output, session) {
             d$metric <- factor(lab_m, levels = levels(long$metric)); d
           }))
           if (!is.null(marks) && nrow(marks))
+            fig_notes <- c(fig_notes, paste0("Stars: vs the control '", dname(ref), "', Treatment comparison (",
+                                             if (identical(input$tcmp_method, "nonparametric")) "Mann-Whitney" else "Welch t",
+                                             if (identical(input$tcmp_censor, "runend")) "; an event the control never reached, against the end of the run" else "",
+                                             ", Holm-adjusted): * p < 0.05, ** p < 0.01, *** p < 0.001."))
+          if (!is.null(marks) && nrow(marks))
             g <- g + geom_text(data = marks, aes(x = sample, y = y, label = stars), vjust = -0.6,
                                size = (nin("legend_font_size", 14)) / ggplot2::.pt, inherit.aes = FALSE)
         }
@@ -18545,7 +18565,10 @@ server <- function(input, output, session) {
         # stars), so an empty column is not read as a missing sample
         nr <- do.call(rbind, lapply(intersect(mets, c(EVENT_TIME_METRICS, "time_max_od")), function(m) {
           v <- rm[as.character(rm$sample) %in% samps, c("sample", m), drop = FALSE]
-          if (identical(m, "time_max_od") && "lysis_time" %in% names(rm)) return(NULL)   # time of peak always has a value here
+          if (identical(m, "time_max_od")) {                     # time of peak has a value unless the rule above drops it
+            if (!tp_rule) return(NULL)
+            v[[m]] <- tp_val[as.character(rm$sample) %in% samps]
+          }
           k <- tapply(is.finite(suppressWarnings(as.numeric(v[[m]]))), as.character(v$sample), sum); n <- table(as.character(v$sample))
           z <- names(k)[k == 0]; if (!length(z)) return(NULL)
           data.frame(metric = metric_axis_label(m, tunit = tunit, ylab = input$y_axis_label %||% "OD"), raw = z, n = as.integer(n[z]), stringsAsFactors = FALSE)
@@ -19423,7 +19446,9 @@ server <- function(input, output, session) {
           lb <- vapply(sc$get_labels(bk), function(x) markup_to_plain(paste(as.character(x), collapse = "")), "")
           lt <- as.character(sc$map(bk)); w <- vapply(lt, function(x) { z <- legend_line_words(x); if (is.na(z)) "solid line" else z }, "")
           paste0(" Lines: ", paste(paste0(lb, " (", w, ")"), collapse = "; "), ".") } } }, error = function(e) "")
-    paste0(main, extra)
+    # v2.31.0: what the stars and the "n.r." marks on the figure mean, as the figure note says it
+    fn <- as.character(attr(p, "figure_note") %||% character(0)); fn <- fn[grepl("^(Stars: |Not reached in the run)", fn)]
+    paste0(main, extra, if (length(fn)) paste0(" ", paste(fn, collapse = " ")) else "")
   }
   key_text_box <- function(txt) {
     if (!is.character(txt) || length(txt) != 1L || !nzchar(txt)) return(p(class = "kc-leg-help", style = "font-size:.8em;", "No legend on this figure to describe."))

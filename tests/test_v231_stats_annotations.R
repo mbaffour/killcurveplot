@@ -56,6 +56,13 @@ check("its sentence says what was compared and that the difference is a minimum"
       grepl("by the end of the run \\(360 min\\)", re$findings) && grepl("Ctrl never did; by at least 325 min", re$findings) &&
         any(grepl("The difference is a minimum", re$warnings)))
 check("the methods sentence describes the run-end test", grepl("compared with the end of the run by a one-sample t test", env$treatment_methods_sentence(re$table, "Ctrl")))
+ra <- rbind(mk("Ctrl", c(NA, NA, NA)), mk("Phage", c(31, 35, 40))); ra$auc <- c(800, 830, 850, 40, 38, 36)
+mw <- env$treatment_comparison(ra, "Ctrl", metrics = "auc", method = "nonparametric")
+wt <- env$treatment_comparison(ra, "Ctrl", metrics = "auc")
+check("Mann-Whitney 3 vs 3: p cannot go below 0.1; the sentence and a warning say so, and point to Welch; Welch has no such warning",
+      mw$table$test == "Mann-Whitney" && isTRUE(all.equal(mw$table$p, 0.1)) && grepl("p cannot go below 0.10", mw$findings) &&
+        any(grepl("Mann-Whitney test cannot reach p < 0.05", mw$warnings)) && !any(grepl("log-rank test cannot", mw$warnings)) &&
+        !any(grepl("Mann-Whitney test cannot", wt$warnings)) && wt$table$p < 0.05)
 rm2 <- rbind(mk("Ctrl", c(NA, NA, 300)), mk("Phage", c(31, 35, 40)))
 pc <- env$treatment_comparison(rm2, "Ctrl", metrics = "lysis_time", censor = "runend")
 check("replicates on both sides of the line: the log-rank test is kept, and the test says why",
@@ -118,6 +125,11 @@ testServer(app, {
   q2 <- generate_analysis_plot("metric_summary"); R$ms_note <- attr(q2, "figure_note"); R$ms_txt <- unlist(lapply(q2$layers, function(l) if (is.data.frame(l$data) && "stars" %in% names(l$data)) l$data$stars))
   R$ms_nr <- any(vapply(q2$layers, function(l) inherits(l$geom, "GeomText") && identical(tryCatch(rlang::as_label(l$mapping$label), error = function(e) ""), "\"n.r.\""), NA))
   R$tcmp <- tcmp_current()$table
+  S(analysis_metrics = c("time_max_od", "auc")); session$flushReact()
+  q3 <- generate_analysis_plot("metric_summary"); R$tp_note <- attr(q3, "figure_note"); b3 <- ggplot2::ggplot_build(q3)$data[[1]]
+  R$tp_x <- sort(unique(b3$x[b3$PANEL == 1]))
+  S(stats_mark = FALSE); session$flushReact()
+  b4 <- ggplot2::ggplot_build(generate_analysis_plot("metric_summary"))$data[[1]]; R$tp_x_off <- sort(unique(b4$x[b4$PANEL == 1]))
 })
 check("the app passes the depth (0.20) on the lysis threshold, and none on the ln scale", isTRUE(all.equal(attr(R$thr, "min_drop"), 0.2)) && identical(attr(R$thr_ln, "min_drop"), 0))
 lyt <- function(p) vapply(p$layers, function(l) class(l$geom)[1], "")
@@ -134,6 +146,9 @@ check("AUC figure: stars vs the control from the Treatment comparison, and the n
 check("metric summary: the stars follow the comparison (run-end: lysis onset is starred), the control is 'n.r.', and the note names it",
       sum(R$ms_txt %in% c("*", "**", "***")) >= 4 && R$ms_nr && any(grepl("Not reached in the run.*Lysis onset.*Uninfected \\(0 of 3\\)", R$ms_note)) &&
         all(R$tcmp$test[R$tcmp$metric == "lysis_time"] != "") && any(grepl("run end", R$tcmp$test)))
+check("metric summary with stars: the time of peak of a curve that never lyses is not drawn (as the comparison tests it), and the note says so; without stars it is drawn",
+      length(R$tp_x) == length(R$tp_x_off) - 1L && any(grepl("^Time of peak: drawn only for curves that lyse", R$tp_note)) &&
+        any(grepl("Not reached in the run.*Time of peak.*Uninfected \\(0 of 3\\)", R$tp_note)))
 
 cat("\n", pass, "passed,", fail, "failed\n")
 if (fail > 0) quit(status = 1)

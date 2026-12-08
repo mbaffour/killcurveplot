@@ -611,8 +611,25 @@ draws it.
 
 - A control that never lyses is not dropped: *Reached* says how many replicates got to the event, and the times are
   compared by an exact log-rank test that counts the others as not reached by the end of the run. With 3 replicates per
-  sample that test cannot go below p = 0.1, so plan 4 or more replicates when the comparison is "lyses vs never lyses".
+  sample that test cannot go below p = 0.1 (the sentence says so). When every treated replicate lyses and no control
+  replicate does, choose *Compare with the end of the run when the control never gets there*: the treated times are
+  tested against the end of the run (one-sample t), and the sentence gives the difference as a minimum ("by at least
+  320 min"). Plan 4 or more replicates when you can.
+- An uninfected culture near the reader's ceiling wobbles a few % below one high reading. Such a dip is not lysis: a drop
+  must reach 20 % of the peak (*Lysis must fall at least this far below the peak*, Stats & Reports). The note under it
+  names any sample it stops from being scored as lysing; type a lower value for a partial-lysis phenotype.
+- Time of peak ("when the OD starts to fall") counts only on curves that fall; on a plateau it is "not reached".
+- A sample whose readings stop after it lysed (later readings removed) has a short AUC. Tick *Carry a curve whose
+  readings stop early at its last reading to the end of the run* to give it the same span as the others.
 - The AUC is set once, under *Area under the curve* (baseline, time window): every table, figure and test uses it.
+- *Mark significance vs the control* puts the comparison's stars on the metric summary and AUC figures (the same test
+  and settings as the table), and "n.r." under a sample that never reached an event.
+
+**Labelling a figure.** *Time Point Markers > Mark events on each curve* puts the time of peak (open down-triangle), lysis
+onset (filled down-triangle) and lysis complete (filled up-triangle below the curve) on each mean curve in its colour; the
+legend text says what they are. An extra label (Label Options) can point at something: `phage added -> 60, 0.5` draws an
+arrow from the label to time 60, OD 0.5, and `lysis -> 120 on MOI 10` to that sample's curve at 120 min. Drag the label;
+the arrow follows.
   When the samples were read for different lengths of time, a note says which ones: type a window, or tick *Same
   time range for every curve*, so every AUC covers the same span.
 
