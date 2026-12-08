@@ -183,7 +183,8 @@ testServer(app, {
 })
 check("gap 1: the metric summary has no legend of its own; its key lists the samples IT draws, in its order, by display name",
       isTRUE(K$ms_own) && length(K$ms_key) >= 1L && setequal(K$ms_key, K$ms_x) && identical(K$ms_key, K$ms_x[K$ms_x %in% K$ms_key]) && !identical(sort(K$ms_key), sort(K$main_key)))
-check("gap 1 / 3: its text names those samples with the open circles the figure draws", grepl("phiA (orange, open circles)", K$ms_txt, fixed = TRUE) && !grepl("Mutant", K$ms_txt, fixed = TRUE) && !grepl("filled", K$ms_txt, fixed = TRUE))
+check("gap 1 / 3: its text names those samples with the open circles the figure draws", grepl("phiA (orange, open circles)", K$ms_txt, fixed = TRUE) && !grepl("Mutant", sub("\\. Not reached in the run.*$", "", K$ms_txt)) && !grepl("filled", K$ms_txt, fixed = TRUE) &&
+        grepl("Not reached in the run (no point drawn): Lysis onset (min): Host (0 of 3), Mutant (0 of 3).", K$ms_txt, fixed = TRUE))   # v2.31.0: the samples not drawn are named as never reaching it
 check("gap 1: AUC (no legend either) gets a key of its four samples", setequal(K$auc_key, c("Host", "phiA", "Host + phage B", "Mutant")))
 check("gap 3: the replicate small multiples are described by their panels", is.data.frame(K$rf) && setequal(K$rf$label, c("Host", "phiA", "Host + phage B", "Mutant")) && identical(K$rf$colour[K$rf$label == "Host"], "#000000"))
 check("gap 3: a renamed sample is not lost from an analysis figure's text", grepl("phiA", K$fit_txt, fixed = TRUE))

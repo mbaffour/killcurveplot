@@ -210,7 +210,44 @@ compares every sample of the per-replicate metrics `rm` with `control`, metric b
   4 vs 4 gives 2/70 = 0.029. Difference and % change are not reported for these rows (a mean of the replicates that got
   there is not the group's mean). The control is never replaced by another sample.
 
-`treatment_methods_sentence()` writes the methods sentence (with the AUC settings in words).
+**v2.31.0: what to do about the floor of p = 0.1, and times on a reading grid.**
+
+* `censor = "runend"` (*Compare with the end of the run when the control never gets there*): when **every** replicate of
+  one group reached the event and **none** of the other did, the times of the group that got there are compared with the
+  end of the run (the earliest last reading of the group that never got there) by a **one-sample t test**, df = n - 1.
+  The claim tested is "they reached it before the run ended, which the other group never did"; the difference
+  (mean - run end) is a **lower bound**, and the sentence says "by at least". With replicates on both sides of the line
+  (some reached, some not, in a group) the log-rank test is kept: setting a never-reached time to the run end would
+  shrink that group's spread and make p too small.
+* Every exact log-rank row carries `p_min`, the smallest p its group sizes allow; when it is at or above 0.05 the
+  sentence says "with these replicates p cannot go below 0.10", and a warning names the two ways out (the run-end test,
+  more replicates: 4 vs 4 gives 0.029, 5 vs 5 gives 0.008).
+* Mann-Whitney rows carry `p_min = 2 / choose(n + m, n)` too (3 vs 3: 0.1). When it is at or above 0.05 the sentence
+  says so and a warning points to Welch's t test (which has no such floor) or more replicates: with 3 against 3, a
+  Mann-Whitney "no significant difference" says nothing about the size of the effect.
+* `grid` (the reading interval, from the data): a time read on a grid is known only to within half an interval, so a
+  group of times with **no spread** (three replicates that all peak at the 30-min reading) has a spread of at least
+  `grid / sqrt(12)` (the SD of rounding to the grid). For time metrics, Welch's t and the run-end test floor each
+  group's variance at `grid^2 / 12`; the test is then labelled "spread floored at the reading interval". Without a
+  grid the exact permutation test is used as before.
+* **Time of peak** (`time_max_od`, "when the OD starts to fall") counts only for a curve scored as lysing: for a curve
+  that never falls it is the top of a plateau (noise), so it is treated as **not reached**, like an event. With the
+  stars on, the metric summary figure follows the same rule (no point, "n.r.", and a figure note).
+
+`treatment_methods_sentence()` writes the methods sentence (with the AUC settings in words, and the run-end test and the
+time-of-peak rule when used).
+
+**v2.31.0: lysis minimum depth.** A drop after the peak is lysis only if the curve falls at least `min_drop` x the peak
+below it at some later reading (app default 20 %; the peak here is a 3-point running median, so one high reading does
+not set it). The onset **time** is unchanged (the first drop after the peak). Measured on the lab's 12 projects (276
+replicate curves): plateaus and uninfected controls fall at most about 10 % below that peak, lysing cultures 25-96 %.
+The app names the samples the rule stops from being scored as lysing (*Lysis must fall at least this far below the
+peak*, Stats & Reports).
+
+**v2.31.0: AUC of a curve whose readings stop early.** *Carry a curve whose readings stop early at its last reading to
+the end of the run*: a curve whose last reading is before the run's end **and** at or below half its peak (a well that
+lysed and was no longer read) gets one more point, its last value at the run end, for the AUC only. A curve that stops
+while it has not fallen is not carried (nothing says what it did next) and is named.
 
 ## 8. One-sample tests
 

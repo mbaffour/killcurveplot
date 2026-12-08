@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.30.0"
+APP_VERSION <- "2.31.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -1713,11 +1713,19 @@ compute_one_curve_metrics <- function(t_vec, od_vec, sample_name,
                                       lysis_threshold = 0.05,
                                       extinction_threshold = 0.05,
                                       lysis_complete_od = if (is.null(attr(lysis_threshold, "complete_od"))) LYSIS_COMPLETE_OD else attr(lysis_threshold, "complete_od"),
-                                      require_complete = isTRUE(attr(lysis_threshold, "require_complete"))) {
+                                      require_complete = isTRUE(attr(lysis_threshold, "require_complete")),
+                                      min_drop = if (is.null(attr(lysis_threshold, "min_drop"))) 0 else attr(lysis_threshold, "min_drop")) {
     # v2.28.3 (the lab's definitions): lysis ONSET is the first sustained drop after the curve's high point (below);
     # lysis is COMPLETE when the OD after the peak falls below lysis_complete_od (0.1 in the app) -> lysis_complete_time.
     # require_complete = TRUE counts only complete lysis (a drop that never reaches that OD is not lysis). The app carries
     # both on lysis_threshold (attrs "complete_od", "require_complete"), so every caller that forwards it applies them.
+    # v2.31.0: min_drop (fraction of the peak; 0 = off, the engine default; the app passes 0.20) is the DEPTH a decline must
+    # reach to be lysis at all: the curve must fall that far below its peak (a 3-point running median, so one high reading
+    # does not make the peak) at some reading after it. The onset TIME is unchanged (the first drop after the peak); a
+    # plateau that wobbles 5-15 % below a spike (an uninfected culture near the reader's ceiling) is no longer scored as
+    # lysing. Measured on 12 lab projects: plateaus and uninfected controls drop at most ~10 % below that peak, lysing
+    # samples 25-96 %.
+    force(min_drop); min_drop <- suppressWarnings(as.numeric(min_drop)[1]); if (!is.finite(min_drop) || min_drop < 0) min_drop <- 0
     force(lysis_complete_od); force(require_complete); lysis_threshold <- as.numeric(lysis_threshold)[1]   # (attributes must not reach the results)
     peak_mode <- match.arg(peak_mode)
     n_pts  <- length(t_vec)
@@ -1822,6 +1830,13 @@ compute_one_curve_metrics <- function(t_vec, od_vec, sample_name,
       if (is.na(onset)) {
         big <- is.finite(od_decline) & od_decline > 0.5 * max_od
         if (any(big)) onset <- which(big)[1]
+      }
+      if (!is.na(onset) && min_drop > 0) {   # v2.31.0: too shallow to be lysis (see min_drop above)
+        ok_v <- is.finite(od_vec); pk_r <- NA_real_
+        if (sum(ok_v) >= 3L) { med <- rep(NA_real_, n_pts); med[ok_v] <- stats::runmed(od_vec[ok_v], 3L, endrule = "keep"); pk_r <- med[max_idx] }
+        if (!is.finite(pk_r) || pk_r <= 0) pk_r <- max_od
+        post_lo <- suppressWarnings(min(od_vec[post_peak], na.rm = TRUE))
+        if (!is.finite(post_lo) || (pk_r - post_lo) < min_drop * pk_r) onset <- NA_integer_
       }
       fl <- suppressWarnings(as.numeric(lysis_complete_od))
       if (!is.na(onset) && length(fl) == 1L && is.finite(fl)) {   # v2.28.3: lysis complete = the OD after the peak falls below fl
@@ -2207,7 +2222,7 @@ METRIC_DEFINITIONS <- c(
   doubling_time   = "ln(2) / mu_max; NA when there is no growth phase",
   lag_phase       = "First time at which the rolling ln-slope reaches 10% of mu_max",
   stat_phase_dur  = "Duration of the longest contiguous run of points within 95% of the peak (separate near-peak episodes are not joined across a dip)",
-  lysis_time      = "Lysis onset: linearly interpolated time at which the mean falls the lysis threshold (adjustable, default 5%) of the peak below the peak. Called only when the post-peak decline exceeds max(threshold x peak, 3 x the curve's noise SD) for 2 consecutive points, so noise on an uninfected plateau is not scored as lysis; NA otherwise",
+  lysis_time      = "Lysis onset: linearly interpolated time at which the mean falls the lysis threshold (adjustable, default 5%) of the peak below the peak. Called only when the post-peak decline exceeds max(threshold x peak, 3 x the curve's noise SD) for 2 consecutive points, so noise on an uninfected plateau is not scored as lysis, and (v2.31.0) the curve falls at least the minimum depth (default 20 % of the peak, a 3-point running median) below it at some later reading; NA otherwise",
   lysis_rate      = "Linear-regression slope of the mean from the peak to the post-peak trough (negative = decline)",
   od_drop         = "Peak minus post-peak minimum (absolute decline)",
   residual_od     = "Post-peak minimum (residual OD after lysis) -- this is the post-lysis floor; see global_min_od for the curve's overall minimum",
@@ -4007,7 +4022,9 @@ APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(89, 65)),   # 
                   list(lysis_complete_od = 0.1, lysis_require_complete = FALSE),   # v2.28.3: the lab's definitions: lysis is complete at OD 0.1
                   list(analysis_key_on_axis_figure = FALSE),   # v2.29.1: the key switch for the figures that name their samples on the axis (off: they look as before)
                   list(auc_common_window = FALSE, tcmp_metrics = c("auc", "max_od", "time_max_od", "lysis_time", "lysis_complete_time", "mu_max"),
-                       tcmp_method = "welch", tcmp_adjust_across = FALSE))   # v2.30.0: one AUC over a shared time range; the treatment comparison
+                       tcmp_method = "welch", tcmp_adjust_across = FALSE),   # v2.30.0: one AUC over a shared time range; the treatment comparison
+                  list(lysis_min_drop_pct = 20, tcmp_censor = "logrank", auc_extend_last = FALSE,   # v2.31.0: lysis depth, events never reached,
+                       event_marks = character(0)))                                                 # short curves; event marks on the curves
 # ── Sample groups (v2.18) ─────────────────────────────────────────────────────
 # The group of each sample as a named character vector (names = samples; a blank group is "Other"), or
 # NULL when fewer than `min_groups` distinct non-blank groups exist. attr(, "levels") = the groups in
@@ -7168,11 +7185,53 @@ auc_common_window <- function(rp) {
   list(from = w[1], to = w[2], trimmed = any(lo < w[1] - 1e-9) || any(hi > w[2] + 1e-9), valid = w[2] > w[1], short = short,
        ranges = data.frame(sample = names(lo), from = as.numeric(lo), to = as.numeric(hi[names(lo)]), stringsAsFactors = FALSE))
 }
+# v2.31.0: a curve whose readings stop before the end of the run AFTER it has fallen to half its peak or less (a well that
+# lysed and was no longer read, or whose later readings were removed) is carried at its last reading to the end of the run,
+# so its AUC covers the same span as the others. A curve that stops while it has not fallen (cut off while still growing)
+# is NOT extended (nothing says what it did next); `cut` names those. cv: a replicate or mean-curve frame (time, a sample
+# column, a value column, optionally replicate / well). Returns list(curves, extended = data.frame(sample, from, value) or
+# NULL, cut = samples not extended, end = the run end).
+auc_extend_curves <- function(cv, fall = 0.5) {
+  none <- list(curves = cv, extended = NULL, cut = character(0), end = NA_real_)
+  if (is.null(cv) || !is.data.frame(cv) || !nrow(cv) || !"time" %in% names(cv)) return(none)
+  vcol <- intersect(c("value", "mean_value", "od"), names(cv))[1]; scol <- intersect(c("variable", "sample"), names(cv))[1]
+  if (is.na(vcol) || is.na(scol)) return(none)
+  rcol <- intersect(c("replicate", "well"), names(cv))
+  key <- if (length(rcol)) paste(cv[[scol]], cv[[rcol[1]]], sep = "\r") else as.character(cv[[scol]])
+  ok <- is.finite(cv$time) & is.finite(suppressWarnings(as.numeric(cv[[vcol]])))
+  if (!any(ok)) return(none)
+  end <- max(cv$time[ok]); add <- list(); ext <- list(); cut <- character(0)
+  for (k in unique(key[ok])) {
+    i <- which(key == k & ok); i <- i[order(cv$time[i])]; li <- i[length(i)]
+    if (cv$time[li] >= end - 1e-9) next
+    v <- as.numeric(cv[[vcol]][i]); pk <- max(v); last <- v[length(v)]
+    if (is.finite(pk) && pk > 0 && last <= (1 - fall) * pk) {
+      row <- cv[li, , drop = FALSE]; row$time <- end; add[[length(add) + 1L]] <- row
+      ext[[length(ext) + 1L]] <- data.frame(sample = as.character(cv[[scol]][li]), from = cv$time[li], value = last, stringsAsFactors = FALSE)
+    } else cut <- c(cut, as.character(cv[[scol]][li]))
+  }
+  list(curves = if (length(add)) rbind(cv, do.call(rbind, add)) else cv, extended = if (length(ext)) do.call(rbind, ext),
+       cut = unique(cut), end = end)
+}
+# The text for the carried curves (labels: display names), NA when none was carried.
+auc_extend_text <- function(s, labels = NULL, fmt = function(x) format(signif(x, 3))) {
+  e <- s$extended; if (!isTRUE(s$extend) || is.null(e) || !nrow(e)) return(NA_character_)
+  lab <- function(x) if (!is.null(labels) && all(x %in% names(labels))) unname(labels[x]) else x
+  parts <- vapply(unique(e$sample), function(sm) { k <- e$sample == sm
+    paste0(lab(sm), " (last readings ", fmt(min(e$value[k])), if (max(e$value[k]) > min(e$value[k])) paste0("-", fmt(max(e$value[k]))), " at ",
+           fmt(min(e$from[k])), if (max(e$from[k]) > min(e$from[k])) paste0("-", fmt(max(e$from[k]))), ")") }, "")
+  paste0("Carried at the last reading to the end of the run (", fmt(s$ext_end), ") for the AUC, as these curves had already fallen to half ",
+         "their peak or less when their readings stopped: ", paste(parts, collapse = "; "), ".",
+         if (length(s$cut)) paste0(" Not carried, since they stopped while not fallen: ", paste(lab(s$cut), collapse = ", "), ".") else "")
+}
 # The settings auc_table() is run with: the typed window, else (common = TRUE) the shared range when the curves differ.
 # $active is FALSE when they give the engine's own whole-curve AUC (no baseline, no window): nothing is replaced then.
-auc_settings_resolved <- function(settings, rp, common = FALSE) {
+auc_settings_resolved <- function(settings, rp, common = FALSE, extend = FALSE) {
   s <- settings %||% list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL)
-  s$trimmed <- FALSE; s$differ <- FALSE
+  s$trimmed <- FALSE; s$differ <- FALSE; s$extend <- FALSE
+  if (isTRUE(extend)) {   # v2.31.0: carry the fallen short curves first; the rest of the rules see the carried curves
+    ex <- auc_extend_curves(rp); s$extend <- TRUE; s$extended <- ex$extended; s$cut <- ex$cut; s$ext_end <- ex$end; rp <- ex$curves
+  }
   if (is.null(s$t_from) && is.null(s$t_to)) {
     cw <- auc_common_window(rp)
     if (!is.null(cw) && isTRUE(cw$trimmed)) {
@@ -7180,7 +7239,7 @@ auc_settings_resolved <- function(settings, rp, common = FALSE) {
       if (isTRUE(common) && isTRUE(cw$valid)) { s$t_from <- cw$from; s$t_to <- cw$to; s$trimmed <- TRUE }
     }
   }
-  s$active <- !identical(s$baseline, "none") || !is.null(s$t_from) || !is.null(s$t_to)
+  s$active <- !identical(s$baseline, "none") || !is.null(s$t_from) || !is.null(s$t_to) || (isTRUE(s$extend) && !is.null(s$extended))
   s
 }
 # The warning when the samples were read over different times and each AUC covers its own span (labels: display names).
@@ -7190,8 +7249,8 @@ auc_span_warning <- function(s, labels = NULL, fmt = function(x) format(signif(x
   sh <- r[r$sample %in% s$short, , drop = FALSE]
   paste0("The samples were not read over the same times (", paste(paste0(lab(sh$sample), ": ", fmt(sh$from), " to ", fmt(sh$to)), collapse = "; "),
          "; the others to ", fmt(max(r$to)), "), so each AUC covers its own span and a curve read for longer has more area for that ",
-         "alone. To compare like with like, type a window under Area under the curve, or tick 'Same time range for every curve' ",
-         "(", fmt(s$shared[1]), " to ", fmt(s$shared[2]), ").")
+         "alone. To compare like with like, type a window under Area under the curve, tick 'Same time range for every curve' ",
+         "(", fmt(s$shared[1]), " to ", fmt(s$shared[2]), "), or, when a curve stopped being read after it lysed, tick 'Carry a curve whose readings stop early'.")
 }
 # Plain words for the settings (notes, figure notes, methods).
 auc_settings_text <- function(s, fmt = function(x) format(signif(x, 4))) {
@@ -7200,7 +7259,7 @@ auc_settings_text <- function(s, fmt = function(x) format(signif(x, 4))) {
   win <- if (isTRUE(s$trimmed)) paste0("from ", fmt(s$t_from), " to ", fmt(s$t_to), " (the time range every curve covers)")
          else if (!is.null(s$t_from) || !is.null(s$t_to)) paste0("from ", if (is.null(s$t_from)) "the start" else fmt(s$t_from), " to ", if (is.null(s$t_to)) "the end" else fmt(s$t_to))
          else "over the whole curve"
-  paste0(win, ", ", bl)
+  paste0(win, ", ", bl, if (isTRUE(s$extend) && !is.null(s$extended)) paste0(", curves whose readings stopped after falling to half their peak carried at their last reading to ", fmt(s$ext_end)) else "")
 }
 # (A well that lacks readings its sample has is integrated over its own readings, as auc_table() does.)
 # Replace the auc column of a metrics table (per replicate: sample + replicate; mean curve: sample) by auc_table() with
@@ -7208,6 +7267,7 @@ auc_settings_text <- function(s, fmt = function(x) format(signif(x, 4))) {
 apply_auc_settings <- function(m, curves, settings, ref = NULL) {
   if (is.null(m) || !nrow(m) || !"auc" %in% names(m) || is.null(settings) || !isTRUE(settings$active)) return(m)
   cv <- if ("mean_value" %in% names(curves) && !"value" %in% names(curves)) transform(curves, value = mean_value) else curves
+  if (isTRUE(settings$extend)) cv <- auc_extend_curves(cv)$curves   # v2.31.0
   at <- auc_table(cv, baseline = settings$baseline, baseline_value = settings$baseline_value, t_from = settings$t_from, t_to = settings$t_to)$replicates
   if (is.null(at) || !nrow(at)) return(m)
   by_rep <- "replicate" %in% names(m) && "replicate" %in% names(cv)
@@ -7272,7 +7332,8 @@ logrank_test <- function(t_a, e_a, t_b, e_b, max_exact = 20000L) {
     cmb <- utils::combn(n, na)
     zs <- apply(cmb, 2, function(ix) { g <- rep(FALSE, n); g[ix] <- TRUE; logrank_z(time, event, g) })
     zs[!is.finite(zs)] <- 0
-    return(list(p = mean(abs(zs) >= abs(z0) - 1e-9), z = z0, method = "exact log-rank"))
+    return(list(p = mean(abs(zs) >= abs(z0) - 1e-9), z = z0, method = "exact log-rank",
+                p_min = mean(abs(zs) >= max(abs(zs)) - 1e-9)))   # v2.31.0: the smallest p these group sizes allow
   }
   list(p = 2 * stats::pnorm(-abs(z0)), z = z0, method = "log-rank (normal approximation)")
 }
@@ -7285,9 +7346,21 @@ logrank_test <- function(t_a, e_a, t_b, e_b, max_exact = 20000L) {
 # exact log-rank test with the replicates that did not reach it censored at their last reading (difference and % change
 # are then left out: a mean of the replicates that got there is not the group's mean). The control is never swapped for
 # another sample. tunit: the time unit for the sentences.
+# v2.31.0: censor = "runend": when every replicate of one group reached the event and none of the other did (an infected
+# culture lyses, the uninfected control never does), the times of the group that got there are compared with the end of the
+# run by a one-sample t test (df = n - 1): "they lysed before the run ended, which the control never did". The difference
+# is then a lower bound. With replicates on both sides of the line, or no spread, the exact log-rank test is kept (a time
+# put at the run end for a replicate that never got there shrinks the spread and makes p too small).
+# Time of peak (time_max_od, "when the OD starts to fall") of a curve that is not scored as lysing is the top of a plateau,
+# not a fall: it counts as not reached, like an event.
 treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, method = c("welch", "nonparametric"),
-                                 adjust_across = FALSE, level = 0.95, tunit = "", labels = NULL, alpha = 0.05) {
-  method <- match.arg(method)
+                                 adjust_across = FALSE, level = 0.95, tunit = "", labels = NULL, alpha = 0.05,
+                                 censor = c("logrank", "runend"), grid = NA_real_) {
+  method <- match.arg(method); censor <- match.arg(censor)
+  # v2.31.0: grid = the reading interval. A time read on that grid is known only to within half an interval, so a group of
+  # times with no spread (three replicates that all peak at the 30-min reading) has a spread of at least grid / sqrt(12)
+  # (rounding to the grid); the t tests use that floor instead of failing (or falling to a permutation test with p >= 0.1).
+  qv <- { g <- suppressWarnings(as.numeric(grid)[1]); if (length(g) && is.finite(g) && g > 0) g^2 / 12 else 0 }
   cols <- c("metric", "metric_label", "sample", "control", "n", "n_control", "reached", "reached_control", "mean", "sd",
             "mean_control", "sd_control", "difference", "ci_low", "ci_high", "pct_change", "pct_low", "pct_high",
             "test", "p", "p_adj", "stars", "direction", "finding")
@@ -7308,15 +7381,18 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
   warns <- character(0); rows <- list()
   b_all <- rm[rm$sample == control, , drop = FALSE]
   for (m in metrics) {
-    mlab <- as.character(metric_label(m)); is_event <- m %in% EVENT_TIME_METRICS; is_time <- m %in% TIME_UNIT_METRICS
-    vb_all <- suppressWarnings(as.numeric(b_all[[m]]))
+    mlab <- as.character(metric_label(m)); is_time <- m %in% TIME_UNIT_METRICS
+    peak_ev <- identical(m, "time_max_od") && "lysis_time" %in% names(rm)   # the fall must happen to have a time
+    is_event <- m %in% EVENT_TIME_METRICS || peak_ev
+    val <- function(d) { v <- suppressWarnings(as.numeric(d[[m]])); if (peak_ev) v[!is.finite(suppressWarnings(as.numeric(d$lysis_time)))] <- NA_real_; v }
+    vb_all <- val(b_all)
     if (!any(is.finite(vb_all)) && !any(is.finite(suppressWarnings(as.numeric(rm[[m]]))))) {
       warns <- c(warns, paste0(mlab, ": no sample has a value (", if (is_event) "no curve reached it" else "not computed for these curves", ")."))
       if (!is_event) next
     }
     for (s in treat) {
       a_all <- rm[rm$sample == s, , drop = FALSE]
-      va_all <- suppressWarnings(as.numeric(a_all[[m]]))
+      va_all <- val(a_all)
       a <- va_all[is.finite(va_all)]; b <- vb_all[is.finite(vb_all)]
       Na <- length(va_all); Nb <- length(vb_all)
       r <- list(metric = m, metric_label = mlab, sample = s, control = control, n = length(a), n_control = length(b),
@@ -7324,7 +7400,7 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
                 mean = if (length(a)) mean(a) else NA_real_, sd = if (length(a) >= 2) stats::sd(a) else NA_real_,
                 mean_control = if (length(b)) mean(b) else NA_real_, sd_control = if (length(b) >= 2) stats::sd(b) else NA_real_,
                 difference = NA_real_, ci_low = NA_real_, ci_high = NA_real_, pct_change = NA_real_, pct_low = NA_real_, pct_high = NA_real_,
-                test = "", p = NA_real_, z = NA_real_)
+                test = "", p = NA_real_, z = NA_real_, p_min = NA_real_, run_end = NA_real_)
       censored <- is_event && (length(a) < Na || length(b) < Nb)
       if (censored) {
         if (!length(a) && !length(b)) r$test <- "not tested (neither reached it)"
@@ -7332,18 +7408,38 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
         else {
           ta <- ifelse(is.finite(va_all), va_all, suppressWarnings(as.numeric(a_all$t_end)))
           tb <- ifelse(is.finite(vb_all), vb_all, suppressWarnings(as.numeric(b_all$t_end)))
+          one_side <- (length(a) == Na && !length(b)) || (!length(a) && length(b) == Nb)
+          got <- if (length(a)) a else b; ends <- suppressWarnings(as.numeric((if (length(a)) b_all else a_all)$t_end))
           if (any(!is.finite(c(ta, tb)))) r$test <- "not tested (no last reading to censor at)"
-          else { lr <- logrank_test(ta, is.finite(va_all), tb, is.finite(vb_all)); r$p <- lr$p; r$z <- lr$z; r$test <- lr$method }
+          else if (identical(censor, "runend") && one_side && length(got) >= 2 && (stats::sd(got) > 0 || qv > 0) && all(is.finite(ends))) {
+            end <- min(ends)   # the earliest last reading of the group that never got there: the claim holds up to it
+            v <- max(stats::var(got), qv); tstat <- (mean(got) - end) / sqrt(v / length(got))
+            r$p <- 2 * stats::pt(-abs(tstat), df = length(got) - 1L); r$run_end <- end
+            r$z <- if (length(a)) (if (mean(a) < end) 1 else -1) else (if (mean(b) < end) -1 else 1)
+            r$difference <- if (length(a)) mean(a) - end else end - mean(b)   # a lower bound on the difference
+            r$test <- paste0("one-sample t vs the run end", if (stats::var(got) < qv) " (spread floored at the reading interval)" else "")
+          } else { lr <- logrank_test(ta, is.finite(va_all), tb, is.finite(vb_all)); r$p <- lr$p; r$z <- lr$z; r$test <- lr$method
+            r$p_min <- lr$p_min %||% NA_real_
+            if (identical(censor, "runend")) r$test <- paste0(r$test, if (!one_side) " (replicates on both sides: run-end test not used)"
+                                                              else " (no spread: run-end test not possible)") }
         }
       } else if (length(a) >= 2 && length(b) >= 2) {
         r$difference <- mean(a) - mean(b)
-        if (method == "welch") {
+        if (method == "welch" && is_time && qv > 0 && min(stats::var(a), stats::var(b)) < qv) {
+          # a group of times with less spread than the reading grid can show: Welch's t with each variance floored at it
+          va_ <- max(stats::var(a), qv) / length(a); vb_ <- max(stats::var(b), qv) / length(b)
+          df_ <- (va_ + vb_)^2 / (va_^2 / (length(a) - 1) + vb_^2 / (length(b) - 1)); se_ <- sqrt(va_ + vb_)
+          d_ <- mean(a) - mean(b); q_ <- stats::qt(1 - (1 - level) / 2, df_)
+          tt <- list(p.value = 2 * stats::pt(-abs(d_ / se_), df_), conf.int = c(d_ - q_ * se_, d_ + q_ * se_))
+          r$test <- "Welch t (spread floored at the reading interval)"
+        } else if (method == "welch") {
           tt <- tryCatch(stats::t.test(a, b, conf.level = level), error = function(e) NULL)
           r$test <- "Welch t"
         } else {
           exact <- length(unique(c(a, b))) == length(c(a, b)) && length(a) + length(b) < 50
           tt <- tryCatch(suppressWarnings(stats::wilcox.test(a, b, exact = exact, conf.int = TRUE, conf.level = level)), error = function(e) NULL)
           r$test <- "Mann-Whitney"
+          r$p_min <- min(1, 2 / choose(length(a) + length(b), length(a)))   # v2.31.0: the smallest p these group sizes allow (3 vs 3: 0.1)
         }
         if (is.null(tt)) {
           # no spread within either group (a time of peak on the reading grid: every replicate peaks at the same reading):
@@ -7391,14 +7487,23 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
   unit <- if (nzchar(tunit)) paste0(" ", tunit) else ""
   tab$finding <- vapply(seq_len(nrow(tab)), function(i) {
     x <- tab[i, ]; who <- lab_of(x$sample); ctl <- lab_of(x$control)
-    padj <- if (is.finite(x$p_adj)) paste0(x$test, ", p", if (isTRUE(adjust_across)) " (Holm, all metrics)" else " (Holm)", " = ", fmt_p(x$p_adj), if (x$stars %in% c("*", "**", "***")) paste0(" ", x$stars) else "") else ""
+    padj <- if (is.finite(x$p_adj)) paste0(x$test, ", p", if (isTRUE(adjust_across)) " (Holm, all metrics)" else " (Holm)", if (x$p_adj < 1e-4) " " else " = ", fmt_p(x$p_adj), if (x$stars %in% c("*", "**", "***")) paste0(" ", x$stars) else "") else ""
     reach <- if (nzchar(x$reached)) paste0(" (reached in ", x$reached, " replicates vs ", x$reached_control, ")") else ""
     if (is.finite(x$z) || grepl("log-rank", x$test)) {   # an event some replicates never reached: say who got there, then the verdict
       when <- function(m, ok) if (ok && is.finite(m)) paste0(" (mean ", fmt(m), unit, ")") else ""
       got <- paste0(who, " reached it in ", x$reached, " replicates", when(x$mean, TRUE), ", ", ctl, " in ", x$reached_control, when(x$mean_control, TRUE))
       verdict <- switch(x$direction, "not tested" = "not tested", "no significant difference" = "not significant",
                         paste0("significantly ", x$direction))
-      return(paste0(x$metric_label, ": ", got, "; ", if (nzchar(padj)) paste0(verdict, " [", padj, "]") else x$test, ".")) }
+      if (is.finite(x$run_end)) {   # v2.31.0: the run-end test: say what was compared and that the difference is a minimum
+        never <- if (grepl("^0 of", x$reached_control)) ctl else who
+        got <- paste0(got, " by the end of the run (", fmt(x$run_end), unit, ")")
+        if (x$direction %in% c("earlier", "later"))
+          verdict <- paste0(verdict, " (", if (identical(never, ctl)) paste0(who, " got there before the run ended; ", ctl, " never did")
+                                           else paste0(ctl, " got there before the run ended; ", who, " never did"),
+                            "; by at least ", fmt(abs(x$difference)), unit, ")")
+      }
+      floor_note <- if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates p cannot go below ", fmt_p(x$p_min)) else ""
+      return(paste0(x$metric_label, ": ", got, "; ", if (nzchar(padj)) paste0(verdict, " [", padj, floor_note, "]") else x$test, ".")) }
     size <- if (is.finite(x$z)) ""
             else if (tm[i] && is.finite(x$difference)) paste0(" by ", fmt(abs(x$difference)), unit)
             else if (is.finite(x$pct_change)) paste0(" by ", fmt(abs(x$pct_change), 2), " %")
@@ -7413,11 +7518,21 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
       "no significant difference" = paste0("no significant difference from ", ctl),
       paste0(x$direction, " than ", ctl, size))
     paste0(x$metric_label, ": ", who, " ", verdict, reach, if (identical(x$direction, "not tested") && nzchar(raw_dir)) paste0("; not tested (", why, ")"),
-           if (nzchar(padj)) paste0(" [", padj, "]"), ".")
+           if (nzchar(padj)) paste0(" [", padj, if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates p cannot go below ", fmt_p(x$p_min)), "]"), ".")
   }, character(1))
   tab$z <- NULL
   if (any(grepl("^exact log-rank", tab$test)))
     warns <- c(warns, "Rows marked 'exact log-rank' include replicates that never reached the event in the run; they are counted as not reached by their last reading (censored), not dropped. With 3 against 3 replicates the smallest possible p is 0.1.")
+  if (any(is.finite(tab$p_min) & tab$p_min >= alpha & grepl("log-rank", tab$test)) && !identical(censor, "runend"))
+    warns <- c(warns, paste0("Some events were never reached by every replicate of a group, and with this few replicates the log-rank test cannot reach p < ", alpha,
+                             ". When every treated replicate gets there and no control replicate does, choose 'Compare with the end of the run when the control never gets there' ",
+                             "(a one-sample t test; the difference is then a minimum). Otherwise add replicates (4 against 4: smallest p 0.029; 5 against 5: 0.008)."))
+  if (any(is.finite(tab$p_min) & tab$p_min >= alpha & tab$test == "Mann-Whitney"))
+    warns <- c(warns, paste0("With this few replicates the Mann-Whitney test cannot reach p < ", alpha, " whatever the data (3 against 3: smallest p 0.1), ",
+                             "so 'no significant difference' there says nothing about the size of the effect. Welch's t test can; or add replicates ",
+                             "(4 against 4: smallest p 0.029; 5 against 5: 0.008)."))
+  if (any(grepl("^one-sample t vs the run end", tab$test)))
+    warns <- c(warns, "Rows marked 'one-sample t vs the run end': every replicate of one group reached the event and none of the other did, so the times are tested against the end of the run (the earliest last reading of the group that never got there). The difference is a minimum: the true one is at least that.")
   if (all(!is.finite(tab$p)) && all(pmax(tab$n, tab$n_control) < 2 | grepl("^not tested", tab$test)) && max(c(0, table(rm$sample))) < 2)
     warns <- c(warns, "Each sample has a single curve, so nothing can be tested: the differences are shown without p-values. Give the replicate wells of a sample the same column name to compare them.")
   if (any(tab$n < 3 & tab$n >= 2 | tab$n_control < 3 & tab$n_control >= 2))
@@ -7433,6 +7548,10 @@ treatment_methods_sentence <- function(tab, control, method = "welch", adjust_ac
               if (isTRUE(adjust_across)) " and across the metrics" else "", "; changes are given as a percentage of the control mean with 95 % confidence intervals from the log ratio of the means (delta method).")
   if (any(grepl("log-rank", tab$test)))
     s <- paste0(s, " Event times that a replicate did not reach by its last reading were treated as censored at that reading and compared by an exact permutation log-rank test.")
+  if (any(grepl("^one-sample t vs the run end", tab$test)))
+    s <- paste0(s, " Where every treated replicate reached an event and no control replicate did, the treated times were compared with the end of the run by a one-sample t test; the difference reported is a lower bound.")
+  if ("time_max_od" %in% tab$metric)
+    s <- paste0(s, " The time of peak was taken as the start of the fall only for curves scored as lysing; for the others it was treated as not reached.")
   if ("auc" %in% tab$metric && length(auc_text) == 1L && nzchar(auc_text))
     s <- paste0(s, " The area under the curve was computed for each replicate by the trapezoidal rule ", auc_text, ".")
   s
@@ -9486,6 +9605,49 @@ parse_figure_labels <- function(txt) {
   l <- trimws(strsplit(txt, "\r?\n")[[1]]); l <- unique(l[nzchar(l)])
   utils::head(substr(l, 1L, 200L), FLOAT_LABEL_MAX)
 }
+# v2.31.0: an extra label can point at something: "text -> 75, 0.8" (an arrow from the label to time 75, OD 0.8) or
+# "text -> 75 on Sample" (to that sample's curve at time 75; display or file name). Times and ODs are as the axes show them.
+# Returns list(text, t, y, on); t is NA when the line has no arrow. The arrow part is never part of the label's text.
+figure_label_parts <- function(line) {
+  m <- regmatches(line, regexec("^(.*?)\\s*->\\s*(-?[0-9.]+(?:[eE][-+]?[0-9]+)?)\\s*(?:,\\s*(-?[0-9.]+(?:[eE][-+]?[0-9]+)?)|\\s+on\\s+(.+))?\\s*$", line, perl = TRUE))[[1]]
+  if (!length(m) || !nzchar(trimws(m[2]))) return(list(text = line, t = NA_real_, y = NA_real_, on = NA_character_))
+  t <- suppressWarnings(as.numeric(m[3])); y <- suppressWarnings(as.numeric(m[4])); on <- trimws(m[5])
+  if (!is.finite(t) || (!is.finite(y) && !nzchar(on))) return(list(text = line, t = NA_real_, y = NA_real_, on = NA_character_))
+  list(text = trimws(m[2]), t = t, y = if (is.finite(y)) y else NA_real_, on = if (nzchar(on)) on else NA_character_)
+}
+# An arrow drawn from a place on the panel (npc, the dragged label) to a data point (the layer's x / y, so the scales,
+# a log axis and typed limits apply to the tip as to the data). The tail starts just off the label, on the tip's side.
+GeomNpcArrow <- ggplot2::ggproto(
+  "GeomNpcArrow", ggplot2::Geom,
+  extra_params = c("na.rm", "from", "colour_", "lwd_"),
+  required_aes = c("x", "y"), default_aes = ggplot2::aes(),
+  draw_key = ggplot2::draw_key_blank,
+  draw_panel = function(data, panel_params, coord, from, colour_ = "black", lwd_ = 0.5) {
+    tip <- coord$transform(data, panel_params)
+    if (!nrow(tip) || !is.finite(tip$x[1]) || !is.finite(tip$y[1])) return(grid::nullGrob())
+    fx <- from[1]; fy <- from[2]; tx <- tip$x[1]; ty <- tip$y[1]
+    sy <- if (ty < fy) fy - 0.03 else fy + 0.03                  # leave the label's text clear
+    d <- sqrt((tx - fx)^2 + (ty - sy)^2); if (!is.finite(d) || d < 0.02) return(grid::nullGrob())
+    ex <- tx - (tx - fx) / d * 0.012; ey <- ty - (ty - sy) / d * 0.012   # stop just short of the point
+    grid::segmentsGrob(x0 = fx, y0 = sy, x1 = ex, y1 = ey, default.units = "npc",
+                       arrow = grid::arrow(length = grid::unit(1.6, "mm"), type = "closed", angle = 22),
+                       gp = grid::gpar(col = colour_, fill = colour_, lwd = lwd_ * 96 / 72))   # lwd_ in pt
+  })
+annotation_arrow_npc <- function(from, t, y, colour = "black", lwd = 0.5)
+  ggplot2::layer(data = data.frame(x = t, y = y), mapping = ggplot2::aes(x = x, y = y), stat = ggplot2::StatIdentity,
+                 position = ggplot2::PositionIdentity, geom = GeomNpcArrow, inherit.aes = FALSE, show.legend = FALSE,
+                 params = list(from = from, colour_ = colour, lwd_ = lwd))
+# v2.31.0: event marks on the curves: the glyph of each event (pch, filled with the sample colour or white) and its words.
+# `level`: steps above (+) or below (-) the curve, so marks of events that fall close together (the onset is often one
+# reading after the peak) stack instead of hiding each other.
+EVENT_MARKS <- list(peak     = list(pch = 25, fill = "white",  level = 2,  metric = "time_max_od",
+                                    words = "open down-triangles mark the time of peak (the OD starts to fall)"),
+                    onset    = list(pch = 25, fill = "sample", level = 1,  metric = "lysis_time",
+                                    words = "filled down-triangles mark lysis onset"),
+                    complete = list(pch = 24, fill = "sample", level = -1, metric = "lysis_complete_time",
+                                    words = "filled up-triangles below the curve mark lysis complete"))
+EVENT_MARK_CHOICES <- c("Time of peak (open down-triangle above)" = "peak", "Lysis onset (filled down-triangle above)" = "onset",
+                        "Lysis complete (filled up-triangle below)" = "complete")
 # The plain characters of a label as the browser sees them in the figure (markup marks removed)
 float_label_plain <- function(x) trimws(gsub("[_^]\\{([^}]*)\\}", "\\1", gsub("\\*+", "", x)))
 
@@ -11484,9 +11646,11 @@ ui <- fluidPage(lang = "en",
                        numericInput("legend_wrap_width", "Wrap legend labels at (characters; blank = no wrapping):", APP_DEFAULTS$legend_wrap_width, 5, 80, 1),
                        # v2.25.0: free labels on the figure (a gene name, an arrow caption): typed here, dragged on the figure
                        textAreaInput("figure_labels", "Extra labels on the figure (one per line):", APP_DEFAULTS$figure_labels, rows = 2,
-                                     placeholder = "*mltG*\nlysis onset"),
+                                     placeholder = "*mltG*\nphage added -> 60, 0.5\nlysis -> 120 on MOI 10"),
                        p(style = "font-size:.78em;color:#777;margin-top:-6px;",
                          "Each line is drawn on the figure in the legend font; drag it to its place. *text* is italic, **text** bold, x_{2} / x^{2} sub- and superscript. ",
+                         "Add an arrow with '-> time, OD' (to that point) or '-> time on sample' (to that sample's curve at that time), in the units the axes show; ",
+                         "the arrow follows the label when you drag it. ",
                          "For the sample names themselves choose \u2018Floating labels\u2019 as the legend position (Quick edit strip)."),
                        uiOutput("labels_facet_note"),
                        p(style = "font-size:.78em;color:#777;margin-top:-6px;",
@@ -11662,6 +11826,13 @@ ui <- fluidPage(lang = "en",
                  # ── Time Point Markers ────────────────────────────────────────────────────
                  kc_section("Time Point Markers",
                    div(class = "panel-section",
+                       # v2.31.0: the events of each curve marked on it
+                       checkboxGroupInput("event_marks", "Mark events on each curve (the mean time of its replicates):", EVENT_MARK_CHOICES,
+                                          selected = APP_DEFAULTS$event_marks),
+                       p(style = "font-size:.78em;color:#777;margin-top:-6px;",
+                         "In the sample's colour, on its mean curve, at the mean of the replicates that reached the event (the number in the tables). ",
+                         "Time of peak is marked only on curves scored as lysing. The legend text says what the marks are."),
+                       hr(),
                        checkboxInput("enable_time_markers", "Enable Time Markers", FALSE),
                        conditionalPanel(condition = "input.enable_time_markers == true",
                                         selectInput("marker_label_yplace", "Marker label height (Top / Middle / Bottom):",
@@ -12135,6 +12306,15 @@ ui <- fluidPage(lang = "en",
                        numericInput("lysis_complete_od", "Lysis is complete at OD (blank = not used):", APP_DEFAULTS$lysis_complete_od,
                                     min = 0, step = 0.01),
                        checkboxInput("lysis_require_complete", "Count only complete lysis (a drop that never reaches that OD is not lysis)", APP_DEFAULTS$lysis_require_complete),
+                       numericInput("lysis_min_drop_pct", "Lysis must fall at least this far below the peak (% of the peak; 0 = off):",
+                                    APP_DEFAULTS$lysis_min_drop_pct, min = 0, max = 95, step = 5),
+                       p(style = "font-size:.78em;color:#777;margin-top:-6px;",
+                         "The onset time is still the first drop after the peak; this only decides whether the drop is lysis at all. ",
+                         "An uninfected culture near the reader's ceiling wobbles a few % below one high reading and would otherwise get ",
+                         "an 'onset' from noise. Default 20 %: across the lab's projects, plateaus and uninfected controls drop at most ",
+                         "about 10 % below their peak and lysing cultures 25-96 %. A partial-lysis phenotype shallower than this needs a ",
+                         "lower value. The peak here is a 3-point running median, so one high reading does not set it."),
+                       uiOutput("lysis_depth_note"),
                        p(style = "font-size:.78em;color:#777;margin-top:-6px;",
                          "Lysis onset is the first drop after the curve's high point; lysis is complete when the OD falls below this ",
                          "value (default 0.1), reported as 'Lysis complete'. Tick the box to score a drop that never gets there (a dip ",
@@ -12429,10 +12609,11 @@ ui <- fluidPage(lang = "en",
                                         "Mann-Whitney / Kruskal-Wallis"  = "nonparametric",
                                         "Welch + Wilcoxon side by side (BH within metric)" = "both"),
                             selected = "welch"),
-                checkboxInput("stats_mark", "Mark significance vs reference on the metric summary", TRUE),
+                checkboxInput("stats_mark", "Mark significance vs the control (metric summary and AUC figures; the Treatment comparison's test)", TRUE),
                 p(style = "font-size:.78em;color:#777;margin-top:-6px;",
-                  "Tested on the per-replicate metric (first selected metric, or the dose-response ",
-                  "metric) against the reference sample, Holm-adjusted; all pairs when no reference is set.")
+                  "The marks on the figures are the Treatment comparison's (Statistics tab): its test, its handling of ",
+                  "replicates that never reach an event, Holm-adjusted. The table below (Replicate statistics) uses the ",
+                  "method chosen here on the first selected metric; all pairs when no reference is set.")
               ),
               column(3,
                 p(style = "font-size:.82em;color:#555;",
@@ -12517,6 +12698,16 @@ ui <- fluidPage(lang = "en",
             fluidRow(
               column(4,
                 fileInput("compare_file", "Second dataset:", accept = c("text/csv", ".csv", if (requireNamespace("readxl", quietly = TRUE)) c(".xlsx", ".xls"))),
+                # v2.31.0: or type / paste it (the same table as Data > Enter data; the separator is detected)
+                tags$details(class = "kc-compare-paste", style = "margin:-6px 0 8px;",
+                  tags$summary(style = "font-size:.85em;color:#2c7be5;cursor:pointer;", "Or type / paste the second data"),
+                  p(style = "font-size:.78em;color:#777;margin:4px 0;",
+                    "A header row (Time, then one column per sample; repeat a name for replicates) and one row per time point, ",
+                    "copied from Excel or typed (tab, comma or semicolon between values)."),
+                  textAreaInput("compare_paste_text", NULL, value = "", rows = 6, width = "100%",
+                                placeholder = "Time\tWT\tMutant\n0\t0.05\t0.05\n15\t0.08\t0.07"),
+                  actionButton("compare_paste_apply", "Use as the second data", class = "btn-primary btn-sm"),
+                  actionButton("compare_paste_clear", "Clear", class = "btn-sm")),
                 uiOutput("compare_status"),
                 selectInput("compare_samples_b", "Samples of the second dataset (all when empty):", choices = character(0), multiple = TRUE),
                 checkboxInput("compare_common_only", "Only samples present in both datasets", APP_DEFAULTS$compare_common_only)),
@@ -12580,11 +12771,14 @@ ui <- fluidPage(lang = "en",
                 "Is a treatment significantly different from the control? Each metric is computed on every replicate curve, then each selected ",
                 "sample is compared with the control: means \u00b1 SD, the difference and the change in % of the control with 95 % confidence ",
                 "intervals, the test, p and the Holm-adjusted p, and one sentence per comparison. Lysis onset is the first drop after the peak ",
-                "(the decline set under Stats & Reports, 5 % by default); lysis complete is the time the OD falls below the 'lysis complete' OD (0.1)."),
+                "(the decline set under Stats & Reports, 5 % by default), counted only when the curve later falls at least the minimum depth (20 % of ",
+                "the peak by default); lysis complete is the time the OD falls below the 'lysis complete' OD (0.1)."),
               p(class = "stats-note",
                 "A replicate that never reaches an event in the run (an uninfected control never lyses) is not dropped: 'Reached' counts them and ",
                 "the pair is compared by an exact log-rank test with those replicates counted as not reached by their last reading. With 3 ",
-                "replicates per sample that test cannot give p below 0.1, whatever the data; 4 or more replicates per sample can reach p < 0.05."),
+                "replicates per sample that test cannot give p below 0.1, whatever the data; 4 or more replicates per sample can reach p < 0.05. ",
+                "When every treated replicate gets there and no control replicate does, 'Compare with the end of the run' (below) tests the ",
+                "treated times against the run end instead."),
               fluidRow(
                 column(4, uiOutput("tcmp_control_ui")),
                 column(8, selectInput("tcmp_metrics", "Compare:", choices = TCMP_METRIC_CHOICES, selected = APP_DEFAULTS$tcmp_metrics,
@@ -12593,6 +12787,15 @@ ui <- fluidPage(lang = "en",
                 column(4, radioButtons("tcmp_method", "Test:", choices = c("Welch t (default)" = "welch", "Mann-Whitney" = "nonparametric"),
                                        selected = APP_DEFAULTS$tcmp_method, inline = TRUE)),
                 column(8, checkboxInput("tcmp_adjust_across", "Also adjust p across all the metrics compared (stricter)", APP_DEFAULTS$tcmp_adjust_across))),
+              radioButtons("tcmp_censor", "An event some replicates never reach in the run (onset, lysis complete, time of peak of a curve that never falls):",
+                           choices = c("Log-rank test, not-reached counted as censored (default)" = "logrank",
+                                       "Compare with the end of the run when the control never gets there" = "runend"),
+                           selected = APP_DEFAULTS$tcmp_censor),
+              p(style = "font-size:.78em;color:#777;margin-top:-6px;",
+                "With 3 against 3 replicates the log-rank test cannot go below p = 0.1, however clear the result. When every treated ",
+                "replicate lyses and no control replicate does, the second choice tests the treated times against the end of the run ",
+                "(one-sample t): 'they lysed before the run ended, which the control never did'. The difference is then a minimum. ",
+                "When some replicates of a group got there and some did not, the log-rank test is still used."),
               uiOutput("tcmp_note"),
               uiOutput("tcmp_findings"),
               div(style = "overflow-x:auto;", tableOutput("tcmp_table")),
@@ -12809,6 +13012,8 @@ ui <- fluidPage(lang = "en",
                 column(2, checkboxInput("auc_relative", "Relative to the reference", APP_DEFAULTS$auc_relative))),
               checkboxInput("auc_common_window", "Same time range for every curve (when the samples were read over different times, use the range they all share)",
                             APP_DEFAULTS$auc_common_window),
+              checkboxInput("auc_extend_last", "Carry a curve whose readings stop early at its last reading to the end of the run (only curves that had already fallen to half their peak: a lysed well no longer read)",
+                            APP_DEFAULTS$auc_extend_last),
               uiOutput("s22_auc_note"),
               h5("AUC per sample"),
               div(style = "overflow-x:auto;", tableOutput("s22_auc_table")),
@@ -13117,7 +13322,7 @@ clamp_numeric_setting <- function(id, val) {
 }
 SETTINGS_MAX_CHARS <- 10000L
 MULTI_SETTING_KEYS <- c("pheno_metrics", "boot_metrics", "s22_metrics", "compose_panels", "fit_models", "batch_outputs",
-                        "notes_caption_fields", "lysis_models", "analysis_metrics")
+                        "notes_caption_fields", "lysis_models", "analysis_metrics", "event_marks")
 # One value of a settings file against the control it is meant for (round 2, NUM03-NUM07 / JSON01): the type is checked
 # against the control (the UI tree, else the class of its APP_DEFAULTS entry), numbers are clamped, strings are capped at
 # 10 000 characters. Returns list(ok, value, clamped, why): ok = FALSE -> ignore the key and say `why`.
@@ -13225,7 +13430,37 @@ server <- function(input, output, session) {
     for (vn in samples) { if (!is.null(st[[vn]])) out[[vn]] <- st[[vn]]; out[[vn]][1] <- float_fit_x(out[[vn]][1], dname(vn)) }
     out
   }
-  figure_labels_now <- function() parse_figure_labels(input$figure_labels %||% "")
+  figure_labels_now <- function() {   # v2.31.0: the text of each label (an "-> ..." arrow part is not text)
+    l <- parse_figure_labels(input$figure_labels %||% ""); if (!length(l)) return(l)
+    unique(vapply(l, function(x) figure_label_parts(x)$text, ""))
+  }
+  figure_label_arrows_now <- function() {
+    P <- lapply(parse_figure_labels(input$figure_labels %||% ""), figure_label_parts)
+    P[vapply(P, function(p) is.finite(p$t), NA)]
+  }
+  # v2.31.0: the event marks of the main figure: per sample, the mean over the replicates that reached it (the number in
+  # the tables), the OD of the plotted mean curve there, and how many replicates got there. NULL when none is ticked.
+  event_marks_now <- function(samples, plot_data) {
+    ev <- intersect(as.character(unlist(input$event_marks %||% character(0))), names(EVENT_MARKS))
+    if (!length(ev) || is.null(plot_data) || !nrow(plot_data)) return(NULL)
+    rm <- tryCatch(replicate_metric_rows_current(), error = function(e) NULL)
+    if (is.null(rm) || !nrow(rm)) return(NULL)
+    out <- list()
+    for (e in ev) for (smp in samples) {
+      met <- EVENT_MARKS[[e]]$metric; r <- rm[as.character(rm$sample) == smp, , drop = FALSE]
+      if (!nrow(r) || !met %in% names(r)) next
+      v <- suppressWarnings(as.numeric(r[[met]]))
+      if (identical(e, "peak") && "lysis_time" %in% names(r)) v[!is.finite(suppressWarnings(as.numeric(r$lysis_time)))] <- NA   # a plateau's top is not a fall
+      if (!any(is.finite(v))) next
+      cv <- plot_data[as.character(plot_data$variable) == smp & is.finite(plot_data$time) & is.finite(plot_data$mean_value), , drop = FALSE]
+      if (nrow(cv) < 2) next
+      cv <- cv[order(cv$time), , drop = FALSE]; tt <- mean(v[is.finite(v)])
+      yy <- stats::approx(cv$time, cv$mean_value, xout = tt, ties = "ordered")$y
+      if (!is.finite(yy)) next
+      out[[length(out) + 1L]] <- data.frame(event = e, variable = smp, time = tt, od = yy, k = sum(is.finite(v)), n = length(v), stringsAsFactors = FALSE)
+    }
+    if (length(out)) do.call(rbind, out) else NULL
+  }
   # v2.25.1: with one panel per group the labels are not drawn (the ordinary legend is). Say so where the labels are set:
   # the names were simply gone from the figure, with the note under the menu still saying "drag each one".
   labels_off_for_facets <- function() {
@@ -14268,7 +14503,7 @@ server <- function(input, output, session) {
                            "time_col_choice", "sheet_choice", "excluded_reps", "excluded_reps_clear", "samples_all", "samples_none", "loadProject",
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
-                           "apply_n4_look", "compare_file", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
+                           "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
                            "delete_theme_confirm", "theme_name", "night_mode", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
@@ -14606,7 +14841,7 @@ server <- function(input, output, session) {
                            "time_col_choice", "sheet_choice", "excluded_reps", "excluded_reps_clear", "samples_all", "samples_none", "loadProject",
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
-                         "apply_n4_look", "compare_file", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
+                         "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
                          "delete_theme_confirm", "theme_name", "night_mode", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
@@ -14648,6 +14883,12 @@ server <- function(input, output, session) {
       # (blank = automatic): the box is cleared, silently. It used to be reported as "wrong type and ignored" (8 warnings
       # for a file the app had just saved) and a box filled in the meantime kept its number.
       raw_v <- settings_unbox(global[[gi]])
+      # v2.31.0: a checkbox group saved with nothing ticked (event marks off, the default) comes back as an empty list:
+      # that is a setting (none ticked), not a value of the wrong type
+      if (nm %in% c("event_marks") && (is.null(raw_v) || !length(raw_v) || (is.list(raw_v) && !length(unlist(raw_v))))) {
+        tryCatch({ updateCheckboxGroupInput(session, nm, selected = character(0)); n_global <- n_global + 1L }, error = function(e) invisible(NULL))
+        next
+      }
       if ((is.null(raw_v) || (length(raw_v) == 1L && is.atomic(raw_v) && is.na(raw_v))) && !is.list(tryCatch(global[[gi]][[1]], error = function(e) NULL)) &&
           (identical(INPUT_KINDS[[nm]], "number") || (is.numeric(APP_DEFAULTS[[nm]]) && length(APP_DEFAULTS[[nm]]) == 1L))) {
         tryCatch({ updateNumericInput(session, nm, value = NA); n_global <- n_global + 1L }, error = function(e) invisible(NULL))
@@ -14662,7 +14903,7 @@ server <- function(input, output, session) {
           updateSelectInput(session, nm, selected = val)            # v2.19: a multi-select, not a checkbox group
         } else if (identical(nm, "nb_date") && is.character(val) && length(val) == 1) {
           updateDateInput(session, nm, value = tryCatch(as.Date(val), error = function(e) NULL))   # v2.22: notes_date of an old file
-        } else if (is.character(val) && (length(val) > 1 || nm %in% c("compose_panels", "fit_models", "batch_outputs", "notes_caption_fields", "lysis_models"))) {
+        } else if (is.character(val) && (length(val) > 1 || nm %in% c("compose_panels", "fit_models", "batch_outputs", "notes_caption_fields", "lysis_models", "event_marks"))) {
           updateCheckboxGroupInput(session, nm, selected = val)     # v2.13: checkbox groups
         } else if (is.logical(val) && length(val) == 1) {
           updateCheckboxInput(session, nm, value = val)
@@ -16671,6 +16912,25 @@ server <- function(input, output, session) {
                         name = { tl <- trimws(input$legend_title %||% ""); if (nzchar(tl)) text_label(tl) else NULL }, colours = display_colors)
     }
     
+    # v2.31.0: event marks (time of peak, lysis onset, lysis complete) on each sample's mean curve, in its colour: the
+    # triangles sit just above the curve, pointing at it; the cross is on it. Not with another file's replicates (Compare).
+    em <- if (is.null(rep_fn)) tryCatch(event_marks_now(samples, plot_data), error = function(e) NULL) else NULL
+    if (!is.null(em) && nrow(em)) {
+      logy <- identical(sel1("y_scale_type"), "log"); yr <- range(plot_data$mean_value[is.finite(plot_data$mean_value) & (!logy | plot_data$mean_value > 0)])
+      lv <- vapply(em$event, function(e) EVENT_MARKS[[e]]$level, 0)
+      # only the ticked kinds take a step: one kind ticked sits one step off the curve
+      used <- sort(unique(lv[lv > 0])); lv[lv > 0] <- match(lv[lv > 0], used)
+      step <- 0.04
+      em$y <- if (logy) em$od * 10^(lv * step * diff(log10(pmax(yr, 1e-9)))) else em$od + lv * step * diff(yr)
+      if (!is.null(grp_map)) em <- panel_expand(transform(em, mean_value = od), grp_map)
+      ecol <- setNames(display_colors, samples)
+      for (e in unique(em$event)) {
+        d <- em[em$event == e, , drop = FALSE]; g <- EVENT_MARKS[[e]]
+        fl <- if (identical(g$fill, "sample")) unname(ecol[d$variable]) else g$fill
+        p <- p + geom_point(data = d, aes(x = time, y = y), inherit.aes = FALSE, shape = g$pch, colour = unname(ecol[d$variable]),
+                            fill = fl, size = nin("shape_size") * 1.15, stroke = nin("point_stroke") * 1.2, show.legend = FALSE)
+      }
+    }
     # v2.25.0: floating labels. Every sample name as its own text in the sample's colour (legend position "floating"),
     # and the extra labels of the Label Options box, each at its dragged place (panel fractions). One panel only: with
     # facets the ordinary key is used instead.
@@ -16685,7 +16945,19 @@ server <- function(input, output, session) {
       }
       f_notes <- if (isTRUE(facets)) figure_labels_now() else character(0)   # v2.26.0: not repeated on each composed sub-figure
       if (length(f_notes)) { npos <- note_positions(f_notes)
-        for (i in seq_along(f_notes)) p <- p + f_one(f_notes[i], npos[[f_notes[i]]], "black", "plain", paste0("float_note_", i)) }
+        for (i in seq_along(f_notes)) p <- p + f_one(f_notes[i], npos[[f_notes[i]]], "black", "plain", paste0("float_note_", i))
+        # v2.31.0: arrows from labels typed as "text -> time, OD" or "text -> time on Sample"
+        for (a in figure_label_arrows_now()) {
+          from <- npos[[a$text]]; if (is.null(from)) next
+          y <- a$y
+          if (!is.finite(y) && !is.na(a$on)) {
+            hit <- samples[samples == a$on | vapply(samples, dname, "") == a$on | tolower(samples) == tolower(a$on)][1]
+            cv <- if (is.na(hit)) NULL else plot_data[as.character(plot_data$variable) == hit & is.finite(plot_data$mean_value), , drop = FALSE]
+            if (!is.null(cv) && nrow(cv) >= 2) { cv <- cv[order(cv$time), , drop = FALSE]; y <- stats::approx(cv$time, cv$mean_value, xout = a$t, ties = "ordered")$y }
+          }
+          if (is.finite(y)) p <- p + annotation_arrow_npc(from, a$t, y, colour = "black", lwd = nin("axis_line_pt", 0.5))
+          else guard_notify("label_arrow", paste0("The arrow of '", a$text, "' was not drawn: ", if (!is.na(a$on)) paste0("no sample '", a$on, "' with a reading there") else "no OD given", "."), "message")
+        } }
     }
 
     if (isTRUE(input$show_end_labels) || identical(sel1("legend_position"), "direct")) {   # v2.22: "direct" hides the legend, names the lines
@@ -17675,6 +17947,15 @@ server <- function(input, output, session) {
     if (isTRUE(input$show_replicate_points) || identical(dmod, "jitter")) s3 <- paste(s3, "Open circles show the individual replicate values.")
     if (dmod %in% c("spaghetti", "combo")) s3 <- paste(s3, "Thin lines show the individual replicate curves.")                # v2.22
     if (identical(dmod, "quantile_bands")) s3 <- paste(s3, "Shaded bands show the interquartile range (dark) and the 2.5th to 97.5th percentile (light) of the replicates.")
+    # v2.31.0: the event marks in words (only the kinds drawn on some curve)
+    em <- tryCatch(event_marks_now(ss, pd), error = function(e) NULL)
+    if (!is.null(em) && nrow(em)) {
+      w <- vapply(intersect(names(EVENT_MARKS), unique(em$event)), function(e) EVENT_MARKS[[e]]$words, "")
+      part <- any(em$k < em$n)
+      s3 <- paste0(s3, " On each curve, in its colour, ", paste(w, collapse = if (length(w) > 2) ", " else " and "),
+                   " (mean time of the replicates", if (part) " that reached it" else "", ").")
+      if (length(w) > 2) s3 <- sub(", (filled up-triangles below)", ", and \\1", s3)
+    }
     s4 <- if (identical(sel1("y_scale_type"), "log")) "The y axis is log10-scaled." else NULL
     blank <- blank_od_effective()
     s5 <- if (is.numeric(blank) && is.finite(blank) && blank != 0)
@@ -17995,13 +18276,21 @@ server <- function(input, output, session) {
   lysis_threshold_current <- function() {
     p <- input$metrics_lysis_threshold_pct %||% 5
     if (!is.numeric(p) || !is.finite(p)) p <- 5
-    structure(min(max(p, 1), 50) / 100, complete_od = lysis_floor_current(), require_complete = isTRUE(input$lysis_require_complete))
+    structure(min(max(p, 1), 50) / 100, complete_od = lysis_floor_current(), require_complete = isTRUE(input$lysis_require_complete),
+              min_drop = lysis_min_drop_current())
+  }
+  # v2.31.0: how deep a decline must go to be lysis (fraction of the peak; 0 = off). A ratio of the peak, so it holds after the
+  # t0 / control / % of maximum transforms; not on the ln scale (a difference of logs is not a fraction of the peak).
+  lysis_min_drop_current <- function() {
+    v <- suppressWarnings(as.numeric(input$lysis_min_drop_pct %||% APP_DEFAULTS$lysis_min_drop_pct))
+    if (length(v) != 1L || !is.finite(v) || v <= 0 || identical(transform_mode_current(), "ln")) 0 else min(v, 95) / 100
   }
   # v2.30.0: the AUC of Statistics > Area under the curve (baseline, window; the time range every curve covers when they
   # differ) is the AUC of every metric table, figure and test. NULL when it cannot be read: the engine's own AUC stays.
   auc_settings_current <- function(rp = prepare_replicate_data()) tryCatch(
     auc_settings_resolved(auc_settings_from_inputs(input$auc_baseline, input$auc_baseline_value, input$auc_from, input$auc_to),
-                          rp, common = isTRUE(input$auc_common_window %||% APP_DEFAULTS$auc_common_window)),
+                          rp, common = isTRUE(input$auc_common_window %||% APP_DEFAULTS$auc_common_window),
+                          extend = isTRUE(input$auc_extend_last %||% APP_DEFAULTS$auc_extend_last)),
     error = function(e) { reraise_time_limit(e); NULL })
   replicate_metric_rows_current <- function() {
     rp <- prepare_replicate_data()
@@ -18014,6 +18303,28 @@ server <- function(input, output, session) {
                                   extinction_threshold = extinction_current(), t_stat_override = t_stat_override_current())   # v2.22
     apply_auc_settings(rm, rp, auc_settings_current(rp), sel1("metrics_ref_sample"))   # v2.30.0: one AUC everywhere
   }
+  # v2.31.0: which replicates the depth rule stops from being scored as lysing (the same metrics with the rule off)
+  lysis_depth_excluded <- function() {
+    md <- lysis_min_drop_current(); if (md <= 0) return(NULL)
+    rp <- prepare_replicate_data(); thr <- lysis_threshold_current(); attr(thr, "min_drop") <- 0
+    rm0 <- tryCatch(compute_replicate_metric_rows(rp, smooth_window = smooth_win(), peak_smooth_window = peak_win(), ref_sample = sel1("metrics_ref_sample"),
+                                                  peak_mode = sel1("metrics_peak_mode", "global"), lysis_threshold = thr,
+                                                  extinction_threshold = extinction_current(), t_stat_override = t_stat_override_current()), error = function(e) NULL)
+    rm1 <- tryCatch(replicate_metric_rows_current(), error = function(e) NULL)
+    if (is.null(rm0) || is.null(rm1) || !nrow(rm0)) return(NULL)
+    k <- match(paste(rm0$sample, rm0$replicate), paste(rm1$sample, rm1$replicate))
+    lost <- is.finite(rm0$lysis_time) & !is.finite(rm1$lysis_time[k])
+    if (!any(lost)) return(NULL)
+    tot <- table(as.character(rm0$sample)); l <- table(as.character(rm0$sample[lost]))
+    data.frame(sample = names(l), lost = as.integer(l), of = as.integer(tot[names(l)]), stringsAsFactors = FALSE)
+  }
+  output$lysis_depth_note <- renderUI({
+    req(rv$data, sel_samples()); d <- lysis_depth_excluded(); if (is.null(d)) return(NULL)
+    d <- d[order(match(d$sample, sample_levels(sel_samples()))), , drop = FALSE]
+    p(style = "font-size:.78em;color:#856404;margin-top:-4px;",
+      paste0("Not scored as lysing because the drop is shallower than ", format(lysis_min_drop_current() * 100), " % of the peak: ",
+             paste0(vapply(d$sample, dname, ""), " (", d$lost, " of ", d$of, " replicates)", collapse = "; "), ". Set 0 to score them as before."))
+  })
   analysis_stat_metric <- function() {
     if (identical(sel1("analysis_type"), "dose_response")) sel1("analysis_dose_metric", "lysis_time")
     else sel_multi("analysis_metrics", d = "lysis_time")[1]
@@ -18095,8 +18406,15 @@ server <- function(input, output, session) {
           st_auc <- auc_settings_current()
           if (isTRUE(st_auc$active)) fig_notes <- c(fig_notes, paste0("AUC ", auc_settings_text(st_auc), " (Statistics > Area under the curve)."))
         }
+        # v2.31.0: with the control's stars on, the time of peak is drawn only for curves that lyse, as the Treatment
+        # comparison tests it (a curve that never falls has no real peak: its "time of peak" is a point on its plateau)
+        tp_rule <- isTRUE(input$stats_mark) && !isTRUE(input$metric_brackets) && nzchar(ref) && ref %in% rm$sample &&
+          "time_max_od" %in% mets && "lysis_time" %in% names(rm)
+        tp_val  <- if (tp_rule) ifelse(is.finite(suppressWarnings(as.numeric(rm$lysis_time))), rm$time_max_od, NA_real_) else rm$time_max_od
+        if (tp_rule && any(is.finite(suppressWarnings(as.numeric(rm$time_max_od))) & !is.finite(tp_val)))
+          fig_notes <- c(fig_notes, "Time of peak: drawn only for curves that lyse, as in the Treatment comparison (a curve that never falls has no real peak).")
         long <- do.call(rbind, lapply(mets, function(m)
-          data.frame(sample = rm$sample, replicate = rm$replicate, metric = m, value = rm[[m]],
+          data.frame(sample = rm$sample, replicate = rm$replicate, metric = m, value = if (identical(m, "time_max_od")) tp_val else rm[[m]],
                      stringsAsFactors = FALSE)))
         long <- long[is.finite(long$value), , drop = FALSE]
         if (nrow(long) == 0) stop("The selected metrics are NA for every replicate (a relative metric needs a reference sample).")
@@ -18226,9 +18544,11 @@ server <- function(input, output, session) {
           } else fig_notes <- c(fig_notes, "No pair of samples reaches p < 0.05 (Holm) for the selected metrics, so no bracket is drawn.")
         }
         if (isTRUE(input$stats_mark) && !brk && nzchar(ref) && ref %in% rm$sample) {
+          # v2.31.0: the stars are the Treatment comparison's (its test, its handling of replicates that never reach an
+          # event, its Holm family), so the figure and the table never disagree
+          st_all <- tcmp_stars(mets, rm)
           marks <- do.call(rbind, lapply(mets, function(m) {
-            st <- compare_replicate_metric(rm, m, ref_sample = ref, method = sel1("stats_method", "welch"))
-            if (is.null(st$pairwise)) return(NULL)
+            if (is.null(st_all)) return(NULL)
             lab_m <- metric_axis_label(m, tunit = tunit, ylab = input$y_axis_label %||% "OD")
             top <- long[long$metric == lab_m, , drop = FALSE] %>% group_by(sample) %>%
               summarise(y = max(value), .groups = "drop")
@@ -18236,15 +18556,42 @@ server <- function(input, output, session) {
               sm_m <- summ[as.character(summ$metric) == lab_m, , drop = FALSE]
               top$y <- pmax(top$y, sm_m$hi[match(as.character(top$sample), as.character(sm_m$sample))], na.rm = TRUE)
             }
-            pwd <- st$pairwise[st$pairwise$versus == ref, , drop = FALSE]   # never show all-pairs results as "vs reference"
+            pwd <- st_all[st_all$metric == m & st_all$stars %in% c("*", "**", "***"), , drop = FALSE]
             if (nrow(pwd) == 0) return(NULL)
             pwd$sample <- factor(unname(labs_v[pwd$sample]), levels = levels(long$sample))
             d <- merge(pwd[, c("sample", "stars")], top, by = "sample")
             d$metric <- factor(lab_m, levels = levels(long$metric)); d
           }))
           if (!is.null(marks) && nrow(marks))
+            fig_notes <- c(fig_notes, paste0("Stars: vs the control '", dname(ref), "', Treatment comparison (",
+                                             if (identical(input$tcmp_method, "nonparametric")) "Mann-Whitney" else "Welch t",
+                                             if (identical(input$tcmp_censor, "runend")) "; an event the control never reached, against the end of the run" else "",
+                                             ", Holm-adjusted): * p < 0.05, ** p < 0.01, *** p < 0.001."))
+          if (!is.null(marks) && nrow(marks))
             g <- g + geom_text(data = marks, aes(x = sample, y = y, label = stars), vjust = -0.6,
                                size = (nin("legend_font_size", 14)) / ggplot2::.pt, inherit.aes = FALSE)
+        }
+        # v2.31.0: a sample that never reached an event has no point in that panel; say so (and mark it "n.r." beside the
+        # stars), so an empty column is not read as a missing sample
+        nr <- do.call(rbind, lapply(intersect(mets, c(EVENT_TIME_METRICS, "time_max_od")), function(m) {
+          v <- rm[as.character(rm$sample) %in% samps, c("sample", m), drop = FALSE]
+          if (identical(m, "time_max_od")) {                     # time of peak has a value unless the rule above drops it
+            if (!tp_rule) return(NULL)
+            v[[m]] <- tp_val[as.character(rm$sample) %in% samps]
+          }
+          k <- tapply(is.finite(suppressWarnings(as.numeric(v[[m]]))), as.character(v$sample), sum); n <- table(as.character(v$sample))
+          z <- names(k)[k == 0]; if (!length(z)) return(NULL)
+          data.frame(metric = metric_axis_label(m, tunit = tunit, ylab = input$y_axis_label %||% "OD"), raw = z, n = as.integer(n[z]), stringsAsFactors = FALSE)
+        }))
+        if (!is.null(nr) && nrow(nr)) {
+          by_m <- split(paste0(vapply(nr$raw, dname, ""), " (0 of ", nr$n, ")"), factor(nr$metric, levels = unique(nr$metric)))
+          fig_notes <- c(fig_notes, paste0("Not reached in the run (no point drawn): ", paste0(names(by_m), ": ", vapply(by_m, paste, "", collapse = ", "), collapse = "; "), "."))
+          if (isTRUE(input$stats_mark) && nzchar(ref) && !brk) {
+            nr$sample <- factor(unname(labs_v[nr$raw]), levels = levels(long$sample)); nr$metric <- factor(nr$metric, levels = levels(long$metric))
+            nr <- nr[!is.na(nr$sample) & !is.na(nr$metric), , drop = FALSE]
+            if (nrow(nr)) g <- g + geom_text(data = nr, aes(x = sample, y = -Inf, label = "n.r."), vjust = -0.8, colour = "grey35",
+                                             size = (nin("axis_text_font_size", 8)) / ggplot2::.pt, inherit.aes = FALSE)
+          }
         }
         g
       },
@@ -18949,11 +19296,24 @@ server <- function(input, output, session) {
         ast <- if (identical(input$auc_style, "bar")) "bar" else "dot"
         st_auc <- auc_settings_current()   # v2.30.0: the settings in words (the shared time range included)
         fig_notes <- c(fig_notes, paste0("AUC ", if (is.null(st_auc)) "over the whole curve, no baseline" else auc_settings_text(st_auc), " (Statistics > Area under the curve)."),
-                       auc_span_warning(st_auc, labs_v))
+                       auc_span_warning(st_auc, labs_v), auc_extend_text(st_auc, labs_v))
         fig_notes <- fig_notes[!is.na(fig_notes)]
-        metric_summary_styled(ast, long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col, ptsz = ptsz, x_guide = x_guide,
+        ga <- metric_summary_styled(ast, long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col, ptsz = ptsz, x_guide = x_guide,
                               y_exp = if (ast == "bar") c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE, key = axis_key) +
           labs(x = NULL, y = axis_y_label(paste0("AUC (", input$y_axis_label %||% "OD", " × ", tunit, ")")))
+        # v2.31.0: stars vs the control, from the Treatment comparison (the same AUCs: one AUC everywhere)
+        if (isTRUE(input$stats_mark) && nzchar(s22_ref())) {
+          sa <- tcmp_stars("auc"); sa <- if (is.null(sa)) NULL else sa[sa$stars %in% c("*", "**", "***") & sa$sample %in% smp, , drop = FALSE]
+          if (!is.null(sa) && nrow(sa)) {
+            top <- vapply(sa$sample, function(x) { k <- long$sample == unname(labs_v[x]); max(c(long$value[k], summ$hi[summ$sample == unname(labs_v[x])]), na.rm = TRUE) }, 0)
+            mk <- data.frame(sample = factor(unname(labs_v[sa$sample]), levels = levels(long$sample)), y = top, stars = sa$stars, stringsAsFactors = FALSE)
+            ga <- ga + geom_text(data = mk, aes(x = sample, y = y, label = stars), vjust = -0.6, size = (nin("legend_font_size", 14)) / ggplot2::.pt, inherit.aes = FALSE)
+          }
+          fig_notes <- c(fig_notes, paste0("Stars: AUC vs the control '", dname(s22_ref()), "', Treatment comparison (",
+                                           if (identical(input$tcmp_method, "nonparametric")) "Mann-Whitney" else "Welch t",
+                                           ", Holm-adjusted): * p < 0.05, ** p < 0.01, *** p < 0.001."))
+        }
+        ga
       },
       treatment_effects = {
         # v2.30.0: Statistics > Treatment comparison drawn: one row per metric, one point per treatment at its change from the
@@ -18974,7 +19334,7 @@ server <- function(input, output, session) {
         tab$lo <- ifelse(is.finite(tab$pct_low), tab$pct_low, tab$pct_change); tab$hi <- ifelse(is.finite(tab$pct_high), tab$pct_high, tab$pct_change)
         span <- diff(range(c(0, tab$lo, tab$hi))); if (!is.finite(span) || span <= 0) span <- 1
         st <- tab[tab$stars %in% c("*", "**", "***"), , drop = FALSE]
-        fig_notes <- c(fig_notes, res$warnings[grepl("^The samples were not read over the same times", res$warnings)])
+        fig_notes <- c(fig_notes, res$warnings[grepl("^The samples were not read over the same times|^Carried at the last reading", res$warnings)])
         fig_notes <- c(fig_notes, paste0("Change from the control '", dname(tab$control[1]), "' in % of its mean, with the 95 % CI. Stars: Holm-adjusted p < 0.05 (*), < 0.01 (**), < 0.001 (***), as in the table."))
         ylabs <- vapply(mets, function(m) as.character(metric_label(m)), "")
         # the key goes in a corner free of points and intervals ("inside-auto"; the y axis runs downwards, hence -y)
@@ -19097,7 +19457,9 @@ server <- function(input, output, session) {
           lb <- vapply(sc$get_labels(bk), function(x) markup_to_plain(paste(as.character(x), collapse = "")), "")
           lt <- as.character(sc$map(bk)); w <- vapply(lt, function(x) { z <- legend_line_words(x); if (is.na(z)) "solid line" else z }, "")
           paste0(" Lines: ", paste(paste0(lb, " (", w, ")"), collapse = "; "), ".") } } }, error = function(e) "")
-    paste0(main, extra)
+    # v2.31.0: what the stars and the "n.r." marks on the figure mean, as the figure note says it
+    fn <- as.character(attr(p, "figure_note") %||% character(0)); fn <- fn[grepl("^(Stars: |Not reached in the run)", fn)]
+    paste0(main, extra, if (length(fn)) paste0(" ", paste(fn, collapse = " ")) else "")
   }
   key_text_box <- function(txt) {
     if (!is.character(txt) || length(txt) != 1L || !nzchar(txt)) return(p(class = "kc-leg-help", style = "font-size:.8em;", "No legend on this figure to describe."))
@@ -20329,7 +20691,7 @@ server <- function(input, output, session) {
   s22_auc_current <- reactive({
     st  <- auc_settings_current(s22_curves()$rp) %||% auc_settings_from_inputs(input$auc_baseline, input$auc_baseline_value, input$auc_from, input$auc_to)   # v2.30.0: + the shared time range
     ref <- if (isTRUE(input$auc_relative %||% TRUE)) s22_ref() else ""
-    auc_table(s22_curves()$rp, baseline = st$baseline, baseline_value = st$baseline_value, t_from = st$t_from, t_to = st$t_to,
+    auc_table(if (isTRUE(st$extend)) auc_extend_curves(s22_curves()$rp)$curves else s22_curves()$rp, baseline = st$baseline, baseline_value = st$baseline_value, t_from = st$t_from, t_to = st$t_to,
               relative_to = if (nzchar(ref)) ref else NULL)
   })
   s22_auc_compare_current <- reactive({
@@ -20346,6 +20708,7 @@ server <- function(input, output, session) {
                     "Units: ", input$y_axis_label %||% "OD", " x ", time_unit_from_label(xlab_now()), "."),
              if (isTRUE(st$trimmed)) "The samples were read over different times, so every AUC is taken over the range they all share (untick 'Same time range for every curve' to use each curve's own)." else NA_character_,
              auc_span_warning(st, setNames(vapply(sel_samples(), dname, ""), sel_samples())),
+             auc_extend_text(st, setNames(vapply(sel_samples(), dname, ""), sel_samples())),
              "These settings give the AUC everywhere: the metric summary, the curve and per-replicate metrics, relative growth, infection strength and the treatment comparison.",
              if (isTRUE(input$auc_relative %||% TRUE) && !nzchar(s22_ref())) "Set the reference sample (Stats & Reports) for the relative AUC." else NA_character_,
              if (length(nts)) paste0("Notes: ", paste(utils::head(nts, 4), collapse = "; "), ".") else NA_character_,
@@ -20389,17 +20752,36 @@ server <- function(input, output, session) {
     m <- sel_multi("tcmp_metrics", unname(TCMP_METRIC_CHOICES), d = APP_DEFAULTS$tcmp_metrics)
     if (length(m)) m else TCMP_DEFAULT_METRICS
   }
+  # v2.31.0: the comparison with the section's settings for any metrics (the stars on the figures use it too)
+  tcmp_run <- function(metrics, rm = replicate_metric_rows_current()) {
+    smp <- sample_levels(sel_samples())
+    if (!is.null(rm) && nrow(rm)) rm <- rm[order(match(as.character(rm$sample), smp), seq_len(nrow(rm))), , drop = FALSE]
+    treatment_comparison(rm, s22_ref(), metrics = metrics, method = s22_choice(input$tcmp_method, c("welch", "nonparametric"), "welch"),
+                         adjust_across = isTRUE(input$tcmp_adjust_across), tunit = time_unit_from_label(xlab_now()),
+                         censor = s22_choice(input$tcmp_censor, c("logrank", "runend"), "logrank"),
+                         grid = { tt <- sort(unique(suppressWarnings(as.numeric(prepare_replicate_data()$time)))); dt <- diff(tt[is.finite(tt)])
+                                  if (length(dt)) stats::median(dt) else NA_real_ },   # the reading interval (v2.31.0)
+                         labels = setNames(vapply(smp, dname, ""), smp))
+  }
+  # Stars vs the control for the figures: the table's own rows (same test, censoring, Holm family) for the metrics the
+  # comparison shows; metrics it does not show are run with the same settings. NULL without a control.
+  tcmp_stars <- function(mets, rm = replicate_metric_rows_current()) {
+    if (!nzchar(s22_ref()) || !length(mets)) return(NULL)
+    tab <- tryCatch(tcmp_current()$table, error = function(e) NULL)
+    miss <- setdiff(mets, if (is.null(tab)) character(0) else unique(tab$metric))
+    if (length(miss)) { ex <- tryCatch(tcmp_run(miss, rm)$table, error = function(e) NULL); if (!is.null(ex) && nrow(ex)) tab <- rbind(tab, ex) }
+    if (is.null(tab) || !nrow(tab)) return(NULL)
+    tab[tab$metric %in% mets, c("metric", "sample", "stars", "test", "p_adj"), drop = FALSE]
+  }
   tcmp_current <- reactive({
     req(rv$data, sel_samples())
-    rm <- replicate_metric_rows_current(); smp <- sample_levels(sel_samples())
-    if (!is.null(rm) && nrow(rm)) rm <- rm[order(match(as.character(rm$sample), smp), seq_len(nrow(rm))), , drop = FALSE]
-    res <- treatment_comparison(rm, s22_ref(), metrics = tcmp_metrics_sel(), method = s22_choice(input$tcmp_method, c("welch", "nonparametric"), "welch"),
-                         adjust_across = isTRUE(input$tcmp_adjust_across), tunit = time_unit_from_label(xlab_now()),
-                         labels = setNames(vapply(smp, dname, ""), smp))
+    smp <- sample_levels(sel_samples())
+    res <- tcmp_run(tcmp_metrics_sel())
     # the AUCs cover different spans: the warning travels with the result (findings download, report, figure note)
     st <- auc_settings_current()
-    sw <- if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) auc_span_warning(st, setNames(vapply(smp, dname, ""), smp)) else NA_character_
-    if (!is.na(sw)) res$warnings <- c(res$warnings, sw)
+    sw <- if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) c(auc_span_warning(st, setNames(vapply(smp, dname, ""), smp)),
+                                                               auc_extend_text(st, setNames(vapply(smp, dname, ""), smp))) else NA_character_
+    sw <- sw[!is.na(sw)]; if (length(sw)) res$warnings <- c(res$warnings, sw)
     res
   })
   # The table as the user reads it: display names, mean +/- SD, the difference and the change with their CIs as text.
@@ -21357,7 +21739,7 @@ server <- function(input, output, session) {
                   "Blank/media OD subtracted",
                   "Data handling (OD range, excluded replicates, blank, transform)",
                   "μmax smoothing window", "Peak-detection smoothing window",
-                  "Peak used for lysis metrics", "Lysis-onset threshold (%)", "Lysis complete at OD", "Reference sample",
+                  "Peak used for lysis metrics", "Lysis-onset threshold (%)", "Lysis complete at OD", "Lysis minimum depth (% of the peak)", "Reference sample",
                   "R vector memory limit", "Figure raster size"),
       value = c(sel1("x_scale_type", ""), sel1("y_scale_type", ""),
                 input$x_axis_label, input$y_axis_label, palette_in(),
@@ -21373,6 +21755,7 @@ server <- function(input, output, session) {
                   "first peak before a > 10 % decline" else "global maximum",
                 input$metrics_lysis_threshold_pct %||% 5,
                 { fl <- lysis_floor_current(); if (!is.finite(fl)) "not used" else paste0(fl, if (isTRUE(input$lysis_require_complete)) " (only complete lysis counts)" else "") },
+                { md <- lysis_min_drop_current(); if (md <= 0) "off" else format(md * 100) },   # v2.31.0
                 if (nzchar(sel1("metrics_ref_sample", ""))) display_mapping_text(sel1("metrics_ref_sample"), rv$display_names)
                 else "none (infection metrics omitted)",
                 # v2.14.1 memory diagnostics: the limit R runs under and the pixel sizes used
@@ -21555,9 +21938,10 @@ server <- function(input, output, session) {
         else "Per-replicate values (open circles), mean (bar) ± SD (whiskers) for ",
         paste(vapply(mets, metric_axis_label, "", tunit = tunit, ylab = ylab), collapse = ", "), ".",
         if (isTRUE(input$stats_mark) && nzchar(ref))
-          paste0(" Marks: significance vs reference '", ref_d, "' (",
-                 if (identical(sel1("stats_method"), "nonparametric")) "Mann-Whitney" else "Welch t",
-                 ", Holm-adjusted; see Replicate statistics).") else ""),
+          paste0(" Marks: significance vs the control '", ref_d, "' from the Treatment comparison (",
+                 if (identical(input$tcmp_method, "nonparametric")) "Mann-Whitney" else "Welch t",
+                 if (identical(input$tcmp_censor, "runend")) "; events the control never reached tested against the run end" else "; events not reached by every replicate by the exact log-rank test",
+                 ", Holm-adjusted; Statistics tab).") else ""),
       growth_rate = paste0(
         "Specific growth rate μ(t) from a centred rolling regression on ln ", ylab,
         " (window ", win, " points), averaged across replicates; the band is ± SD. ",
@@ -22142,10 +22526,23 @@ server <- function(input, output, session) {
     })
     invisible(NULL)
   })
+  # v2.31.0: the second data typed or pasted (parsed like Data > Enter data, then loaded like a second file)
+  observeEvent(input$compare_paste_apply, {
+    d <- tryCatch(parse_pasted_text(input$compare_paste_text, "auto"), error = function(e) NULL)
+    if (is.null(d) || ncol(d) < 2 || nrow(d) < 2) {
+      rv_cmp$error <- "Nothing to use: paste or type a header row and at least two rows, with a time column and one sample column."
+      return(invisible(NULL))
+    }
+    tryCatch(compare_load_frame(d, "Pasted second data"), error = function(e) {
+      rv_cmp$ds <- NULL; rv_cmp$error <- paste("Could not use the pasted data:", conditionMessage(e))
+    })
+    invisible(NULL)
+  })
+  observeEvent(input$compare_paste_clear, updateTextAreaInput(session, "compare_paste_text", value = ""))
   output$compare_status <- renderUI({
     ds <- rv_cmp$ds
     err <- if (!is.null(rv_cmp$error)) div(class = "settings-status warn", rv_cmp$error)
-    if (is.null(ds)) return(tagList(err, if (is.null(err)) p(style = "font-size:.82em;color:#777;", "Load a second CSV (or Excel) file with the same layout as the main data.")))
+    if (is.null(ds)) return(tagList(err, if (is.null(err)) p(style = "font-size:.82em;color:#777;", "Load a second CSV (or Excel) file with the same layout as the main data, or type / paste it above.")))
     tagList(err, div(class = "settings-status ok", HTML(paste0("<b>", html_escape(ds$data_source), "</b><br/>",
                                                   "Format: <b>", if (ds$is_long_format) "long" else "wide", "</b> &middot; time column: <b>",
                                                   html_escape(ds$time_col), "</b> &middot; ", length(ds$all_timepoints), " time points<br/>",

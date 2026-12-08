@@ -19,7 +19,7 @@ check <- function(desc, cond) { if (isTRUE(cond)) { pass <<- pass + 1L; cat("PAS
 env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 check("APP_VERSION is 2.30.0 or later", package_version(env$APP_VERSION) >= "2.30.0")
 check("the new settings are appended at the end of APP_DEFAULTS, in order, with their defaults",
-      identical(tail(names(env$APP_DEFAULTS), 4), c("auc_common_window", "tcmp_metrics", "tcmp_method", "tcmp_adjust_across")) &&
+      { nm <- names(env$APP_DEFAULTS); i <- match("auc_common_window", nm); identical(nm[i:(i + 3L)], c("auc_common_window", "tcmp_metrics", "tcmp_method", "tcmp_adjust_across")) } &&
         identical(env$APP_DEFAULTS$auc_common_window, FALSE) && identical(env$APP_DEFAULTS$tcmp_metrics, env$TCMP_DEFAULT_METRICS) &&
         identical(env$APP_DEFAULTS$tcmp_method, "welch") && identical(env$APP_DEFAULTS$tcmp_adjust_across, FALSE))
 check("the lab's questions map onto the metrics (overall growth = AUC, highest growth = peak OD, first drop = lysis onset, time to lysis = lysis complete)",
@@ -59,8 +59,9 @@ check("% change = (mean / control mean - 1) x 100 with the CI around it", isTRUE
         a1$pct_low < a1$pct_change && a1$pct_high > a1$pct_change)
 pa <- tb_$p[tb_$metric == "auc"]
 check("p is Holm-adjusted across the treatments of each metric", isTRUE(all.equal(tb_$p_adj[tb_$metric == "auc"], p.adjust(pa, "holm"))))
-check("direction words: lower AUC / peak, earlier time of peak, significant", identical(a1$direction, "lower") &&
-        identical(tb_$direction[tb_$metric == "time_max_od" & tb_$sample == "Phage MOI 10"], "earlier"))
+check("direction words: lower AUC / peak; (v2.31.0) time of peak vs a control that never falls is not reached, so log-rank",
+      identical(a1$direction, "lower") && identical(tb_$reached_control[tb_$metric == "time_max_od" & tb_$sample == "Phage MOI 10"], "0 of 3") &&
+        grepl("^exact log-rank", tb_$test[tb_$metric == "time_max_od" & tb_$sample == "Phage MOI 10"]))
 lo <- tb_[tb_$metric == "lysis_time", ]
 check("lysis onset vs a control that never lysed: kept, 'reached 3 of 3 / 0 of 3', exact log-rank, no mean difference",
       nrow(lo) == 2 && all(lo$reached == "3 of 3") && all(lo$reached_control == "0 of 3") && all(lo$test == "exact log-rank") &&
@@ -68,7 +69,7 @@ check("lysis onset vs a control that never lysed: kept, 'reached 3 of 3 / 0 of 3
 check("a warning says the censored rows are not dropped and that 3 vs 3 cannot reach p < 0.1", any(grepl("smallest possible p is 0.1", tc$warnings)))
 check("one sentence per row naming the treatment, the control, the size and the test",
       length(tc$findings) == nrow(tb_) && grepl("^AUC: Phage MOI 10 lower than Uninfected by 86 % \\[Welch t, p \\(Holm\\) = ", tc$findings[2]) &&
-        any(grepl("^Time of peak: Phage MOI 10 earlier than Uninfected by 110 min", tc$findings)) &&
+        any(grepl("^Time of peak: Phage MOI 10 reached it in 3 of 3 replicates \\(mean 60.0 min\\), Uninfected in 0 of 3", tc$findings)) &&
         any(grepl("^Lysis onset: Phage MOI 10 reached it in 3 of 3 replicates \\(mean 61.2 min\\), Uninfected in 0 of 3; not significant \\[exact log-rank", tc$findings)))
 tcl <- env$treatment_comparison(rm, "Uninfected", labels = c(Uninfected = "Ctrl", `Phage MOI 10` = "P10", `Phage MOI 0.1` = "P0.1"))
 check("display names in the sentences", grepl("^AUC: P0.1 lower than Ctrl", tcl$findings[1]))
@@ -91,6 +92,7 @@ rn <- rm; rn$auc[rn$sample == "Phage MOI 10"] <- NA_real_
 fn <- env$treatment_comparison(rn, "Uninfected", metrics = "auc")$findings
 check("a sample with no value at all says why it was not tested",
       any(grepl("^AUC: Phage MOI 10 not tested against Uninfected \\(no value in any replicate of Phage MOI 10\\)\\.$", fn)))
+rz$lysis_time[rz$sample == "Uninfected"] <- 170   # v2.31.0: time of peak counts only on a curve that falls
 z1 <- env$treatment_comparison(rz, "Uninfected", metrics = "time_max_od", tunit = "min")$table
 check("no spread within either group (time of peak on the reading grid): exact permutation test, not 'not possible'",
       identical(z1$test[z1$sample == "Phage MOI 10"], "exact permutation (no spread within the groups)") && isTRUE(all.equal(z1$p[z1$sample == "Phage MOI 10"], 0.1)) &&
