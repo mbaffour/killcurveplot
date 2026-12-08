@@ -179,6 +179,35 @@ level = 0.95)` returns `list(replicates, summary)`.
 `auc_compare(auc_rows, reference, method = "holm_welch", level = 0.95)` runs `posthoc_table()` on the per-replicate AUCs.
 *Prism: Area under curve.*
 
+**One AUC everywhere (v2.30.0).** `auc_settings_resolved(settings, rp, common = TRUE)` turns the section's settings into
+the ones `auc_table()` runs with: the typed window, or, with no window typed and curves that do not all cover the same
+times, the range they all share (`auc_common_window()`: the latest first reading to the earliest last reading).
+`apply_auc_settings(m, curves, settings, ref)` replaces the `auc` column of a curve-metrics or per-replicate metrics table
+by that AUC and re-derives `relative_growth` and `infection_strength`; with no baseline and no window (`active = FALSE`)
+it returns the table unchanged, so the default AUC is the engine's whole-curve trapezoid as before.
+
+## 7a. Treatment comparison (each treatment vs the control, v2.30.0)
+
+`treatment_comparison(rm, control, metrics, method = c("welch", "nonparametric"), adjust_across = FALSE, level = 0.95)`
+compares every sample of the per-replicate metrics `rm` with `control`, metric by metric:
+
+* `mean`, `sd` of both; `difference` = mean - control mean with the CI of `t.test()` (Welch) or the Hodges-Lehmann
+  interval of `wilcox.test()` (Mann-Whitney; exact p when there are no ties and n < 50).
+* `pct_change` = (mean / control mean - 1) x 100, CI from SE(log R) = sqrt(var_a / (n_a m_a^2) + var_b / (n_b m_b^2)) with
+  Welch-Satterthwaite df (both means positive).
+* `p_adj`: Holm across the treatments of each metric (many-to-one family); `adjust_across = TRUE`: Holm across the whole
+  table. `direction`: higher / lower, earlier / later for times, or "no significant difference" at p_adj >= 0.05.
+* **Events not reached.** For `lysis_time`, `lysis_complete_time`, `extinction_time` and `t_half_max_decline`, NA means the
+  replicate did not reach the event by its last reading. `reached` counts them. When any replicate of the pair did not,
+  the times are compared by a two-sample **log-rank test** with those replicates right-censored at their last reading
+  (`t_end`): `logrank_z()` is (O - E) / sqrt(V) with the hypergeometric variance (it equals `survival::survdiff`'s
+  chi-square, tested), and `logrank_test()` gives the exact two-sided permutation p over all `choose(n_a + n_b, n_a)`
+  splits (normal approximation above 20 000 splits). For 3 vs 3 there are 20 splits, so the smallest p is 2/20 = 0.1;
+  4 vs 4 gives 2/70 = 0.029. Difference and % change are not reported for these rows (a mean of the replicates that got
+  there is not the group's mean). The control is never replaced by another sample.
+
+`treatment_methods_sentence()` writes the methods sentence (with the AUC settings in words).
+
 ## 8. One-sample tests
 
 `one_sample_tests(x, mu = 0, level = 0.95)`: two rows, **one-sample t** (CI of the mean) and **Wilcoxon signed-rank** (exact p when

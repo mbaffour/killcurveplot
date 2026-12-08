@@ -69,7 +69,7 @@ check("a warning says the censored rows are not dropped and that 3 vs 3 cannot r
 check("one sentence per row naming the treatment, the control, the size and the test",
       length(tc$findings) == nrow(tb_) && grepl("^AUC: Phage MOI 10 lower than Uninfected by 86 % \\[Welch t, p \\(Holm\\) = ", tc$findings[2]) &&
         any(grepl("^Time of peak: Phage MOI 10 earlier than Uninfected by 110 min", tc$findings)) &&
-        any(grepl("reached in 3 of 3 replicates vs 0 of 3", tc$findings)))
+        any(grepl("^Lysis onset: Phage MOI 10 reached it in 3 of 3 replicates \\(mean 61.2 min\\), Uninfected in 0 of 3; not significant \\[exact log-rank", tc$findings)))
 tcl <- env$treatment_comparison(rm, "Uninfected", labels = c(Uninfected = "Ctrl", `Phage MOI 10` = "P10", `Phage MOI 0.1` = "P0.1"))
 check("display names in the sentences", grepl("^AUC: P0.1 lower than Ctrl", tcl$findings[1]))
 tca <- env$treatment_comparison(rm, "Uninfected", adjust_across = TRUE)

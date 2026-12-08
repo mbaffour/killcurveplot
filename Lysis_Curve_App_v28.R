@@ -7362,6 +7362,12 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
     x <- tab[i, ]; who <- lab_of(x$sample); ctl <- lab_of(x$control)
     padj <- if (is.finite(x$p_adj)) paste0(x$test, ", p", if (isTRUE(adjust_across)) " (Holm, all metrics)" else " (Holm)", " = ", fmt_p(x$p_adj), if (x$stars %in% c("*", "**", "***")) paste0(" ", x$stars) else "") else x$test
     reach <- if (nzchar(x$reached)) paste0(" (reached in ", x$reached, " replicates vs ", x$reached_control, ")") else ""
+    if (is.finite(x$z) || grepl("log-rank", x$test)) {   # an event some replicates never reached: say who got there, then the verdict
+      when <- function(m, ok) if (ok && is.finite(m)) paste0(" (mean ", fmt(m), unit, ")") else ""
+      got <- paste0(who, " reached it in ", x$reached, " replicates", when(x$mean, TRUE), ", ", ctl, " in ", x$reached_control, when(x$mean_control, TRUE))
+      verdict <- switch(x$direction, "not tested" = "not tested", "no significant difference" = "not significant",
+                        paste0("significantly ", x$direction))
+      return(paste0(x$metric_label, ": ", got, "; ", verdict, " [", padj, "].")) }
     size <- if (is.finite(x$z)) ""
             else if (tm[i] && is.finite(x$difference)) paste0(" by ", fmt(abs(x$difference)), unit)
             else if (is.finite(x$pct_change)) paste0(" by ", fmt(abs(x$pct_change), 2), " %")
@@ -18926,12 +18932,16 @@ server <- function(input, output, session) {
         st <- tab[tab$stars %in% c("*", "**", "***"), , drop = FALSE]
         fig_notes <- c(fig_notes, paste0("Change from the control '", dname(tab$control[1]), "' in % of its mean, with the 95 % CI. Stars: Holm-adjusted p < 0.05 (*), < 0.01 (**), < 0.001 (***), as in the table."))
         ylabs <- vapply(mets, function(m) as.character(metric_label(m)), "")
+        # the key goes in a corner free of points and intervals ("inside-auto"; the y axis runs downwards, hence -y)
+        fr <- seq(0, 1, length.out = 9)   # points along each interval and along the line at 0, so a corner over either is not "free"
+        leg_xy <- list(x = c(as.vector(outer(fr, tab$hi - tab$lo) + rep(tab$lo, each = 9)), rep(0, 9)),
+                       y = c(rep(-tab$y, each = 9), -0.5 - fr * length(mets)))
         g <- ggplot(tab, aes(x = pct_change, y = y, color = variable, shape = variable, fill = variable)) +
           geom_vline(xintercept = 0, linewidth = pt2lw(0.5), colour = "grey45", linetype = "dashed") +
           geom_linerange(aes(xmin = lo, xmax = hi, y = y, color = variable), linewidth = pt2lw(0.75), inherit.aes = FALSE, show.legend = FALSE) +
           geom_point(size = ptsz)
         if (nrow(st)) g <- g + geom_text(data = st, aes(x = hi + 0.03 * span, y = y, label = stars, color = variable), hjust = 0, vjust = 0.75,
-                                         size = ptsz * 1.2, fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
+                                         size = ptsz * 1.5, fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
         g + base_scales_nf[1] + marker_scales(samps, aes_v, labs_m) +
           scale_y_continuous(breaks = seq_along(mets), labels = ylabs, trans = "reverse", expand = expansion(add = 0.5)) +
           scale_x_continuous(expand = expansion(mult = c(0.06, 0.14))) +
@@ -20359,7 +20369,7 @@ server <- function(input, output, session) {
     s22_note(if (nzchar(ref)) paste0("Every selected sample is compared with the control '", dname(ref), "', ", if (identical(input$tcmp_method, "nonparametric")) "by the Mann-Whitney test" else "by Welch's t test",
                                      ", on the per-replicate values; p is Holm-adjusted across the treatments of each metric", if (isTRUE(input$tcmp_adjust_across)) " and across the metrics" else "", ".")
              else NA_character_,
-             relabel_text(res$warnings, rv$display_names),
+             relabel_text(res$warnings[!grepl("^Rows marked 'exact log-rank'", res$warnings)], rv$display_names),   # (said above the menus)
              if (!is.null(st) && "auc" %in% tcmp_metrics_sel()) paste0("AUC: ", auc_settings_text(st), " (set under Area under the curve below).") else NA_character_)
   })
   output$tcmp_findings <- renderUI({
