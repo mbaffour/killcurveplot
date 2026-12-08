@@ -12698,6 +12698,16 @@ ui <- fluidPage(lang = "en",
             fluidRow(
               column(4,
                 fileInput("compare_file", "Second dataset:", accept = c("text/csv", ".csv", if (requireNamespace("readxl", quietly = TRUE)) c(".xlsx", ".xls"))),
+                # v2.31.0: or type / paste it (the same table as Data > Enter data; the separator is detected)
+                tags$details(class = "kc-compare-paste", style = "margin:-6px 0 8px;",
+                  tags$summary(style = "font-size:.85em;color:#2c7be5;cursor:pointer;", "Or type / paste the second data"),
+                  p(style = "font-size:.78em;color:#777;margin:4px 0;",
+                    "A header row (Time, then one column per sample; repeat a name for replicates) and one row per time point, ",
+                    "copied from Excel or typed (tab, comma or semicolon between values)."),
+                  textAreaInput("compare_paste_text", NULL, value = "", rows = 6, width = "100%",
+                                placeholder = "Time\tWT\tMutant\n0\t0.05\t0.05\n15\t0.08\t0.07"),
+                  actionButton("compare_paste_apply", "Use as the second data", class = "btn-primary btn-sm"),
+                  actionButton("compare_paste_clear", "Clear", class = "btn-sm")),
                 uiOutput("compare_status"),
                 selectInput("compare_samples_b", "Samples of the second dataset (all when empty):", choices = character(0), multiple = TRUE),
                 checkboxInput("compare_common_only", "Only samples present in both datasets", APP_DEFAULTS$compare_common_only)),
@@ -14493,7 +14503,7 @@ server <- function(input, output, session) {
                            "time_col_choice", "sheet_choice", "excluded_reps", "excluded_reps_clear", "samples_all", "samples_none", "loadProject",
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
-                           "apply_n4_look", "compare_file", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
+                           "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
                            "delete_theme_confirm", "theme_name", "night_mode", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
@@ -14831,7 +14841,7 @@ server <- function(input, output, session) {
                            "time_col_choice", "sheet_choice", "excluded_reps", "excluded_reps_clear", "samples_all", "samples_none", "loadProject",
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
-                         "apply_n4_look", "compare_file", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
+                         "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
                          "delete_theme_confirm", "theme_name", "night_mode", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
@@ -22515,10 +22525,23 @@ server <- function(input, output, session) {
     })
     invisible(NULL)
   })
+  # v2.31.0: the second data typed or pasted (parsed like Data > Enter data, then loaded like a second file)
+  observeEvent(input$compare_paste_apply, {
+    d <- tryCatch(parse_pasted_text(input$compare_paste_text, "auto"), error = function(e) NULL)
+    if (is.null(d) || ncol(d) < 2 || nrow(d) < 2) {
+      rv_cmp$error <- "Nothing to use: paste or type a header row and at least two rows, with a time column and one sample column."
+      return(invisible(NULL))
+    }
+    tryCatch(compare_load_frame(d, "Pasted second data"), error = function(e) {
+      rv_cmp$ds <- NULL; rv_cmp$error <- paste("Could not use the pasted data:", conditionMessage(e))
+    })
+    invisible(NULL)
+  })
+  observeEvent(input$compare_paste_clear, updateTextAreaInput(session, "compare_paste_text", value = ""))
   output$compare_status <- renderUI({
     ds <- rv_cmp$ds
     err <- if (!is.null(rv_cmp$error)) div(class = "settings-status warn", rv_cmp$error)
-    if (is.null(ds)) return(tagList(err, if (is.null(err)) p(style = "font-size:.82em;color:#777;", "Load a second CSV (or Excel) file with the same layout as the main data.")))
+    if (is.null(ds)) return(tagList(err, if (is.null(err)) p(style = "font-size:.82em;color:#777;", "Load a second CSV (or Excel) file with the same layout as the main data, or type / paste it above.")))
     tagList(err, div(class = "settings-status ok", HTML(paste0("<b>", html_escape(ds$data_source), "</b><br/>",
                                                   "Format: <b>", if (ds$is_long_format) "long" else "wide", "</b> &middot; time column: <b>",
                                                   html_escape(ds$time_col), "</b> &middot; ", length(ds$all_timepoints), " time points<br/>",

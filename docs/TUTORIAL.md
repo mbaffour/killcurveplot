@@ -578,7 +578,7 @@ when bars fill every corner.
 
 ![The Compare tab: a second dataset overlaid with dashed lines](tutorial/25_tab_compare.jpg)
 
-Load a **Second dataset** (e.g. a repeat experiment). Samples are matched by name; the yellow box lists which samples
+Load a **Second dataset** (e.g. a repeat experiment), or type / paste it under *Or type / paste the second data* (the same table as Data > Enter data). Samples are matched by name; the yellow box lists which samples
 are in one, the other or both. Draw them **Overlay** (one panel; the second dataset dashed or lighter) or **Facet** (one
 panel per dataset), choose which samples of the second dataset to show, and name the two datasets. A second file with
 no sample in common still draws (two different experiments).

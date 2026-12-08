@@ -33,8 +33,10 @@
   legend text says what they are.
 - **Arrows from extra labels**: `text -> 60, 0.5` (to a point) or `text -> 120 on Sample` (to that sample's curve); the
   arrow follows the dragged label, on log axes too.
+- **Compare: type or paste the second data** (*Or type / paste the second data* under *Second dataset*): the same table
+  as Data > Enter data, loaded like a second file (paired by sample name, kept in a project file).
 - Fix: a settings file saved with no event mark ticked loads without a "wrong type" warning.
-- Tests: `tests/test_v231_stats_annotations.R` (29 checks); v2.30.0's time-of-peak checks follow the new rule.
+- Tests: `tests/test_v231_stats_annotations.R` (31 checks); v2.30.0's time-of-peak checks follow the new rule.
 
 ## v2.30.0 — 2026-12-08
 

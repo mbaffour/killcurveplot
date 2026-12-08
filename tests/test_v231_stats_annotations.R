@@ -150,5 +150,22 @@ check("metric summary with stars: the time of peak of a curve that never lyses i
       length(R$tp_x) == length(R$tp_x_off) - 1L && any(grepl("^Time of peak: drawn only for curves that lyse", R$tp_note)) &&
         any(grepl("Not reached in the run.*Time of peak.*Uninfected \\(0 of 3\\)", R$tp_note)))
 
+cat("\n--- Compare: the second data typed or pasted ---\n")
+P <- new.env()
+testServer(app, {
+  ingest_data(env$make_demo_data("lysis"), "demo.csv"); do.call(session$setInputs, env$APP_DEFAULTS); session$setInputs(selected_samples = rv$od_vars)
+  session$setInputs(compare_paste_text = "Time\tUninfected\tUninfected\n0\t0.05\t0.06\n30\t0.10\t0.11\n60\t0.20\t0.21\n", compare_paste_apply = 1)
+  P$ok <- rv_cmp$ds; P$status <- paste(unlist(output$compare_status$html), collapse = " ")
+  P$fig <- tryCatch({ compare_plot_obj(); TRUE }, error = function(e) FALSE)
+  P$saved <- names(settings_json_list()$global_settings)
+  P$doc <- tryCatch(project_doc()$compare$source, error = function(e) "n/a")
+  session$setInputs(compare_paste_text = "just words", compare_paste_apply = 2); P$err <- rv_cmp$error
+  session$setInputs(compare_paste_clear = 1)
+})
+check("pasted second data: loaded like a second file (its samples, replicates counted), named 'Pasted second data', drawn, and kept in a project file",
+      !is.null(P$ok) && identical(P$ok$od_vars, "Uninfected") && grepl("Pasted second data", P$status) && isTRUE(P$fig) && identical(P$doc, "Pasted second data"))
+check("text that is not a table says what is needed; the pasted text is not saved with the settings",
+      grepl("^Nothing to use: paste or type a header row", P$err) && !any(c("compare_paste_text", "compare_paste_apply") %in% P$saved))
+
 cat("\n", pass, "passed,", fail, "failed\n")
 if (fail > 0) quit(status = 1)
