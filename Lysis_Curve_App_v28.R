@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.31.0"
+APP_VERSION <- "2.32.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3515,11 +3515,13 @@ figure_fit_text <- function(w_mm, jp) {
   single <- jp$single %||% NA; double <- jp$double %||% NA
   if (!is.finite(single) && !is.finite(double)) return(NULL)
   ok <- c(if (is.finite(single) && w_mm <= single + 0.05) "single column",
+          if (is.finite(double) && (!is.finite(single) || w_mm > single + 0.05) && w_mm <= double + 0.05) "double column",   # v2.32.0
           if (is.finite(double) && 2 * w_mm + 5 <= double + 0.05) "two across double column",
           if (is.finite(double) && 3 * w_mm + 10 <= double + 0.05) "three across double column")
   list(fits = length(ok) > 0,
        text = if (length(ok)) paste0("fits: ", paste(ok, collapse = " \u00b7 "))
-              else sprintf("exceeds %s mm column", if (is.finite(single)) single else double))
+              else if (is.finite(double)) sprintf("wider than the page (double column %s mm)", double)   # v2.32.0: a figure no column holds
+              else sprintf("exceeds %s mm column", single))
 }
 
 # ── v2.11: analysis figures, replicate statistics, MOI ───────────────────────
@@ -7248,9 +7250,7 @@ auc_span_warning <- function(s, labels = NULL, fmt = function(x) format(signif(x
   r <- s$ranges; lab <- function(x) if (!is.null(labels) && all(x %in% names(labels))) unname(labels[x]) else x
   sh <- r[r$sample %in% s$short, , drop = FALSE]
   paste0("The samples were not read over the same times (", paste(paste0(lab(sh$sample), ": ", fmt(sh$from), " to ", fmt(sh$to)), collapse = "; "),
-         "; the others to ", fmt(max(r$to)), "), so each AUC covers its own span and a curve read for longer has more area for that ",
-         "alone. To compare like with like, type a window under Area under the curve, tick 'Same time range for every curve' ",
-         "(", fmt(s$shared[1]), " to ", fmt(s$shared[2]), "), or, when a curve stopped being read after it lysed, tick 'Carry a curve whose readings stop early'.")
+         "; the others to ", fmt(max(r$to)), "): each AUC is the area over that sample's own readings.")   # v2.32.0: a fact, not a warning (the lab compares the area each culture had)
 }
 # Plain words for the settings (notes, figure notes, methods).
 auc_settings_text <- function(s, fmt = function(x) format(signif(x, 4))) {
@@ -7537,7 +7537,8 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
     warns <- c(warns, "Each sample has a single curve, so nothing can be tested: the differences are shown without p-values. Give the replicate wells of a sample the same column name to compare them.")
   if (any(tab$n < 3 & tab$n >= 2 | tab$n_control < 3 & tab$n_control >= 2))
     warns <- c(warns, "Some groups have fewer than 3 replicates: low power, so a non-significant result is not evidence of no difference.")
-  out(tab[, cols], warns)
+  res_tab <- tab[, cols]; attr(res_tab, "p_min") <- tab$p_min   # v2.32.0: the smallest p each row's test allows (log-rank, Mann-Whitney)
+  out(res_tab, warns)
 }
 # The methods sentence of a treatment comparison (tab = its table; control = the control's display name).
 treatment_methods_sentence <- function(tab, control, method = "welch", adjust_across = FALSE, auc_text = NULL) {
@@ -10175,6 +10176,7 @@ docs_dir_path <- function() {
 HELP_GUIDES <- list(
   list(file = "docs/TUTORIAL.md",                  title = "Illustrated tutorial: the whole app, step by step, with screenshots"),   # v2.26.0
   list(file = "docs/LABELLING_HOWTO.md",           title = "How to label a figure (tutorial)", open = TRUE),
+  list(file = "docs/WHICH_TEST.md",                title = "Which comparison, which test (lysis curves and AUC) and a publication checklist"),   # v2.32.0
   list(file = "docs/USER_GUIDE.md",                title = "User guide: a whole session, from data to reports"),
   list(file = "docs/FIGURE_STANDARDS.md",          title = "Journal figure standards and the Inkscape workflow"),
   list(file = "docs/STYLING_AND_MARKUP.md",        title = "Figure styling and text markup"),
@@ -12772,7 +12774,8 @@ ui <- fluidPage(lang = "en",
                 "sample is compared with the control: means \u00b1 SD, the difference and the change in % of the control with 95 % confidence ",
                 "intervals, the test, p and the Holm-adjusted p, and one sentence per comparison. Lysis onset is the first drop after the peak ",
                 "(the decline set under Stats & Reports, 5 % by default), counted only when the curve later falls at least the minimum depth (20 % of ",
-                "the peak by default); lysis complete is the time the OD falls below the 'lysis complete' OD (0.1)."),
+                "the peak by default); lysis complete is the time the OD falls below the 'lysis complete' OD (0.1). ",
+                strong("Which comparison and which test to use: Help > Which comparison, which test.")),
               p(class = "stats-note",
                 "A replicate that never reaches an event in the run (an uninfected control never lyses) is not dropped: 'Reached' counts them and ",
                 "the pair is compared by an exact log-rank test with those replicates counted as not reached by their last reading. With 3 ",
@@ -18565,8 +18568,11 @@ server <- function(input, output, session) {
           if (!is.null(marks) && nrow(marks))
             fig_notes <- c(fig_notes, paste0("Stars: vs the control '", dname(ref), "', Treatment comparison (",
                                              if (identical(input$tcmp_method, "nonparametric")) "Mann-Whitney" else "Welch t",
-                                             if (identical(input$tcmp_censor, "runend")) "; an event the control never reached, against the end of the run" else "",
+                                             if (identical(input$tcmp_censor, "runend") && any(mets %in% c(EVENT_TIME_METRICS, "time_max_od")))
+                                               "; an event the control never reached, against the end of the run" else "",
                                              ", Holm-adjusted): * p < 0.05, ** p < 0.01, *** p < 0.001."))
+          ns_note <- if (is.null(st_all)) NULL else tcmp_no_star_note(st_all[st_all$sample %in% samps, , drop = FALSE], function(m) metric_label(m))   # v2.32.0
+          if (!is.null(ns_note)) fig_notes <- c(fig_notes, ns_note)
           if (!is.null(marks) && nrow(marks))
             g <- g + geom_text(data = marks, aes(x = sample, y = y, label = stars), vjust = -0.6,
                                size = (nin("legend_font_size", 14)) / ggplot2::.pt, inherit.aes = FALSE)
@@ -18948,7 +18954,7 @@ server <- function(input, output, session) {
       fit_overlay = {
         # v2.19: the mean curve (points, whiskers = the main figure's error measure) with the fitted growth
         # model(s) drawn over it on a fine time grid. Points inside the fitted range are in the sample colour,
-        # the rest of the curve (after the peak when the fit stops there) in grey. Best model by AIC solid;
+        # the rest of the curve (after the peak when the fit stops there) faded in its colour (v2.32.0; grey before). Best model by AIC solid;
         # with "All converged models" the others are thin and dashed. One computation (fit_results()) feeds
         # this figure, the Curve fitting tab's tables, the reports and the bundle.
         fr  <- fit_results(); tab <- fr$table; fs <- fr$settings
@@ -18980,10 +18986,12 @@ server <- function(input, output, session) {
         g <- ggplot()
         if (nrow(pout)) {
           po <- pout[is.finite(pout$lo) & is.finite(pout$hi), , drop = FALSE]
-          if (nrow(po)) g <- g + geom_linerange(data = po, aes(x = time, ymin = lo, ymax = hi), color = "grey70",
+          # v2.32.0: in the sample's own colour, faded (grey read as the control's colour when the control is grey)
+          if (nrow(po)) g <- g + geom_linerange(data = po, aes(x = time, ymin = lo, ymax = hi, color = variable), alpha = 0.35,
                                                 linewidth = pt2lw(0.5), show.legend = FALSE)
-          g <- g + geom_point(data = pout, aes(x = time, y = mean_value, shape = variable), color = "grey60",
-                              fill = "grey60", size = ptsz, show.legend = FALSE)
+          g <- g + geom_point(data = pout, aes(x = time, y = mean_value, shape = variable, color = variable, fill = variable),
+                              alpha = 0.35, size = ptsz, show.legend = FALSE)
+          fig_notes <- c(fig_notes, "Faded points: readings outside the fitted range (not used for the fit).")
         }
         pi_ok <- pin[is.finite(pin$lo) & is.finite(pin$hi), , drop = FALSE]
         if (nrow(pi_ok))
@@ -19036,7 +19044,7 @@ server <- function(input, output, session) {
         # undefined cells carry no text; the columns use the short metric names (no units), wrapped at 12 characters,
         # horizontal for up to 4 columns, otherwise at 45 degrees
         if (isTRUE(input$pheno_values %||% TRUE) && n_met <= 8)
-          g <- g + geom_text(aes(label = label, color = dark), size = 0.8 * (nin("axis_text_font_size", 8)) / ggplot2::.pt,
+          g <- g + geom_text(aes(label = label, color = dark), size = max(0.8 * (nin("axis_text_font_size", 8)), 6) / ggplot2::.pt,   # v2.32.0: never below 6 pt
                              na.rm = TRUE,
                              family = if (nzchar(sel1("font_family", ""))) sel1("font_family") else "") +
             scale_color_manual(values = c(`TRUE` = "white", `FALSE` = "black"), guide = "none")
@@ -19168,7 +19176,7 @@ server <- function(input, output, session) {
           else waiver()
         metric_summary_styled("dot", long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col,
                               ptsz = ptsz, x_guide = x_guide, facet = FALSE, x_drop = FALSE, key = axis_key) +
-          labs(x = NULL, y = paste0("Time to ", format(th, trim = TRUE), " (", tunit, ")"))
+          labs(x = NULL, y = axis_y_label(paste0("Time to ", input$y_axis_label %||% "OD", " ", format(th, trim = TRUE), " (", tunit, ")")))   # v2.32.0: says what crosses 0.5
       },
       replicate_facets = {
         # v2.21: one panel per sample: its replicate curves thin, coloured by replicate index (the sample colour at three
@@ -19217,7 +19225,22 @@ server <- function(input, output, session) {
           else paste0("OD ", format(lth, trim = TRUE)), ". Point: the first time half of the replicates are lysed."))
         if (any(!is.finite(t50$time)))
           fig_notes <- c(fig_notes, paste0("Never reaches half lysed: ", paste(unname(labs_v[t50$sample[!is.finite(t50$time)]]), collapse = ", "), "."))
-        leg_xy <- list(x = lf$time, y = lf$fraction, g = lf$variable)
+        # v2.32.0: the legend's corner check sees the steps as drawn ("hv": across, then up), so a rise to 1 is not hidden
+        # behind the key (it joined the points diagonally and missed the vertical part)
+        stp <- do.call(rbind, lapply(split(lf, as.character(lf$variable)), function(d) {
+          d <- d[order(d$time), , drop = FALSE]; k <- nrow(d)
+          if (k < 2) return(data.frame(time = d$time, fraction = d$fraction, variable = d$variable))
+          data.frame(time = c(rbind(d$time[-1], d$time[-1]), d$time[1])[c(2 * (k - 1) + 1, seq_len(2 * (k - 1)))],
+                     fraction = c(rbind(d$fraction[-k], d$fraction[-1]), d$fraction[1])[c(2 * (k - 1) + 1, seq_len(2 * (k - 1)))],
+                     variable = d$variable[1]) }))
+        # a rise is one segment, which the corner check counts as a fraction of a point: give each rise 20 points of its own
+        stp <- do.call(rbind, lapply(split(stp, as.character(stp$variable)), function(d) {
+          if (nrow(d) < 2) return(d)
+          do.call(rbind, c(list(d[1, , drop = FALSE]), lapply(2:nrow(d), function(i) {
+            up <- d$time[i] == d$time[i - 1] && d$fraction[i] != d$fraction[i - 1]
+            rbind(if (up) data.frame(time = d$time[i], fraction = seq(d$fraction[i - 1], d$fraction[i], length.out = 22)[2:21], variable = d$variable[i]),
+                  d[i, , drop = FALSE]) }))) }))
+        leg_xy <- list(x = stp$time, y = stp$fraction, g = stp$variable)
         g <- ggplot(lf, aes(x = time, y = fraction, color = variable, linetype = variable, group = variable)) +
           geom_hline(yintercept = 0.5, linewidth = pt2lw(0.5), color = "grey70", linetype = "dashed") +
           geom_step(linewidth = lw, direction = "hv")
@@ -19267,7 +19290,7 @@ server <- function(input, output, session) {
         if (nrow(pk)) g <- g + do.call(geom_linerange, c(list(data = pk, mapping = eb_aes, linewidth = pt2lw(0.5), show.legend = FALSE, inherit.aes = FALSE), eb_fixed))
         g <- g + geom_line(linewidth = lw) + geom_point(size = ptsz * 0.7)
         if (!is.null(st) && nrow(st))
-          g <- g + geom_text(data = st, aes(x = time, y = y, label = stars, color = variable), vjust = 0.45, size = ptsz * 1.5, fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
+          g <- g + geom_text(data = st, aes(x = time, y = y, label = stars, color = variable), vjust = 0.45, size = max(ptsz * 1.5, (nin("axis_text_font_size", 8)) / ggplot2::.pt), fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
         g <- g + ggrepel::geom_text_repel(data = lab, aes(x = time, y = mean_value, label = name, color = variable), hjust = 0, direction = "y", min.segment.length = Inf,
                                           box.padding = 0.25, point.padding = 0, seed = 1, show.legend = FALSE, inherit.aes = FALSE,
                                           size = (nin("legend_font_size", 14)) / ggplot2::.pt) +
@@ -19303,7 +19326,7 @@ server <- function(input, output, session) {
           labs(x = NULL, y = axis_y_label(paste0("AUC (", input$y_axis_label %||% "OD", " × ", tunit, ")")))
         # v2.31.0: stars vs the control, from the Treatment comparison (the same AUCs: one AUC everywhere)
         if (isTRUE(input$stats_mark) && nzchar(s22_ref())) {
-          sa <- tcmp_stars("auc"); sa <- if (is.null(sa)) NULL else sa[sa$stars %in% c("*", "**", "***") & sa$sample %in% smp, , drop = FALSE]
+          sa_all <- tcmp_stars("auc"); sa <- if (is.null(sa_all)) NULL else sa_all[sa_all$stars %in% c("*", "**", "***") & sa_all$sample %in% smp, , drop = FALSE]
           if (!is.null(sa) && nrow(sa)) {
             top <- vapply(sa$sample, function(x) { k <- long$sample == unname(labs_v[x]); max(c(long$value[k], summ$hi[summ$sample == unname(labs_v[x])]), na.rm = TRUE) }, 0)
             mk <- data.frame(sample = factor(unname(labs_v[sa$sample]), levels = levels(long$sample)), y = top, stars = sa$stars, stringsAsFactors = FALSE)
@@ -19312,6 +19335,8 @@ server <- function(input, output, session) {
           fig_notes <- c(fig_notes, paste0("Stars: AUC vs the control '", dname(s22_ref()), "', Treatment comparison (",
                                            if (identical(input$tcmp_method, "nonparametric")) "Mann-Whitney" else "Welch t",
                                            ", Holm-adjusted): * p < 0.05, ** p < 0.01, *** p < 0.001."))
+          ns_note <- if (is.null(sa_all)) NULL else tcmp_no_star_note(sa_all[sa_all$sample %in% smp, , drop = FALSE], function(m) metric_label(m))   # v2.32.0
+          if (!is.null(ns_note)) fig_notes <- c(fig_notes, ns_note)
         }
         ga
       },
@@ -19346,7 +19371,7 @@ server <- function(input, output, session) {
           geom_linerange(aes(xmin = lo, xmax = hi, y = y, color = variable), linewidth = pt2lw(0.75), inherit.aes = FALSE, show.legend = FALSE) +
           geom_point(size = ptsz)
         if (nrow(st)) g <- g + geom_text(data = st, aes(x = hi + 0.03 * span, y = y, label = stars, color = variable), hjust = 0, vjust = 0.75,
-                                         size = ptsz * 1.5, fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
+                                         size = max(ptsz * 1.5, (nin("axis_text_font_size", 8)) / ggplot2::.pt), fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
         g + base_scales_nf[1] + marker_scales(samps, aes_v, labs_m) +
           scale_y_continuous(breaks = seq_along(mets), labels = ylabs, trans = "reverse", expand = expansion(add = 0.5)) +
           scale_x_continuous(expand = expansion(mult = c(0.06, 0.14))) +
@@ -19359,7 +19384,9 @@ server <- function(input, output, session) {
         pd$fillv <- if (logit) log10(pmax(pd$mean_value, 1e-6)) else pd$mean_value
         ggplot(pd, aes(x = time, y = variable, fill = fillv)) + geom_tile() +
           scale_fill_viridis_c(option = heatmap_palette_option(input$heatmap_palette),   # v2.22: viridis (default) / inferno / plasma / magma
-                               name = axis_y_label(if (logit) paste0("log10 ", input$y_axis_label) else input$y_axis_label)) +
+                               name = axis_y_label(if (logit) paste0("log10 ", input$y_axis_label) else input$y_axis_label),
+                               # v2.32.0: the bar's title at the axis-title size, so its A550 subscript is not 4.2 pt
+                               guide = guide_colourbar(theme = theme(legend.title = element_text(size = nin("axis_label_font_size", 7))))) +
           labs(x = x_label_obj(), y = NULL)
       },
       stop("Unknown analysis figure type"))
@@ -19458,8 +19485,39 @@ server <- function(input, output, session) {
           lt <- as.character(sc$map(bk)); w <- vapply(lt, function(x) { z <- legend_line_words(x); if (is.na(z)) "solid line" else z }, "")
           paste0(" Lines: ", paste(paste0(lb, " (", w, ")"), collapse = "; "), ".") } } }, error = function(e) "")
     # v2.31.0: what the stars and the "n.r." marks on the figure mean, as the figure note says it
-    fn <- as.character(attr(p, "figure_note") %||% character(0)); fn <- fn[grepl("^(Stars: |Not reached in the run)", fn)]
-    paste0(main, extra, if (length(fn)) paste0(" ", paste(fn, collapse = " ")) else "")
+    fn <- as.character(attr(p, "figure_note") %||% character(0))
+    fn <- fn[grepl("^(Stars: |Not reached in the run|Change from the control|No stars:|Faded points:)", fn)]
+    dw <- tryCatch(summary_drawn_words(attr(p, "kc_fig_type")), error = function(e) NULL)   # v2.32.0: n, the centre, the whiskers
+    paste0(main, extra, if (length(dw) == 1L && nzchar(dw)) paste0(" ", dw) else "", if (length(fn)) paste0(" ", paste(fn, collapse = " ")) else "")
+  }
+  # v2.32.0: what a summary figure draws, in words, for its legend text starter (a published legend has to say what the
+  # bar, the whiskers and the circles are and how many replicates there are). NULL for a figure it does not describe.
+  summary_drawn_words <- function(type) {
+    if (!is.character(type) || length(type) != 1L) return(NULL)
+    if (identical(type, "treatment_effects")) return(NULL)   # its note says it (the % change and its 95 % CI)
+    if (!type %in% c("metric_summary", "auc", "time_to_threshold", "od_at_times")) return(NULL)
+    rp <- tryCatch(prepare_replicate_data(), error = function(e) NULL)
+    nr <- if (is.null(rp) || !all(c("variable", "replicate") %in% names(rp))) integer(0)
+          else vapply(split(as.character(rp$replicate), as.character(rp$variable)), function(z) length(unique(z)), 1L)
+    nr <- nr[names(nr) %in% sel_samples()]
+    n_txt <- if (!length(nr)) "the" else if (min(nr) == max(nr)) paste0("n = ", min(nr)) else paste0("n = ", min(nr), "\u2013", max(nr))
+    nbr  <- trimws(paste(as.character(input$nb_replicate %||% ""), collapse = " "))
+    reps <- paste0(n_txt, " replicates", if (nzchar(nbr)) paste0(" (", nbr, ")") else "", if (length(nr)) " per sample" else "")
+    boot <- identical(type, "metric_summary") && identical(input$metric_error_source %||% "replicates", "bootstrap")
+    err  <- if (boot) "the bootstrap 95% confidence interval of the mean-curve value" else error_type_words(sel1("error_type", "none"), long = TRUE)
+    mult <- nin("error_multiplier", 1); if (!boot && !is.null(err) && is.numeric(mult) && mult != 1) err <- paste0(mult, " \u00d7 ", err)
+    style <- switch(type, metric_summary = sel1("metric_style", "dot"), auc = if (identical(input$auc_style, "bar")) "bar" else "dot",
+                    od_at_times = if (identical(input$extract_style, "dot")) "dot" else "bar", "dot")
+    centre <- if (boot) "the mean-curve value" else "the mean"
+    s <- switch(style,
+      bar    = paste0("Bars show ", centre, " of ", reps, if (!is.null(err)) paste0("; whiskers indicate ", err) else "", "."),
+      box    = paste0("Boxes show the median and interquartile range of ", reps, "; whiskers extend to the most extreme value within 1.5 \u00d7 the interquartile range."),
+      violin = paste0("Violins show the spread of ", reps, "; the horizontal line marks the mean."),
+      paste0("Horizontal lines show ", centre, " of ", reps, if (!is.null(err)) paste0("; whiskers indicate ", err) else "", "."))
+    s <- gsub("s\\.e\\.m\\.\\.", "s.e.m.", gsub("s\\.d\\.\\.", "s.d.", s))   # "s.e.m." already ends with a period
+    pts <- if (identical(type, "od_at_times")) isTRUE(input$extract_points %||% TRUE) else TRUE
+    if (pts) s <- paste(s, "Open circles show the individual replicate values.")
+    s
   }
   key_text_box <- function(txt) {
     if (!is.character(txt) || length(txt) != 1L || !nzchar(txt)) return(p(class = "kc-leg-help", style = "font-size:.8em;", "No legend on this figure to describe."))
@@ -19483,8 +19541,10 @@ server <- function(input, output, session) {
     req(rv$data, sel_samples())
     tryCatch({
       if (plot_data_is_empty(plot_data_or_empty())) return(empty_state_figure())    # hardening: nothing left after the filters
-      if (type %in% AXIS_NAMED_FIGURES) build_analysis_plot(type)   # v2.29.1: its own switch (analysis_key_on_axis_figure), read where the figure is built
-      else key_switch(build_analysis_plot(type), if (identical(type, "fit_overlay")) "fit" else "analysis")   # v2.28.3
+      p <- if (type %in% AXIS_NAMED_FIGURES) build_analysis_plot(type)   # v2.29.1: its own switch (analysis_key_on_axis_figure), read where the figure is built
+           else key_switch(build_analysis_plot(type), if (identical(type, "fit_overlay")) "fit" else "analysis")   # v2.28.3
+      attr(p, "kc_fig_type") <- type   # v2.32.0: the legend text starter says what this kind of figure draws
+      p
     }, error = function(e) {
       ggplot() +
         annotate("text", x = 0.5, y = 0.5,
@@ -19646,6 +19706,8 @@ server <- function(input, output, session) {
     jp <- JOURNAL_PRESETS[[jfam()]]
     warn <- if (!is.null(jp$max_h) && is.finite(jp$max_h) && i$height_mm > jp$max_h)
       sprintf(" Height exceeds this journal's maximum (%s mm).", jp$max_h) else ""
+    if (is.finite(jp$double %||% NA) && i$width_mm > jp$double + 0.6)   # v2.32.0: a page is no wider than the double column
+      warn <- paste0(warn, sprintf(" Wider than this journal's double column (%s mm): use fewer columns or panels, or a smaller panel size.", jp$double))
     p(style = "font-size:.85em;margin:6px 0;",
       strong(sprintf("Figure: %s x %s mm", round(i$width_mm, 1), round(i$height_mm, 1))),
       sprintf(" (%s panel%s in %s row%s of %s column%s).", i$n, if (i$n == 1) "" else "s",
@@ -20767,11 +20829,23 @@ server <- function(input, output, session) {
   # comparison shows; metrics it does not show are run with the same settings. NULL without a control.
   tcmp_stars <- function(mets, rm = replicate_metric_rows_current()) {
     if (!nzchar(s22_ref()) || !length(mets)) return(NULL)
-    tab <- tryCatch(tcmp_current()$table, error = function(e) NULL)
+    with_floor <- function(t) { if (is.null(t) || !nrow(t)) return(t); pm <- attr(t, "p_min"); t$p_min <- if (length(pm) == nrow(t)) pm else NA_real_; t }
+    tab <- with_floor(tryCatch(tcmp_current()$table, error = function(e) NULL))
     miss <- setdiff(mets, if (is.null(tab)) character(0) else unique(tab$metric))
-    if (length(miss)) { ex <- tryCatch(tcmp_run(miss, rm)$table, error = function(e) NULL); if (!is.null(ex) && nrow(ex)) tab <- rbind(tab, ex) }
+    if (length(miss)) { ex <- with_floor(tryCatch(tcmp_run(miss, rm)$table, error = function(e) NULL)); if (!is.null(ex) && nrow(ex)) tab <- rbind(tab, ex) }
     if (is.null(tab) || !nrow(tab)) return(NULL)
-    tab[tab$metric %in% mets, c("metric", "sample", "stars", "test", "p_adj"), drop = FALSE]
+    tab[tab$metric %in% mets, c("metric", "sample", "stars", "test", "p_adj", "p_min"), drop = FALSE]
+  }
+  # v2.32.0: the comparisons that cannot get a star whatever the data (too few replicates for their test), in words for a
+  # figure note, so an empty slot above a sample is not read as "no difference". NULL when there are none.
+  tcmp_no_star_note <- function(st, metric_label = function(m) m) {
+    if (is.null(st) || !nrow(st)) return(NULL)
+    fl <- st[is.finite(st$p_min) & st$p_min >= 0.05 & !(st$stars %in% c("*", "**", "***")), , drop = FALSE]
+    if (!nrow(fl)) return(NULL)
+    paste0("No stars: with these replicates the test cannot reach p < 0.05 (smallest p ", format(signif(min(fl$p_min), 2)), ") for ",
+           paste(unique(paste0(vapply(fl$metric, metric_label, ""), " (", vapply(fl$sample, dname, ""), ", ",
+                               sub("^(exact log-rank|Mann-Whitney).*$", "\\1", fl$test), ")")), collapse = "; "),
+           ". Use Welch's t test, 'Compare with the end of the run' or more replicates (Statistics > Treatment comparison).")
   }
   tcmp_current <- reactive({
     req(rv$data, sel_samples())
