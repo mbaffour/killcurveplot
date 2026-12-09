@@ -13,14 +13,18 @@ legend text. PDF exports embed Arial; TIFF exports are 600 dpi, LZW, at print si
   Mann-Whitney with 3 against 3), the metric summary and AUC figures say so in a note ("No stars: ...") instead of
   leaving an empty slot that reads as "no difference". The stars note names the end-of-run test only when an event is
   plotted.
-- **The AUC time span is a fact, not a warning**: "The samples were not read over the same times (...): each AUC is
+- **The AUC time span is a fact, not a warning** (in the figure note, the Statistics notes, the findings download and
+  the report): "The samples were not read over the same times (...): each AUC is
   the area over that sample's own readings."
 - **No text below 6 pt** where it was 4.8-5.1 pt: the per-time and treatment-effects stars and the phenotype heatmap's
   cell values. (The A550 subscript stays at 0.7 of its label, as typeset.)
 - **Fitted growth curves**: points outside the fitted range are drawn faded in their own colour (they were grey, the
   colour of an uninfected control), and the note and legend text say what they are.
 - **Fraction lysed**: the legend's corner check follows the steps as drawn, so a rise to 1 is no longer hidden under
-  the key.
+  the key. The lines at 0 and 1 usually fill the other corners, so with a rise in the left part of the run the key now
+  goes beside the panel (the demo figure grows from 76 to 101 mm wide; pick a corner under Legend position to keep it
+  inside). As a panel of a composed figure, where the key stays inside, the panel gets a band above 1 for the key (the
+  axis still stops at 1).
 - **Time to threshold**: the axis says what crosses the threshold ("Time to A550 0.5 (min)").
 - **Page width**: the size header says "double column" for a figure between the single and double column widths and
   "wider than the page" beyond it; the Compose note warns when a composed figure is wider than the double column.

@@ -30,7 +30,7 @@ g <- readLines("docs/WHICH_TEST.md", warn = FALSE)
 check("the guide names Welch for AUC, the log-rank floor, the run-end test and per-time stars as descriptive",
       any(grepl("Area under the curve.*Welch", g)) && any(grepl("3 against 3 it cannot go below p = 0.1", g)) &&
         any(grepl("Compare with the end of the run", g)) && any(grepl("Descriptive only", g)))
-check("the guide uses demo sample names only", !any(grepl("MG1655|N4|WT vs r", g)))
+check("the guide's examples use the demo samples", any(grepl("Uninfected, Phage MOI 0.1, Phage MOI 10", g, fixed = TRUE)) && any(grepl("The AUC of Phage MOI 10 was", g, fixed = TRUE)))
 
 cat("\n--- figures on the demo data ---\n")
 R <- new.env()
@@ -50,6 +50,8 @@ testServer(app, {
   R$pheno <- generate_analysis_plot("phenotype_heatmap")
   R$per <- generate_analysis_plot("per_time")
   R$ttt <- generate_analysis_plot("time_to_threshold")
+  R$te <- generate_analysis_plot("treatment_effects")
+  R$lf_demo <- generate_analysis_plot("lysed_fraction")
   S(compose_panels = c("main", "metric_summary", "auc", "treatment_effects"), compose_ncol = "4"); session$flushReact()
   R$cw <- compose_info()$width_mm; R$cnote <- paste(unlist(output$compose_note$html), collapse = " ")
 })
@@ -63,15 +65,28 @@ check("Mann-Whitney with 3 vs 3: a 'No stars:' note names the comparisons that c
 check("with Welch no such note for the AUC", !any(grepl("^No stars:.*AUC", attr(R$ms, "figure_note"))))
 lay_size <- function(p, geom) unlist(lapply(p$layers, function(l) if (inherits(l$geom, geom) && !is.null(l$aes_params$size)) l$aes_params$size))
 txt_pt <- function(p) { z <- unlist(lapply(p$layers, function(l) if (inherits(l$geom, "GeomText") && is.numeric(l$aes_params$size)) l$aes_params$size)); z * ggplot2::.pt }
-check("phenotype heatmap cell values are at least 6 pt", length(txt_pt(R$pheno)) == 0 || all(txt_pt(R$pheno) >= 6 - 1e-6))
-check("per-time stars are at least 6 pt", length(txt_pt(R$per)) == 0 || all(txt_pt(R$per) >= 6 - 1e-6))
+check("phenotype heatmap cell values are at least 6 pt", length(txt_pt(R$pheno)) >= 1 && all(txt_pt(R$pheno) >= 6 - 1e-6))
+check("per-time stars are drawn and at least 6 pt", length(txt_pt(R$per)) >= 1 && all(txt_pt(R$per) >= 6 - 1e-6))
+check("treatment-effects stars are drawn and at least 6 pt", length(txt_pt(R$te)) >= 1 && all(txt_pt(R$te) >= 6 - 1e-6))
 faded <- Filter(function(l) inherits(l$geom, "GeomPoint") && isTRUE(all.equal(l$aes_params$alpha, 0.35)), R$fit$layers)
 check("fitted growth: unfitted points are faded in their own colour (mapped colour, no grey), and the note says so",
-      (length(faded) == 0 && !any(grepl("^Faded points", R$fit_note))) ||
         (length(faded) >= 1 && "colour" %in% names(faded[[1]]$mapping) && is.null(faded[[1]]$aes_params$colour) && any(grepl("^Faded points: readings outside the fitted range", R$fit_note))))
 check("time to threshold: the axis names the quantity", grepl("Time to.*A.*0\\.5", paste(deparse(R$ttt$labels$y), collapse = "")))
 check("Compose: four columns are wider than the double column and the note says so",
       R$cw > 183 && grepl("Wider than this journal's double column \\(183 mm\\)", R$cnote))
+
+# fraction lysed with an early rise to 1 in the top-left corner (where the key would go): the key must not sit over it
+early <- env$make_demo_data("lysis"); early[, 5:7] <- c(0.05, 0.07, 0.01, rep(NA, 10))   # lyses at 30 min and its readings stop (as a lysed culture often is)
+testServer(app, { ingest_data(early, "early.csv"); do.call(session$setInputs, env$APP_DEFAULTS); session$setInputs(selected_samples = rv$od_vars); session$flushReact()
+  p <- generate_analysis_plot("lysed_fraction"); R$lf_pos <- p$theme$legend.position; R$lf_just <- p$theme$legend.justification.inside %||% p$theme$legend.justification
+  R$lf_top <- p$scales$get_scales("y")$limits[2]
+  pp <- with_panels_inside(generate_analysis_plot("lysed_fraction")); R$lfp_top <- pp$scales$get_scales("y")$limits[2]; R$lfp_pos <- pp$theme$legend.position })
+cat("early-rise key:", format(R$lf_pos), format(R$lf_just), "\n")
+check("fraction lysed: a rise to 1 at the left keeps the key out of the top-left corner",
+      !(identical(R$lf_pos, "inside") && isTRUE(all(as.numeric(R$lf_just) == c(0, 1)))))
+
+check("fraction lysed as a composed panel (key inside): a band above 1 for the key; the figure alone keeps its 0-1 axis",
+      identical(R$lfp_pos, "inside") && R$lfp_top > 1.2 && identical(R$lf_top, 1))
 
 cat("\n", pass, "passed,", fail, "failed\n")
 if (fail > 0) quit(status = 1)

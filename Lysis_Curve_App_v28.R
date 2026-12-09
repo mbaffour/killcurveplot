@@ -19241,6 +19241,15 @@ server <- function(input, output, session) {
             rbind(if (up) data.frame(time = d$time[i], fraction = seq(d$fraction[i - 1], d$fraction[i], length.out = 22)[2:21], variable = d$variable[i]),
                   d[i, , drop = FALSE]) }))) }))
         leg_xy <- list(x = stp$time, y = stp$fraction, g = stp$variable)
+        # As a panel of a composed figure the key stays inside the panel. When every corner holds a line (flat at 0 and 1,
+        # a rise at the left), the panel gets a band above 1 the height of the key, so the key covers no line; the axis
+        # still stops at 1.
+        y_top <- 1
+        if (isTRUE(panel_ctx$inside) && identical(sel1("legend_position", "inside-auto"), "inside-auto")) {
+          bx <- inside_legend_box(length(samps), max(nchar(unname(labs_v)), 1))
+          dd <- densify_xy(stp$time, stp$fraction, stp$variable, k = 8)
+          if (min(legend_corner_counts(dd$x, dd$y, FALSE, box = bx) / 8) >= INSIDE_LEGEND_MAX_POINTS) y_top <- 1 / (1 - bx[2])
+        }
         g <- ggplot(lf, aes(x = time, y = fraction, color = variable, linetype = variable, group = variable)) +
           geom_hline(yintercept = 0.5, linewidth = pt2lw(0.5), color = "grey70", linetype = "dashed") +
           geom_step(linewidth = lw, direction = "hv")
@@ -19248,7 +19257,7 @@ server <- function(input, output, session) {
         t50f$y <- rep(0.5, nrow(t50f))       # (a zero-row frame: no sample reaches half lysed) the point sits where the curve's rise crosses the dashed 0.5 line
         if (nrow(t50f)) g <- g + geom_point(data = t50f, aes(x = time, y = y, color = variable, shape = variable, fill = variable), size = ptsz, inherit.aes = FALSE)
         g + base_scales_nf + marker_scales(samps, aes_v, labs_m, limits = levels(lf$variable)[levels(lf$variable) %in% lf$sample]) +
-          scale_y_continuous(limits = c(0, 1), breaks = c(0, 0.25, 0.5, 0.75, 1), expand = expansion(mult = 0.03)) +
+          scale_y_continuous(limits = c(0, y_top), breaks = c(0, 0.25, 0.5, 0.75, 1), expand = expansion(mult = 0.03)) +
           labs(x = x_label_obj(), y = "Fraction of replicates lysed")
       },
       per_time = {
