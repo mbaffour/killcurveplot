@@ -212,10 +212,10 @@ testServer(app, {
   x <- readLines(svg_f); txt <- grep("<text", x, value = TRUE)
   sizes <- as.numeric(sub('.*font-size: ([0-9.]+)px.*', '\\1', txt))
   check("analysis SVG is 89 mm wide", grepl("width='252.28pt'", grep("<svg", x, value = TRUE)[1]))
-  check("analysis SVG text is Arial 6-8 pt, no textLength",
-        all(grepl('font-family: "Arial"', txt)) && all(sizes >= 6 - 1e-6 & sizes <= 8 + 1e-6) && !any(grepl("textLength", txt)))
-  check("analysis SVG carries panel label 'b' in bold 8 pt",
-        any(grepl(">b</text>", txt) & grepl("font-size: 8.00px", txt) & grepl("font-weight: bold", txt)))
+  check("analysis SVG text is Arial 6-10 pt, no textLength",
+        all(grepl('font-family: "Arial"', txt)) && all(sizes >= 6 - 1e-6 & sizes <= 10 + 1e-6) && !any(grepl("textLength", txt)))
+  check("analysis SVG carries panel label 'b' in bold 10 pt (v2.33.0)",
+        any(grepl(">b</text>", txt) & grepl("font-size: 10.00px", txt) & grepl("font-weight: bold", txt)))
   check("significance marks drawn vs reference (stars or ns present)",
         any(grepl(">(\\*+|ns)</text>", txt)))
   if (nzchar(render_dir))
@@ -514,8 +514,9 @@ testServer(app, {
                     metrics_ref_sample = "Uninfected", legend_position = "inside-auto")
   check("inside-auto: main figure (3 samples) gets an inside legend",
         identical(generate_plot()$theme$legend.position, "inside"))
-  check("inside-auto: growth-rate figure (3 samples) gets an inside legend",
-        identical(generate_analysis_plot("growth_rate")$theme$legend.position, "inside"))
+  # v2.33.0: the falling curve of Phage MOI 10 runs through the one free corner the (larger) key would take: beside the panel
+  check("inside-auto: growth-rate figure (3 samples): a curve runs through the free corner, so the key goes beside the panel",
+        identical(generate_analysis_plot("growth_rate")$theme$legend.position, "right"))
   th <- generate_plot()$theme
   check("inside-auto: justification is a corner and the key is compact",
         all(th$legend.justification.inside %in% c(0, 1)) && isTRUE(all.equal(as.numeric(th$legend.key.spacing.y), 1)))
@@ -562,7 +563,9 @@ testServer(app, {
         identical(generate_plot()$theme$legend.position, "right"))
   check("collision fallback: resistance normalized figure gets a right legend",
         identical(generate_analysis_plot("normalized")$theme$legend.position, "right"))
-  check("collision fallback does not trigger when a corner is clear (resistance growth rate keeps an inside legend)",
+  # v2.33.0: at 8 pt the 23-character key reaches the orange curve; at the 6 pt key this corner is clear
+  session$setInputs(legend_font_size = 6, legend_key_mm = 4)
+  check("collision fallback does not trigger when a corner is clear (resistance growth rate, 6 pt key, keeps an inside legend)",
         identical(generate_analysis_plot("growth_rate")$theme$legend.position, "inside"))
 })
 testServer(app, {
@@ -687,9 +690,9 @@ testServer(app, {
         sum(tag_txt) == 4 && setequal(sub(".*>([a-d])</text>.*", "\\1", txt[tag_txt]), c("a", "b", "c", "d")))
   # v2.16: the wavelength subscripts of the y labels (main figure and normalized OD) are 0.7 x the 7 pt axis title;
   # plotmath draws the "~" space of "A550 relative to ..." as a blank text element in the Symbol font (ignored here)
-  sub_c <- abs(szs - 0.7 * 7) < 0.01
-  check("composed SVG: all text is Arial 6-8 pt (the two wavelength subscripts at 4.9 pt excepted) without textLength",
-        all(grepl('font-family: "Arial"', txt[!grepl(">\\s+</text>", txt)])) && sum(sub_c) == 2 && all((szs >= 6 - 1e-6 & szs <= 8 + 1e-6) | sub_c) && !any(grepl("textLength", txt)))
+  sub_c <- abs(szs - 0.7 * 9) < 0.01   # v2.33.0: 9 pt axis titles
+  check("composed SVG: all text is Arial 6-10 pt (the two wavelength subscripts at 6.3 pt) without textLength",
+        all(grepl('font-family: "Arial"', txt[!grepl(">\\s+</text>", txt)])) && sum(sub_c) == 2 && all((szs >= 6 - 1e-6 & szs <= 10 + 1e-6) | sub_c) && !any(grepl("textLength", txt)))
   # upper-case tags and a custom tag size
   session$setInputs(compose_tag_case = "A", compose_tag_size = 7)
   svg_u <- of("composed_upper.svg"); iu <- compose_info()
@@ -784,7 +787,7 @@ testServer(app, {
   bar <- output$figure_standard_bar$html
   check("size bar at startup shows size, journal, font, text and line sizes and format",
         grepl("Export: 89 × 65 mm", bar, fixed = TRUE) && grepl("Nature single column", bar, fixed = TRUE) &&
-        grepl("Arial 7 / 6 pt", bar, fixed = TRUE) && grepl("lines 0.75 / 0.5 pt", bar, fixed = TRUE) && grepl("SVG", bar, fixed = TRUE) &&
+        grepl("Arial 9 / 8 pt", bar, fixed = TRUE) && grepl("lines 0.75 / 0.5 pt", bar, fixed = TRUE) && grepl("SVG", bar, fixed = TRUE) &&
         !grepl("not journal-standard", bar, fixed = TRUE))
   session$setInputs(export_width = 100)
   check("a width that is no journal column reads 'custom size'", grepl("custom size", output$figure_standard_bar$html, fixed = TRUE))
@@ -957,12 +960,13 @@ testServer(app, {
   w_pt <- as.numeric(sub(".*width='([0-9.]+)pt'.*", "\\1", hdr)); h_pt <- as.numeric(sub(".*height='([0-9.]+)pt'.*", "\\1", hdr))
   check("SVG export size equals the computed figure size (+/- 0.5 mm)",
         abs(w_pt / 72 * 25.4 - szm[1]) < 0.5 && abs(h_pt / 72 * 25.4 - szm[2]) < 0.5)
-  check("the computed size covers both devices' text metrics (svglite and ragg each within 0.4 mm of it)", {
+  # v2.33.0: the two devices' text metrics differ in proportion to the text (0.25 mm at 6 / 7 pt, 0.5 mm at 8 / 9 pt)
+  check("the computed size covers both devices' text metrics (svglite and ragg each within 0.6 mm of it)", {
     meas <- function(open) { open(); on.exit(grDevices::dev.off())
       c(grid::convertWidth(sum(g$widths), "mm", valueOnly = TRUE), grid::convertHeight(sum(g$heights), "mm", valueOnly = TRUE)) }
     a1 <- meas(function() svglite::svglite(tempfile(fileext = ".svg"), width = 400 / 25.4, height = 400 / 25.4))
     a2 <- meas(function() ragg::agg_png(tempfile(fileext = ".png"), width = 400, height = 400, units = "mm", res = 72))
-    all(szm >= pmax(a1, a2) - 1e-6) && all(abs(a1 - a2) < 0.4) && all(szm - pmin(a1, a2) < 0.4) })
+    all(szm >= pmax(a1, a2) - 1e-6) && all(abs(a1 - a2) < 0.6) && all(szm - pmin(a1, a2) < 0.6) })
   check("the bar shows panel size, figure size and the fit indicator",
         grepl("Panel 65 × 65 mm", output$figure_standard_bar$html, fixed = TRUE) &&
         grepl("fits: single column", output$figure_standard_bar$html, fixed = TRUE))

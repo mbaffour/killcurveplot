@@ -71,11 +71,11 @@ check("unknown family falls back to custom width", env$journal_width_mm("nope", 
 cat("\n--- preset values are inside journal limits ---\n")
 ps <- env$journal_preset_settings(89, 65, "a", x_range = 180)
 check("preset sets mm units and 89 x 65", ps$export_units == "mm" && ps$export_width == 89 && ps$export_height == 65)
-check("preset text sizes are 6-8 pt",
+check("preset text sizes are 6-10 pt (v2.33.0: 8 / 9 / 10 pt)",
       all(c(ps$title_font_size, ps$axis_label_font_size, ps$axis_text_font_size,
             ps$legend_font_size, ps$label_font_size, ps$panel_label_size) >= 6) &&
       all(c(ps$title_font_size, ps$axis_label_font_size, ps$axis_text_font_size,
-            ps$legend_font_size, ps$label_font_size, ps$panel_label_size) <= 8))
+            ps$legend_font_size, ps$label_font_size, ps$panel_label_size) <= 10))
 check("preset data line = 0.75 pt (+/- 0.05)", abs(env$lw2pt(ps$line_thickness) - 0.75) < 0.05)
 check("preset error bar ~0.5 pt (0.25-1 pt band)", env$lw2pt(ps$error_bar_thickness) >= 0.25 && env$lw2pt(ps$error_bar_thickness) <= 1)
 check("preset axis line 0.5 pt, tick 1.2 mm", ps$axis_line_pt == 0.5 && ps$tick_length_mm == 1.2)
@@ -164,13 +164,13 @@ testServer(app, {
   check("SVG text is Arial", all(grepl('font-family: "Arial"', txt)))
   sizes <- as.numeric(sub('.*font-size: ([0-9.]+)px.*', '\\1', txt))
   # v2.16: the wavelength subscript of the y label (A[550]) is plotmath, drawn at 0.7 x the 7 pt axis title = 4.9 pt
-  is_subscript <- abs(sizes - 0.7 * 7) < 0.01
-  check("SVG text sizes are all 6-8 pt (the one wavelength subscript, 0.7 x the axis title, excepted)",
-        sum(is_subscript) <= 1 && all((sizes >= 6 - 1e-6 & sizes <= 8 + 1e-6) | is_subscript))
-  check("SVG tick labels are 6 pt and axis titles 7 pt",
-        any(abs(sizes - 6) < 1e-6) && any(abs(sizes - 7) < 1e-6))
-  check("panel label 'a' present in bold 8 pt",
-        any(grepl(">a</text>", txt) & grepl("font-size: 8.00px", txt) & grepl("font-weight: bold", txt)))
+  is_subscript <- abs(sizes - 0.7 * 9) < 0.01   # v2.33.0: 0.7 x the 9 pt axis title = 6.3 pt
+  check("SVG text sizes are all 6-10 pt (the one wavelength subscript, 0.7 x the axis title, excepted)",
+        sum(is_subscript) <= 1 && all((sizes >= 6 - 1e-6 & sizes <= 10 + 1e-6) | is_subscript))
+  check("SVG tick labels are 8 pt and axis titles 9 pt (v2.33.0)",
+        any(abs(sizes - 8) < 1e-6) && any(abs(sizes - 9) < 1e-6))
+  check("panel label 'a' present in bold 10 pt (v2.33.0)",
+        any(grepl(">a</text>", txt) & grepl("font-size: 10.00px", txt) & grepl("font-weight: bold", txt)))
   # only elements that actually draw a stroke (background/key rects carry
   # stroke: none and inherit a meaningless default width)
   drawn   <- grep("stroke-width", x, value = TRUE)
@@ -268,9 +268,9 @@ check("UI starts with units mm checked and preview 'wysiwyg' checked",
 check("UI starts with SVG, Arial and the auto legend selected",
       identical(ui_selected("export_format"), "svg") && identical(ui_selected("font_family"), "Arial") &&
       identical(ui_selected("legend_position"), "inside-auto"))
-check("UI starts with axis text 6, axis labels 7 and spacing base 7 pt",
-      identical(ui_value("axis_text_font_size"), "6") && identical(ui_value("axis_label_font_size"), "7") &&
-      identical(ui_value("theme_base_pt"), "7"))
+check("UI starts with axis text 8, axis labels 9 and spacing base 9 pt (v2.33.0)",
+      identical(ui_value("axis_text_font_size"), "8") && identical(ui_value("axis_label_font_size"), "9") &&
+      identical(ui_value("theme_base_pt"), "9"))
 check("UI starts with the Okabe-Ito palette, trimmed log labels and no panel label (v2.16)",
       identical(ui_selected("color_palette"), "colorblind") && identical(ui_selected("y_tick_label_style"), "trim") &&
       identical(ui_value("panel_label"), ""))
@@ -294,10 +294,10 @@ testServer(app, {
   w_pt <- as.numeric(sub(".*width='([0-9.]+)pt'.*", "\\1", grep("<svg", x0, value = TRUE)[1]))
   check("startup export: SVG width equals the computed figure width (panel 65 mm + axes), not a fixed 89 mm",
         abs(w_pt / 72 * 25.4 - sz[1] * 25.4) < 0.1 && sz[1] * 25.4 > 65 && sz[1] * 25.4 < 100)
-  sub0 <- abs(s0 - 0.7 * 7) < 0.01   # v2.16: the wavelength subscript of the y label is 0.7 x the 7 pt axis title
-  check("startup export: all text 6-8 pt Arial (one wavelength subscript at 4.9 pt excepted), no textLength",
+  sub0 <- abs(s0 - 0.7 * 9) < 0.01   # v2.16: the wavelength subscript of the y label is 0.7 x the axis title (v2.33.0: 9 pt)
+  check("startup export: all text 6-10 pt Arial (one wavelength subscript at 6.3 pt), no textLength",
         length(t0) > 5 && all(grepl('font-family: "Arial"', t0)) && sum(sub0) <= 1 &&
-        all((s0 >= 6 - 1e-6 & s0 <= 8 + 1e-6) | sub0) && !any(grepl("textLength", t0)))
+        all((s0 >= 6 - 1e-6 & s0 <= 10 + 1e-6) | sub0) && !any(grepl("textLength", t0)))
 })
 
 # ── Byte-identical default output vs the pre-v2.10 app ──────────────────────

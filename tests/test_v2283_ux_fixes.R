@@ -71,8 +71,8 @@ check("log x axis: the error-bar cap is a share of the log10 range (not minutes 
 check("legend text starter names each sample with colour and marker", grepl("WT (black, filled circles", R$legtxt, fixed = TRUE) && grepl("; M1 (", R$legtxt, fixed = TRUE))
 check("'Place the key on the figure' off hides the analysis legend; the key download still has a key", isTRUE(R$hidden) && isTRUE(R$key_still))
 check("excluded time points are typed in the unit the figure shows (F29): 0.5 h is the 30-min reading", identical(R$excl_file_unit, 30))
-check("journal preset: a 55 mm column gets a panel that fits (55 - 12 mm); 89 mm keeps the 65 mm panel",
-      { pw <- function(w) if (w - env$JOURNAL_AXES_MM < 65) max(30, floor(w - env$JOURNAL_AXES_MM)) else 65; pw(55) == 43 && pw(89) == 65 })
+check("journal preset: a 55 mm column gets a panel that fits (55 - 16 mm at the v2.33.0 text sizes); 89 mm keeps the 65 mm panel",
+      { pw <- function(w) if (w - env$JOURNAL_AXES_MM < 65) max(30, floor(w - env$JOURNAL_AXES_MM)) else 65; pw(55) == 39 && pw(89) == 65 })
 
 cat("\n--- the lab's lysis definitions: onset = first drop; complete = OD below 0.1 ---\n")
 tt <- seq(0, 200, 10); up <- 0.05 * exp(0.04 * tt[tt <= 100])

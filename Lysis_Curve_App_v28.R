@@ -17618,8 +17618,13 @@ server <- function(input, output, session) {
         w <- 0; h <- 0
         for (i in hit) {
           nm <- g$layout$name[i]
-          if (grepl("left|right", nm)) w <- w + grid::convertWidth(g$widths[g$layout$l[i]], "in", valueOnly = TRUE)
-          else                         h <- h + grid::convertHeight(g$heights[g$layout$t[i]], "in", valueOnly = TRUE)
+          # v2.33.0: and the spacing track between the key and the panel (legend.box.spacing; 9 pt at the larger text)
+          gap_w <- function(j) if (j >= 1 && j <= length(g$widths)) { v <- grid::convertWidth(g$widths[j], "in", valueOnly = TRUE); if (is.finite(v) && v < 0.25) v else 0 } else 0
+          gap_h <- function(j) if (j >= 1 && j <= length(g$heights)) { v <- grid::convertHeight(g$heights[j], "in", valueOnly = TRUE); if (is.finite(v) && v < 0.25) v else 0 } else 0
+          if (grepl("right", nm))     w <- w + grid::convertWidth(g$widths[g$layout$l[i]], "in", valueOnly = TRUE) + gap_w(g$layout$l[i] - 1)
+          else if (grepl("left", nm)) w <- w + grid::convertWidth(g$widths[g$layout$l[i]], "in", valueOnly = TRUE) + gap_w(g$layout$l[i] + 1)
+          else if (grepl("bottom", nm)) h <- h + grid::convertHeight(g$heights[g$layout$t[i]], "in", valueOnly = TRUE) + gap_h(g$layout$t[i] - 1)
+          else                        h <- h + grid::convertHeight(g$heights[g$layout$t[i]], "in", valueOnly = TRUE) + gap_h(g$layout$t[i] + 1)
         }
         c(w, h)
       })

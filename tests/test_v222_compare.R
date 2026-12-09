@@ -36,9 +36,9 @@ new_keys <- c("compare_label_a", "compare_label_b", "compare_mode", "compare_ove
               "batch_outputs", "batch_format", "batch_dpi", "batch_size_mode", "batch_width_mm", "batch_height_mm", "night_mode")
 check("the v2.22 compare defaults sit together, in order, in the default list (later versions append after them)",
       identical(nm[match(new_keys[1], nm) + seq_along(new_keys) - 1], new_keys))
-check("journal startup defaults are unchanged (89 x 65 mm, SVG, Arial 6-8 pt, inside-auto legend, Okabe-Ito)",
+check("journal startup defaults are unchanged (89 x 65 mm, SVG, Arial 8 / 9 pt since v2.33.0, inside-auto legend, Okabe-Ito)",
       d$export_units == "mm" && d$export_width == 89 && d$export_height == 65 && d$export_format == "svg" && d$font_family == "Arial" &&
-      d$axis_text_font_size == 6 && d$axis_label_font_size == 7 && d$legend_position == "inside-auto" && d$color_palette == "colorblind" &&
+      d$axis_text_font_size == 8 && d$axis_label_font_size == 9 && d$legend_position == "inside-auto" && d$color_palette == "colorblind" &&
       d$panel_size_mode == "fixed" && d$y_oob == "squish")
 check("neither the journal preset nor the Legacy look carries a v2.22 key",
       !any(new_keys %in% names(env$legacy_preset_settings())) && !any(new_keys %in% names(env$journal_preset_settings(89, 65))))
