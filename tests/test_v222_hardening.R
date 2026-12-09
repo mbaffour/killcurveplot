@@ -787,11 +787,14 @@ testServer(app, {
 # because a same-process old-vs-new diff cannot see device-dependent text measurement). The check runs once with the
 # default device option and once with options(device = "pdf") forced: both must give the same sizes.
 cat("\n--- R2-REG01: figure sizes are measured on an explicit pdf(NULL) device (golden sizes, any options(device)) ---\n")
+# v2.32.0 (publication check), three sizes changed on purpose: heatmap (its colour-bar title at the axis-title size),
+# time_to_threshold (the y axis names the quantity) and lysed_fraction (the demo's rise at 75 min is in the corner the key
+# would take, so the key goes beside the panel)
 GOLD_SIZES <- c(main = "217.94x210.21", metric_summary = "405.51x216.46", growth_rate = "219.69x210.50", normalized = "219.08x210.50",
                 difference = "222.08x210.50", replicate_overlay = "218.24x210.50", landmarks = "288.22x210.50", phases = "303.19x210.50",
-                dose_response = "213.69x210.50", heatmap = "277.92x212.25", metric_explorer = "215.32x210.50", fit_overlay = "218.24x210.50",
-                phenotype_heatmap = "277.48x126.34", od_at_times = "288.22x210.50", time_to_threshold = "210.69x207.98",
-                replicate_facets = "593.72x218.98", lysed_fraction = "216.69x210.50", per_time = "218.24x210.50", auc = "212.32x207.98",
+                dose_response = "213.69x210.50", heatmap = "281.23x212.25", metric_explorer = "215.32x210.50", fit_overlay = "218.24x210.50",
+                phenotype_heatmap = "277.48x126.34", od_at_times = "288.22x210.50", time_to_threshold = "213.08x207.98",
+                replicate_facets = "593.72x218.98", lysed_fraction = "287.67x210.50", per_time = "218.24x210.50", auc = "212.32x207.98",
                 od_rate = "225.08x210.50")
 svg_size <- function(f) { l <- readLines(f, n = 3, warn = FALSE); m <- regmatches(l[2], regexec("width='([0-9.]+)pt' height='([0-9.]+)pt'", l[2]))[[1]]; paste0(m[2], "x", m[3]) }
 startup_sizes <- function() {

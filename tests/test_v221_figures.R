@@ -252,7 +252,8 @@ testServer(app, {
   check("one replicate point per replicate that crosses (6 of 9: the uninfected control never goes down to 0.15)",
         nrow(pts) == sum(is.finite(tt$time)) && sum(is.finite(tt$time)) == 6)
   check("the y values are the crossing times", isTRUE(all.equal(sort(pts$y), sort(tt$time[is.finite(tt$time)]))))
-  check("y label: 'Time to 0.15 (min)'", identical(pt$labels$y, "Time to 0.15 (min)"))
+  check("y label: 'Time to <the y axis quantity> 0.15 (min)' (v2.32.0: it says what crosses the threshold)",
+        grepl("^Time to .+ 0\\.15 \\(min\\)$", paste(deparse(pt$labels$y), collapse = "")) || grepl("Time to.*0\\.15.*min", paste(deparse(pt$labels$y), collapse = "")))
   check("samples that never cross are listed in the note", any(grepl("Never crosses.*Uninfected", attr(pt, "figure_note"))))
   check("the whiskers are the main error measure (SEM)", {
     er <- bt$data[[which(lt == "GeomErrorbar")]]; v <- tt$time[tt$sample == "Phage MOI 10"]

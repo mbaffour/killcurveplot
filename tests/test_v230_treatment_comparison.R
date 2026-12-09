@@ -113,9 +113,9 @@ rpw <- rp[!(rp$variable == "Phage MOI 10" & rp$replicate == "2" & rp$time == max
 check("one well missing its last reading does not shorten every sample's window (the range is per sample)",
       !isTRUE(env$auc_settings_resolved(list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL), rpw, common = TRUE)$active))
 sw <- env$auc_settings_resolved(list(baseline = "none", baseline_value = 0, t_from = NULL, t_to = NULL), rpr)
-check("by default (a sample whose readings stop when it lyses must not cut every AUC): not applied, but a warning names the short sample and both ways out",
+check("by default (a sample whose readings stop when it lyses must not cut every AUC): not applied; a note names the short sample and says each AUC is over its own readings (v2.32.0: a fact, not a warning)",
       !isTRUE(sw$active) && isTRUE(sw$differ) && grepl("Phage MOI 10: 0 to 150", env$auc_span_warning(sw)) && grepl("the others to 180", env$auc_span_warning(sw)) &&
-        grepl("Same time range for every curve", env$auc_span_warning(sw)) && is.na(env$auc_span_warning(sr)) && is.na(env$auc_span_warning(s0)))
+        grepl("each AUC is the area over that sample's own readings", env$auc_span_warning(sw), fixed = TRUE) && is.na(env$auc_span_warning(sr)) && is.na(env$auc_span_warning(s0)))
 rmr <- env$compute_replicate_metric_rows(rpr, ref_sample = "Uninfected")
 rma <- env$apply_auc_settings(rmr, rpr, sr, "Uninfected")
 at <- env$auc_table(rpr, t_from = 0, t_to = 150)$replicates

@@ -108,9 +108,10 @@ testServer(app, {
   check("the fitted curves are drawn on a fine grid (200 points each)", all(table(line_d$group) == 200))
   pts_in <- b$data[[tail(which(lay == "GeomPoint"), 1)]]
   pts_out <- b$data[[head(which(lay == "GeomPoint"), 1)]]
-  check("points after the peak are grey (the demo's lysed phage curves), the others in the sample colours",
-        nrow(pts_out) > 0 && all(pts_out$colour == "grey60") && nrow(pts_in) + nrow(pts_out) == 39 &&
-        !any(pts_in$colour == "grey60"))
+  # v2.32.0: the points outside the fit are faded in their sample's colour (grey read as an uninfected control)
+  check("points after the peak are faded in their sample colours (the demo's lysed phage curves), the others solid",
+        nrow(pts_out) > 0 && !any(pts_out$colour == "grey60") && all(pts_out$alpha == 0.35) && nrow(pts_in) + nrow(pts_out) == 39 &&
+        all(pts_out$colour %in% pts_in$colour) && !any(pts_in$colour == "grey60"))
   check("x axis spans the whole curve (to 180) and the legend / labels follow the main figure",
         max(b$layout$panel_params[[1]]$x.range) >= 180 && identical(p$labels$x, input$x_axis_label))
   # all converged models: the others are thin, dashed
@@ -266,8 +267,9 @@ testServer(app, {
         inherits(p$scales$get_scales("fill"), "ScaleContinuous") &&
         identical(toupper(p$scales$get_scales("fill")$palette(0.5)), "#FFFFFF"))
   lbl <- p$layers[[2]]
-  check("cell text: the raw value (2 significant digits, no text for NA) at 0.8 x the axis-text size", inherits(lbl$geom, "GeomText") &&
-        abs(lbl$aes_params$size - 0.8 * input$axis_text_font_size / ggplot2::.pt) < 1e-9 && nrow(p$data) == nrow(tiles) &&
+  # v2.32.0: never below 6 pt (0.8 x a 6 pt tick label was 4.8 pt)
+  check("cell text: the raw value (2 significant digits, no text for NA) at 0.8 x the axis-text size, at least 6 pt", inherits(lbl$geom, "GeomText") &&
+        abs(lbl$aes_params$size - max(0.8 * input$axis_text_font_size, 6) / ggplot2::.pt) < 1e-9 && nrow(p$data) == nrow(tiles) &&
         !any(p$data$label %in% "NA") && all(is.na(p$data$label) == !is.finite(p$data$raw)) &&
         all(p$data$label[is.finite(p$data$raw)] == formatC(signif(p$data$raw[is.finite(p$data$raw)], 2), format = "g")))
   check("rows follow the sample order (first sample on top); columns are the wrapped metric labels",
