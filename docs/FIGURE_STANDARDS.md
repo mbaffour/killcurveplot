@@ -15,16 +15,16 @@ manuscript without re-editing every figure.
 | Height | 65 mm default (you choose) | Nature caps a figure at 170 mm so the legend fits beneath it. |
 | Panel | 65 × 65 mm fixed (figure ≈ 75 mm wide with the legend inside, up to the column width with it outside) | journals fix the figure width and text size, not the panel; a fixed panel keeps every curve figure the same shape and size |
 | Font | Arial | Nature: "standard fonts such as Arial or Helvetica". Arial ships with macOS and Windows, so an SVG that names it opens identically in Inkscape on both. |
-| Axis titles | 7 pt | Nature: text between 5 and 7 pt; Cell Press: 6–8 pt. |
-| Tick labels, legend | 6 pt | same |
-| Panel label | none by default; 8 pt bold, top-left when you set one (the composer adds a, b, c unless "Add panel letters" is off) | Nature's panel-label style ("a", "b", ...). |
+| Axis titles | 9 pt (v2.33.0; 7 pt before) | readable at print size; within ASM and PLOS (up to 12 pt). Nature asks for 5–7 pt and Cell Press for 6–8 pt: the size header says so when one of those is the chosen journal; set the sizes under Labels & Formatting. |
+| Tick labels, legend | 8 pt (6 pt before) | same |
+| Panel label | none by default; 10 pt bold, top-left when you set one (the composer adds a, b, c unless "Add panel letters" is off) | Nature's panel-label style ("a", "b", ...). |
 | Data lines | 0.75 pt | Nature: lines and strokes between 0.25 and 1 pt. |
 | Axes, border, error bars | 0.5 pt | same |
-| Points | 1.2 (≈1 mm) | legible at 89 mm without hiding error bars |
-| Tick length | 1.2 mm | compact, proportionate to 6 pt labels |
+| Points | 2 (≈2 mm; 1.2 before) | easy to tell apart at print size; caps of error bars a marker would cover reach past it |
+| Tick length | 1.2 mm | compact |
 | Colours | Okabe–Ito (Black, Orange, Sky blue, Bluish green, Yellow, Blue, Vermillion, Reddish purple) | the exact palette Nature's figure guide lists as colour-blind friendly |
 | Legend | inside the panel in the emptiest corner (auto), no box border; outside right when there are more than 4 entries or the emptiest corner still overlaps data | journal panels rarely spend column width on an outside key; the corner with the fewest plotted points keeps the key off the data (top-left for a typical growth/lysis plot) |
-| Spacing base size | 7 pt | margins and gaps scale with the theme's base size; the default 14 pt looks oversized next to 6–7 pt text |
+| Spacing base size | 9 pt | margins and gaps scale with the theme's base size, matched to the text |
 | Y tick labels | 0.01, 0.1, 1 (trailing zeros trimmed) | reads like a published log axis |
 | Error caption on the artwork | off | the measure and *n* go in the **Figure Legend Text** box (and the manuscript legend), not on the panel |
 | Export | SVG, 600 dpi for rasters | SVG for Inkscape; 600 dpi line art for TIFF submissions (ASM: 300–600 dpi) |

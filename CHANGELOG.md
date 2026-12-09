@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.33.0 — 2026-12-09
+
+**Larger text and markers by default.**
+- The journal style (the startup look and *Apply journal preset*) now uses 9 pt axis titles, 8 pt tick labels, legend
+  and labels, a 10 pt title and panel letter, and markers of size 2 (were 7 / 6 / 8 / 8 pt and 1.2). The panel stays
+  65 × 65 mm; a single figure with the key inside is about 81 mm wide and still fits a single column.
+- The size header counts 5-12 pt as journal-standard (ASM, PLOS) and says when the chosen journal asks for smaller
+  text (Nature 5-7 pt, Cell Press 6-8 pt): set the sizes under Labels & Formatting for those journals.
+- The key's corner is judged for the larger key: its size follows the legend text and key size, a line that runs
+  through the corner for 4 % of the x range or more holds it (so a falling curve no longer passes behind the key), and
+  the main figure's corners are measured against the axis as drawn. On the demo the growth-rate, normalized and
+  fitted-growth figures now put their key beside the panel.
+- Per-time figure: the end labels get room for their length at the larger size (they ran past the panel).
+- A saved project or settings file keeps the sizes it was saved with. To enlarge one, set the text sizes under Labels &
+  Formatting and "Point Size" under Line & Point Settings > Point Options (*Apply journal preset* also takes them, but it resets the
+  palette, legend and export size too).
+
 ## v2.32.0 — 2026-12-08
 
 **Publication check of every figure, and a guide to which test to use.**

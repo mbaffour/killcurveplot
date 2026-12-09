@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.32.0"
+APP_VERSION <- "2.33.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3014,6 +3014,24 @@ densify_xy <- function(x, y, g, k = 8) {
   })
   do.call(rbind, c(parts, list(make.row.names = FALSE)))
 }
+# v2.33.0: each line sampled at n + 1 evenly spaced x values across the x range (y interpolated as given), so how much
+# of a line lies in a corner is measured by its length along x, not by how densely it was read (a 200-point fitted curve
+# and a 13-point mean curve count alike)
+uniform_x_samples <- function(x, y, g, n = 200, xrange = NULL) {
+  ok <- is.finite(x) & is.finite(y)
+  if (!any(ok)) return(data.frame(x = numeric(0), y = numeric(0)))
+  xr <- if (length(xrange) == 2L && all(is.finite(xrange)) && diff(range(xrange)) > 0) range(xrange) else range(x[ok])
+  xg <- seq(xr[1], xr[2], length.out = n + 1)
+  parts <- lapply(split(which(ok), g[ok], drop = TRUE), function(ix) {
+    if (length(unique(x[ix])) < 2) return(NULL)
+    xo <- xg[xg >= min(x[ix]) & xg <= max(x[ix])]
+    if (!length(xo)) return(NULL)
+    a <- stats::approx(x[ix], y[ix], xout = xo, ties = mean)
+    data.frame(x = a$x, y = a$y) })
+  parts <- Filter(Negate(is.null), parts)
+  if (!length(parts)) return(data.frame(x = numeric(0), y = numeric(0)))
+  do.call(rbind, c(parts, list(make.row.names = FALSE)))
+}
 # Points per corner (named, in tie-break order); all zero for no finite points.
 # v2.27.2: yrange = the y axis limits (data units); the box is then placed against the axis, not the data's own range
 # (a log axis from 0.01 to 10 with curves at 0.2 to 3 has an empty bottom the data range cannot see)
@@ -3073,32 +3091,35 @@ facet_inside_corner <- function(x, y, series, panel, levels, ncol = NULL, log_y 
 # Corner box a legend occupies, as fractions of the panel (x, y): about 9 % of
 # the height per entry, and 22 % + 1.7 % per label character of the width
 # (measured on 89 x 60 mm journal panels at 6 pt).
-inside_legend_box <- function(n_entries, label_chars = 12)
-  c(min(0.7, 0.22 + 0.017 * label_chars), min(0.9, 0.09 * n_entries + 0.02))
+# v2.33.0: the text part of the width scales with the legend text (font_pt; 1.7 % per character is for 6 pt), and the
+# height grows once a row is taller than 5 mm (key_mm, or the text); measured on 65 mm panels at 6 and 8 pt
+inside_legend_box <- function(n_entries, label_chars = 12, font_pt = 6, key_mm = 4)
+  c(min(0.7, 0.22 + 0.017 * label_chars * max(font_pt, 1) / 6),
+    min(0.9, (0.09 * n_entries + 0.02) * max(1, max(key_mm, font_pt * 0.6) / 5)))
 
 # Everything a journal preset pushes into the UI. Each is an ordinary input
 # afterwards, so Save Settings captures it and the user can still adjust it.
 # Text 6-8 pt (Nature: 5-7 pt max, Cell: 6-8 pt), data lines 0.75 pt, axes and
 # error bars 0.5 pt (Nature: 0.25-1 pt), Okabe-Ito palette (Nature's own
 # recommendation), legend inside the panel, SVG for Inkscape, 600 dpi rasters.
-JOURNAL_AXES_MM <- 12   # v2.28.3: the width the axes, tick labels and title take beside a journal-standard panel (77 - 65 mm)
+JOURNAL_AXES_MM <- 16   # v2.28.3: the width the axes, tick labels and title take beside a journal-standard panel (v2.33.0: 81 - 65 mm at 8 / 9 pt; was 12 at 6 / 7 pt)
 journal_preset_settings <- function(width_mm, height_mm, panel_label = "", x_range = NULL) {
   s <- list(
     export_units = "mm", export_width = width_mm, export_height = height_mm,
     export_format = "svg", export_dpi = 600,
     preview_mode = "wysiwyg", preview_zoom = 2,
     font_family = "Arial",
-    title_font_size = 8, axis_label_font_size = 7, axis_text_font_size = 6,
-    legend_font_size = 6, label_font_size = 6,
+    title_font_size = 10, axis_label_font_size = 9, axis_text_font_size = 8,   # v2.33.0: larger (was 8 / 7 / 6 pt); within the
+    legend_font_size = 8, label_font_size = 8,                                 # 6-12 pt journals ask for (ASM 6-12, Cell 6-8)
     bold_title = FALSE, italic_axis_labels = FALSE,
     line_thickness = 0.35,        # 0.75 pt data lines
-    shape_size = 1.2, point_stroke = 0.25,
+    shape_size = 2, point_stroke = 0.4,   # v2.33.0: larger markers (was 1.2 / 0.25)
     error_bar_thickness = 0.25,   # ~0.5 pt error bars
     axis_line_pt = 0.5, tick_length_mm = 1.2,
-    theme_base_pt = 7, y_tick_label_style = "trim",
-    legend_position = "inside-auto", legend_box_border = FALSE, legend_key_mm = 4,
+    theme_base_pt = 9, y_tick_label_style = "trim",   # v2.33.0: was 7
+    legend_position = "inside-auto", legend_box_border = FALSE, legend_key_mm = 5,   # v2.33.0: was 4 (room for the larger markers)
     legend_order = "selected",   # control first, as listed in the file; same order in every panel
-    panel_label = panel_label, panel_label_size = 8,
+    panel_label = panel_label, panel_label_size = 10,   # v2.33.0: was 8
     color_palette = "colorblind",
     show_major_gridlines = FALSE, show_minor_gridlines = FALSE,
     show_error_caption = FALSE,   # the Figure Legend Text box carries measure + n instead
@@ -16167,15 +16188,26 @@ server <- function(input, output, session) {
     if (identical(leg_pos, "inside-auto")) {
       # emptiest corner of the plotted data; too many entries, or a corner that
       # still holds data -> outside right
+      ug <- NULL
       if (!is.null(xy) && !is.null(xy$g)) {      # count along the lines, not just at the data points
         yy <- if (log_y) log10(ifelse(xy$y > 0, xy$y, NA_real_)) else xy$y
         dd <- densify_xy(xy$x, yy, xy$g, k = 8)
+        ug <- uniform_x_samples(xy$x, yy, xy$g, n = 200, xrange = xrange)   # v2.33.0: the lines by length along x
+        ug$y <- if (log_y) 10^ug$y else ug$y
         xy <- list(x = dd$x, y = if (log_y) 10^dd$y else dd$y, per_point = 8)
       }
       cnt <- if (is.null(xy)) c("top-left" = 0L)
-             else legend_corner_counts(xy$x, xy$y, log_y, box = inside_legend_box(n_entries, label_chars), yrange = if (isTRUE(force_inside)) yrange,
+             else legend_corner_counts(xy$x, xy$y, log_y, box = inside_legend_box(n_entries, label_chars, font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)), yrange = yrange,   # v2.33.0: the axis as drawn, whenever it is known
                                        xrange = xrange)   # v2.29.0 (review A4): the corners of the panel as drawn (a typed x range), not of the data's own time range
       if (!is.null(xy$per_point)) cnt <- cnt / xy$per_point   # interpolated points -> data-point equivalents
+      # v2.33.0: a line that runs through the key's corner for 4 % of the x range or more holds that corner, however few
+      # data points lie there: the key would hide it (a falling curve passing behind the key)
+      if (!is.null(ug) && nrow(ug)) {
+        run <- legend_corner_counts(ug$x, ug$y, log_y, box = inside_legend_box(n_entries, label_chars, font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)),
+                                    yrange = yrange, xrange = xrange)
+        hit <- run[names(cnt)] >= 8
+        cnt[hit] <- pmax(cnt[hit], INSIDE_LEGEND_MAX_POINTS)
+      }
       if (if (isTRUE(force_inside)) n_entries > PANEL_INSIDE_MAX_ENTRIES else (n_entries > INSIDE_LEGEND_MAX_ENTRIES || min(cnt) >= INSIDE_LEGEND_MAX_POINTS)) {
         layers <- c(layers, list(theme(legend.position = "right")))
       } else {
@@ -17202,7 +17234,7 @@ server <- function(input, output, session) {
         corner <- if (n_vars > PANEL_INSIDE_MAX_ENTRIES) NULL else tryCatch(
           facet_inside_corner(plot_data$time, plot_data$mean_value, plot_data$variable, plot_data$group, grp_map$levels, ncol = fnc_f,
                               log_y = identical(sel1("y_scale_type"), "log"),
-                              box = inside_legend_box(n_vars, max(nchar(unname(leg_labels)), 1)),
+                              box = inside_legend_box(n_vars, max(nchar(unname(leg_labels)), 1), font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)),
                               # v2.29.0 (review A6): panels that share one y axis are measured against it (the range of all the
                               # data when none is typed), not each against its own points
                               yrange = y_lims %||% (if ((input$facet_scales %||% "fixed") %in% c("fixed", "free_x")) {
@@ -17753,8 +17785,13 @@ server <- function(input, output, session) {
     } else
     txt  <- sprintf("Export: %s \u00b7 %s \u00b7 %s %s / %s pt \u00b7 lines %s / %s pt \u00b7 %s",
                     size_txt, jname, fnt, g(al), g(at), g(dl), g(xl), toupper(sel1("export_format", "svg")))
-    standard <- (fx || identical(u, "mm")) && al <= 8 && al >= 5 && at <= 8 && at >= 5 &&
+    # v2.33.0: text of 5-12 pt counts as journal-standard (ASM and PLOS allow up to 12 pt); a journal with a lower cap
+    # (Nature 5-7 pt, Cell Press 6-8 pt) is named in the header when the text is larger than it asks for
+    standard <- (fx || identical(u, "mm")) && al <= 12 && al >= 5 && at <= 12 && at >= 5 &&
       fnt %in% c("Arial", "Helvetica", "sans") && dl <= 1.5
+    cap <- c(nature = 7, cell = 8)[sel1("journal_family", "nature")]
+    if (length(cap) == 1L && is.finite(cap) && max(al, at) > cap)
+      txt <- paste0(txt, sprintf(" \u00b7 %s asks for text of %s pt or less (Labels & Formatting)", c(nature = "Nature", cell = "Cell Press")[sel1("journal_family", "nature")], cap))
     comp <- NULL
     if (identical(input$main_tabs, "Compose figure") && has_patchwork) {
       i <- tryCatch(compose_info(), error = function(e) NULL)
@@ -19246,7 +19283,7 @@ server <- function(input, output, session) {
         # still stops at 1.
         y_top <- 1
         if (isTRUE(panel_ctx$inside) && identical(sel1("legend_position", "inside-auto"), "inside-auto")) {
-          bx <- inside_legend_box(length(samps), max(nchar(unname(labs_v)), 1))
+          bx <- inside_legend_box(length(samps), max(nchar(unname(labs_v)), 1), font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4))
           dd <- densify_xy(stp$time, stp$fraction, stp$variable, k = 8)
           if (min(legend_corner_counts(dd$x, dd$y, FALSE, box = bx) / 8) >= INSIDE_LEGEND_MAX_POINTS) y_top <- 1 / (1 - bx[2])
         }
@@ -19300,11 +19337,15 @@ server <- function(input, output, session) {
         g <- g + geom_line(linewidth = lw) + geom_point(size = ptsz * 0.7)
         if (!is.null(st) && nrow(st))
           g <- g + geom_text(data = st, aes(x = time, y = y, label = stars, color = variable), vjust = 0.45, size = max(ptsz * 1.5, (nin("axis_text_font_size", 8)) / ggplot2::.pt), fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
+        # v2.33.0: room on the right for the longest end label at its size (it ran past the panel at 8 pt)
+        lab_mm <- max(nchar(lab$name)) * nin("legend_font_size", 14) * 0.18 + 1
+        pan_mm <- nin("panel_width_mm", 65); if (!is.finite(pan_mm) || pan_mm <= lab_mm + 10) pan_mm <- 65
+        r_exp <- max(0.32, 1.02 * lab_mm / (pan_mm - lab_mm))
         g <- g + ggrepel::geom_text_repel(data = lab, aes(x = time, y = mean_value, label = name, color = variable), hjust = 0, direction = "y", min.segment.length = Inf,
                                           box.padding = 0.25, point.padding = 0, seed = 1, show.legend = FALSE, inherit.aes = FALSE,
                                           size = (nin("legend_font_size", 14)) / ggplot2::.pt) +
           base_scales_nf + marker_scales(samps, aes_v, labs_m) +
-          scale_x_continuous(expand = expansion(mult = c(0.02, 0.32))) +
+          scale_x_continuous(expand = expansion(mult = c(0.02, r_exp))) +
           labs(x = input$x_axis_label, y = axis_y_label(y_axis_label_now()))
         if (logy) g + scale_y_log10(labels = y_tick_labels(), oob = y_oob_fn()) else g + scale_y_continuous(expand = expansion(mult = c(0.04, 0.12)))
       },
@@ -19425,7 +19466,7 @@ server <- function(input, output, session) {
           mm <- kc_with_measure_device(c(grid::convertWidth(sum(gb$widths), "mm", valueOnly = TRUE), grid::convertHeight(sum(gb$heights), "mm", valueOnly = TRUE)))
           bx <- mm / panel_dims_mm("main") + 0.03      # 2 % from the corner, 1 % clear of the bars
           if (length(bx) == 2L && all(is.finite(bx)) && all(bx > 0.03)) pmin(bx, 0.95) else stop("not measured")
-        }, error = function(e) inside_legend_box(od_key$n, max(nchar(unname(labs_v)), 1)))
+        }, error = function(e) inside_legend_box(od_key$n, max(nchar(unname(labs_v)), 1), font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)))
         cnt <- tryCatch(legend_corner_counts(od_key$x, od_key$y, od_key$log_y, box = box, yrange = yr, xrange = xr), error = function(e) NULL)
         if (!is.null(cnt) && min(cnt) == 0) { p <- p + inside_legend_theme(names(cnt)[which.min(cnt)]); key_inside_panel <- TRUE }
       } else key_inside_panel <- TRUE
@@ -22690,7 +22731,7 @@ server <- function(input, output, session) {
           corner <- if (length(used) > PANEL_INSIDE_MAX_ENTRIES) NULL else tryCatch(
             facet_inside_corner(pd$time, pd$mean_value, pd$variable, pd$dataset, levels(pd$dataset), ncol = nlevels(pd$dataset),
                                 log_y = identical(sel1("y_scale_type"), "log"),
-                                box = inside_legend_box(length(used), max(nchar(unname(aes_f$leg_labels)), 1)),
+                                box = inside_legend_box(length(used), max(nchar(unname(aes_f$leg_labels)), 1), font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)),
                                 yrange = tryCatch({ l <- p$scales$get_scales("y")$limits   # the axis as drawn (transformed units on a log axis)
                                                     if (is.numeric(l) && length(l) == 2L && all(is.finite(l))) (if (identical(sel1("y_scale_type"), "log")) 10^l else l) else NULL },
                                                   error = function(e) NULL)),
