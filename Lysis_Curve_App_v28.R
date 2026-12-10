@@ -18172,7 +18172,8 @@ server <- function(input, output, session) {
     if (is.null(sv)) return(p(class = "kc-qe-note", "Figure too large for on-canvas editing; untick 'Edit labels on the figure' to see the preview."))
     p0 <- tryCatch(generate_analysis_plot(ty), error = function(e) NULL)
     cd <- if (inherits(p0, "ggplot") && !is_placeholder_plot(p0)) tryCatch(afig_click_data(ty, p0), error = function(e) NULL) else NULL
-    pll <- if (!is.null(cd) && isTRUE(cd$legend) && !isTRUE(cd$faceted))
+    # the key can be dragged when it lists the samples (not a colour bar) and the figure is one panel
+    pll <- if (!is.null(cd) && isTRUE(cd$legend) && !isTRUE(cd$faceted) && !(ty %in% c("heatmap", "phenotype_heatmap")))
       list(panels = list(list(name = ty, pos = { lp <- afig_text(afig_cfg_get(ty)$legend); if (nzchar(lp)) lp else sel1("legend_position", "right") })))
     tagList(HTML(sv),
             if (!is.null(cd)) tags$script(type = "application/json", id = "kc_afig_data", HTML(as.character(jsonlite::toJSON(cd, auto_unbox = TRUE)))),
@@ -19773,10 +19774,12 @@ server <- function(input, output, session) {
       stop("Unknown analysis figure type"))
     # v2.34.0: the figure's own axis ranges (a blank bound keeps the figure's own; an impossible range, or a bound <= 0 on a
     # log axis, is ignored). Both bounds of an axis set = the range the inside-auto key judges its corners against.
+    af_is_log <- function(a) { sc <- tryCatch(p$scales$get_scales(a), error = function(e) NULL); if (is.null(sc)) return(FALSE)
+                               tr <- tryCatch(sc$get_transformation(), error = function(e) sc$trans); !is.null(tr) && grepl("log", tr$name %||% "") }
     af_lim <- function(a) {
       l <- c(af_n(paste0(a, "min")), af_n(paste0(a, "max")))
+      if ((identical(a, "y") && isTRUE(leg_log_y)) || af_is_log(a)) l[is.finite(l) & l <= 0] <- NA_real_   # a log axis cannot reach 0
       if (all(is.finite(l)) && l[1] >= l[2]) l <- c(NA_real_, NA_real_)
-      if (identical(a, "y") && isTRUE(leg_log_y)) l[is.finite(l) & l <= 0] <- NA_real_
       l
     }
     af_xl <- af_lim("x"); af_yl <- af_lim("y")

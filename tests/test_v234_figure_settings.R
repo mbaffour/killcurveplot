@@ -78,6 +78,10 @@ suppressWarnings(testServer(app, {
   doc <- settings_json_list()
   r$saved <- doc$figure_settings
   r$no_boxes_saved <- !any(startsWith(names(doc$global_settings %||% list()), "afig_"))
+  # a bound of 0 on a log axis is left automatic (it cannot be drawn) and the figure still builds
+  S(explorer_logx = TRUE, afig_metric_explorer__xmin = 0, afig_metric_explorer__xmax = 500)
+  r$logx_ok <- tryCatch({ b <- ggplot2::ggplot_build(generate_analysis_plot("metric_explorer")); all(is.finite(b$layout$panel_params[[1]]$x.range)) }, error = function(e) FALSE)
+  S(explorer_logx = FALSE)
   # the legend-key rule: the downloadable key follows the figure's own legend title
   S(afig_growth_rate__legend_title = "Infection")
   priv$.input$set("analysis_type", "growth_rate")
@@ -121,6 +125,7 @@ check("saved: the document holds figure_settings for the AUC and growth rate fig
 check("the boxes themselves are not saved as global settings", isTRUE(r$no_boxes_saved))
 check("fit size mode: the figure's own 120 x 90 mm", isTRUE(all.equal(as.numeric(r$fit_size), c(120, 90), tolerance = 1e-3)) && all(abs(r$fit_svg - c(120, 90)) < 0.2))
 check("the composed figure draws the AUC panel with its own title", isTRUE(r$comp_has_title))
+check("a bound of 0 on a log x axis is ignored and the figure still draws", isTRUE(r$logx_ok))
 check("legend-key rule: the figure and its downloaded key both carry the figure's own legend title", isTRUE(r$fig_has_title) && isTRUE(r$key_has_title))
 check("Reset this figure clears its store", length(r$after_reset) == 0L)
 
