@@ -62,8 +62,8 @@ When the app opens, the figure area is empty and says how to begin:
 ### Try the demo first
 
 Click **Load Demo Data** (left column, under *Transform*). The menu beside it picks a demo: *Lysis curve (3 samples)*
-is the one used throughout this guide. The figure appears at once, already in the journal standard (Nature single
-column, Arial, 6 to 7 pt text):
+is the one used throughout this guide. The figure appears at once, already in the journal standard (ASM single
+column since v2.33.0, Arial, 8 to 9 pt text; the screenshots show the earlier Nature style at 6 to 7 pt):
 
 ![The demo data loaded: the figure, the size bar above it and the Quick edit strip below it](tutorial/02_demo_loaded.jpg)
 

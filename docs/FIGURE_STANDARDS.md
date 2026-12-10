@@ -1,7 +1,7 @@
 # Journal figure standards and the Inkscape workflow
 
 This document is the reference behind the journal standard the app now starts
-in (v2.14; before that it was the opt-in **Journal Figure Preset** of v2.10,
+in (v2.33.0: ASM single column, 84 mm, with 9 / 8 pt text and size-2 markers; Nature 89 mm and 7 / 6 pt before; v2.14; before that it was the opt-in **Journal Figure Preset** of v2.10,
 which still switches journal and width and whose **Legacy look** button
 restores the old defaults). It records where each number comes from, what the preset
 sets, and how to take the exported file through Inkscape into a thesis or a
@@ -15,7 +15,7 @@ manuscript without re-editing every figure.
 | Height | 65 mm default (you choose) | Nature caps a figure at 170 mm so the legend fits beneath it. |
 | Panel | 65 × 65 mm fixed (figure ≈ 75 mm wide with the legend inside, up to the column width with it outside) | journals fix the figure width and text size, not the panel; a fixed panel keeps every curve figure the same shape and size |
 | Font | Arial | Nature: "standard fonts such as Arial or Helvetica". Arial ships with macOS and Windows, so an SVG that names it opens identically in Inkscape on both. |
-| Axis titles | 9 pt (v2.33.0; 7 pt before) | readable at print size; within ASM and PLOS (up to 12 pt). Nature asks for 5–7 pt and Cell Press for 6–8 pt: the size header says so when one of those is the chosen journal; set the sizes under Labels & Formatting. |
+| Axis titles | 9 pt (v2.33.0; 7 pt before) | readable at print size; ASM asks for no type smaller than 6 pt at final size, PLOS for 8–12 pt. Nature asks for 5–7 pt and Cell Press for 6–8 pt: the size header says so when one of those is the chosen journal; set the sizes under Labels & Formatting. |
 | Tick labels, legend | 8 pt (6 pt before) | same |
 | Panel label | none by default; 10 pt bold, top-left when you set one (the composer adds a, b, c unless "Add panel letters" is off) | Nature's panel-label style ("a", "b", ...). |
 | Data lines | 0.75 pt | Nature: lines and strokes between 0.25 and 1 pt. |

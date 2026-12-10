@@ -106,7 +106,7 @@
 #
 # v2.14.0 -- Journal standard by default (a deliberate change of default output):
 #   STARTUP STATE     -- APP_DEFAULTS = journal_preset_settings(89, 65, "a"): Nature single
-#                        column, Arial 6-8 pt, SVG, true-size preview. The pre-v2.14 look is
+#                        column, Arial 6-8 pt (v2.33.0: ASM single column, 84 mm, Arial 8-10 pt), SVG, true-size preview. The pre-v2.14 look is
 #                        legacy_preset_settings() (button "Legacy look"); the byte-identical
 #                        test against v2.9 applies it. Widgets start from APP_DEFAULTS.
 #   TRUE-SIZE PREVIEW -- zoom fits the main panel (input$main_panel_width, rounded down to
@@ -2959,7 +2959,7 @@ PANEL_GUTTER_MM <- 5   # gap assumed between two side-by-side panels
 
 journal_width_mm <- function(family, columns, custom_mm = 89) {
   one <- function(x, d) if (is.atomic(x) && length(x) >= 1L && !is.na(x[1])) as.character(x[1]) else d     # round 3: one string, whatever was sent
-  family <- one(family, "nature")
+  family <- one(family, "asm")
   jp     <- if (family %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[family]] else NULL
   if (is.null(jp) || identical(family, "custom")) return(custom_mm)
   switch(one(columns, "single"),
@@ -3953,7 +3953,7 @@ LEGACY_BASE <- list(
   error_bar_color = "sample", show_replicate_points = FALSE, error_log_floor = TRUE,
   error_cap_relative = FALSE,
   legend_order = "alpha",
-  journal_family = "nature", journal_columns = "single", journal_custom_width_mm = 89,
+  journal_family = "asm", journal_columns = "single", journal_custom_width_mm = 84,   # v2.33.0: ASM by default (was Nature, 89 mm)
   journal_height_mm = 65, journal_panel_label = "",
   nb_exp_id = "", nb_experimenter = "", nb_project = "", nb_institution = "",
   nb_exp_type = "Phage Infection", nb_host_strain = "", nb_phage_plasmid = "",
@@ -3986,7 +3986,8 @@ LEGACY_BASE <- list(
   s22_metrics = c("lysis_time", "od_drop", "mu_max", "auc"), s22_qq_metric = "lysis_time",
   posthoc_method = "holm_welch",
   tc_adjust = "sidak", tc_repeated = TRUE,
-  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "dot",
+  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "bar",   # v2.33.0: bars by default (was the dot plot)
+ 
   outlier_method = "grubbs", onesample_text = "",
   explorer_stats = "none", explorer_line = FALSE, explorer_band = "confidence",
   fit_ci_method = "profile", fit_weights_scheme = "none", fit_bands_on = FALSE, fit_bands_type = "confidence",
@@ -4035,7 +4036,7 @@ n4_preset_settings <- function()
                   error_log_floor = FALSE, error_cap_relative = FALSE, error_bar_color = "sample", error_display_mode = "bars",
                   error_bar_width = 1, error_bar_thickness = 0.8,
                   font_family = "sans", color_palette = "custom", x_tick_interval = 30))
-APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(89, 65)),   # v2.16: no panel letter unless the user sets one
+APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(84, 65)),   # v2.16: no panel letter unless the user sets one; v2.33.0: ASM single column (84 mm; was Nature 89 mm)
                   list(legend_inside_x = 0.98, legend_inside_y = 0.98),        # v2.23.4: appended at the end (the dragged legend, top-right)
                   list(figure_labels = ""),                                     # v2.25.0: extra labels on the figure, one per line
                   list(facet_letters = "none", facet_size_mode = "each", facet_legends = "each", facet_n_panels = 2),   # v2.26.0: panel letters, panel size, legends (Panels section); v2.27.2: each panel full size with its own legend inside
@@ -7629,7 +7630,7 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
     }
   } else if (style == "box") {
     g <- g + geom_boxplot(aes(color = sample, fill = sample), width = 0.6, alpha = 0.25, outlier.shape = 1,
-                          outlier.size = ptsz * 0.6, linewidth = pt2lw(0.5))
+                          outlier.size = ptsz, linewidth = pt2lw(0.5))
   } else {
     g <- g +
       geom_violin(aes(color = sample, fill = sample), trim = FALSE, scale = "width", width = 0.8, alpha = 0.3,
@@ -7638,9 +7639,9 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
                     width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path")
   }
   g <- g + if (is.null(pt_col))
-    geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz * 0.6, stroke = pt2lw(0.5), position = jit)
+    geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)   # v2.33.0: replicate circles at the default point size (were 0.6 x)
   else
-    geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz * 0.6, stroke = pt2lw(0.5), position = jit)
+    geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)
   if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)))   # v2.22: markup in a facet title
   g + scale_color_manual(values = cols_by_label, guide = if (style == "bar") "none" else kg, name = NULL) +     # (bars map fill only, dots colour only:
     scale_fill_manual(values = cols_by_label, guide = if (style == "dot") "none" else kg, name = NULL) +        #  a key only for the scale that has data)
@@ -12024,14 +12025,14 @@ ui <- fluidPage(lang = "en",
                    div(class = "panel-section",
                        h4("Target Journal & Width", class = "panel-title"),
                        p(style = "font-size:.8em;color:#777;margin-top:-4px;",
-                         "Sets the export size to a real column width, text to Arial 6-8 pt, lines to ",
+                         "Sets the export size to a real column width, text to Arial 8-10 pt, lines to ",
                          "0.5-0.75 pt, the Okabe-Ito colour-blind-safe palette, and the legend inside the ",
                          "panel. Everything it sets stays an ordinary control you can adjust. ",
                          "Export as SVG, edit in Inkscape, never rescale. See docs/FIGURE_STANDARDS.md."),
                        selectInput("journal_family", "Journal:",
                                    choices  = setNames(names(JOURNAL_PRESETS),
                                                        vapply(JOURNAL_PRESETS, `[[`, "", "label")),
-                                   selected = "nature"),
+                                   selected = APP_DEFAULTS$journal_family),
                        selectInput("journal_columns", "Width:",
                                    choices  = c("Single column"                               = "single",
                                                 "1.5 columns"                                 = "onehalf",
@@ -12039,7 +12040,7 @@ ui <- fluidPage(lang = "en",
                                                 "Half of a double column (one panel of two)" = "half_double"),
                                    selected = "single"),
                        conditionalPanel(condition = "input.journal_family == 'custom'",
-                                        numericInput("journal_custom_width_mm", "Width (mm):", 89, 20, 300, 1)),
+                                        numericInput("journal_custom_width_mm", "Width (mm):", APP_DEFAULTS$journal_custom_width_mm, 20, 300, 1)),
                        numericInput("journal_height_mm", "Height (mm):", 65, 20, 250, 1),
                        textInput("journal_panel_label", "Panel label (optional):", "", placeholder = "a"),
                        uiOutput("journal_preset_summary"),
@@ -12064,7 +12065,7 @@ ui <- fluidPage(lang = "en",
                          "Band style: thin lines, no points, a shaded band, L-shaped axes. Presentation slide: 10 x 7.5 in PNG, large text, thick lines. ",
                          "PDF vector: 7 x 5 in PDF with embedded fonts. Like the presets above they only set ordinary controls."),
                        p(style = "font-size:.78em;color:#777;margin-top:4px;",
-                         "The app starts in the journal standard (Nature single column, 89 x 65 mm). ",
+                         "The app starts in the journal standard (ASM single column, 84 mm wide, a 65 x 65 mm panel; v2.33.0). ",
                          "Legacy look restores the pre-v2.14 start: 10 x 8 in, 20 pt text, PDF, pixel canvas."),
                        p(style = "font-size:.78em;color:#777;margin-top:6px;",
                          "Use Save Settings afterwards to keep the result as a reusable style file.")
@@ -13591,7 +13592,7 @@ server <- function(input, output, session) {
     intersect(v, as.character(valid))
   }
   palette_in <- function() { p <- sel1("color_palette"); if (is.null(p) || !(p %in% SELECT_INPUT_CHOICES$color_palette)) "custom" else p }
-  jfam <- function() { f <- sel1("journal_family"); if (is.null(f) || !(f %in% names(JOURNAL_PRESETS))) "nature" else f }
+  jfam <- function() { f <- sel1("journal_family"); if (is.null(f) || !(f %in% names(JOURNAL_PRESETS))) "asm" else f }
   # Round 3: the selection read from the sample box: only samples of the loaded file count (a stale or scripted selection with
   # unknown names must not run a render, a colour observer and a style card per name). NULL when nothing valid is selected.
   sel_samples <- function() {
@@ -16465,7 +16466,7 @@ server <- function(input, output, session) {
     pd <- if (identical(fsm, "each")) d else if (identical(fsm, "share")) pmax(10, d / c(nc, nr)) else d
     items <- lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2]))
     if (startsWith(fsm, "fit_")) {
-      fam <- sel1("journal_family", "nature")
+      fam <- sel1("journal_family", "asm")
       tw <- journal_width_mm(fam, sub("^fit_", "", fsm), input$journal_custom_width_mm %||% 89)
       if (!is.numeric(tw) || !is.finite(tw)) tw <- journal_width_mm(fam, "double", input$journal_custom_width_mm %||% 89)
       mh <- if (fam %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[fam]]$max_h else NA
@@ -17246,7 +17247,7 @@ server <- function(input, output, session) {
       fsm <- sel1("facet_size_mode", "share")
       if (fsm %in% c("each", "fit_single", "fit_onehalf", "fit_double")) attr(p, "kc_panel_each") <- TRUE   # v2.26.0: read by fixed_panel_grob
       if (startsWith(fsm, "fit_")) {                       # v2.26.0: the whole figure as wide as a journal column (fixed_figure sizes the panels)
-        fam <- sel1("journal_family", "nature"); col <- sub("^fit_", "", fsm)
+        fam <- sel1("journal_family", "asm"); col <- sub("^fit_", "", fsm)
         tw <- journal_width_mm(fam, col, input$journal_custom_width_mm %||% 89)
         if (!is.numeric(tw) || !is.finite(tw)) tw <- journal_width_mm(fam, "double", input$journal_custom_width_mm %||% 89)
         mh <- if (fam %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[fam]]$max_h else NA
@@ -17790,13 +17791,13 @@ server <- function(input, output, session) {
     } else
     txt  <- sprintf("Export: %s \u00b7 %s \u00b7 %s %s / %s pt \u00b7 lines %s / %s pt \u00b7 %s",
                     size_txt, jname, fnt, g(al), g(at), g(dl), g(xl), toupper(sel1("export_format", "svg")))
-    # v2.33.0: text of 5-12 pt counts as journal-standard (ASM and PLOS allow up to 12 pt); a journal with a lower cap
+    # v2.33.0: text of 5-12 pt counts as journal-standard (ASM: at least 6 pt at final size; PLOS: 8-12 pt); a journal with a lower cap
     # (Nature 5-7 pt, Cell Press 6-8 pt) is named in the header when the text is larger than it asks for
     standard <- (fx || identical(u, "mm")) && al <= 12 && al >= 5 && at <= 12 && at >= 5 &&
       fnt %in% c("Arial", "Helvetica", "sans") && dl <= 1.5
-    cap <- c(nature = 7, cell = 8)[sel1("journal_family", "nature")]
+    cap <- c(nature = 7, cell = 8)[sel1("journal_family", "asm")]
     if (length(cap) == 1L && is.finite(cap) && max(al, at) > cap)
-      txt <- paste0(txt, sprintf(" \u00b7 %s asks for text of %s pt or less (Labels & Formatting)", c(nature = "Nature", cell = "Cell Press")[sel1("journal_family", "nature")], cap))
+      txt <- paste0(txt, sprintf(" \u00b7 %s asks for text of %s pt or less (Labels & Formatting)", c(nature = "Nature", cell = "Cell Press")[sel1("journal_family", "asm")], cap))
     comp <- NULL
     if (identical(input$main_tabs, "Compose figure") && has_patchwork) {
       i <- tryCatch(compose_info(), error = function(e) NULL)
@@ -18536,7 +18537,7 @@ server <- function(input, output, session) {
         g <- g +
           geom_crossbar(data = summ, aes(x = sample, y = mean, ymin = mean, ymax = mean, color = sample),
                         width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path") +
-          geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz * 0.6,
+          geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz,
                      stroke = pt2lw(0.5), position = position_jitter(width = 0.12, height = 0, seed = 1)) +
           facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric))) +
           scale_color_manual(values = setNames(unname(cols), unname(labs_v[names(cols)])), guide = if (axis_key) "legend" else "none", name = NULL) +
@@ -18695,7 +18696,7 @@ server <- function(input, output, session) {
         ggplot(nd, aes(x = time, y = ratio, color = variable, linetype = variable,
                        shape = variable, fill = variable, group = variable)) +
           geom_hline(yintercept = 1, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed") +
-          geom_line(linewidth = lw) + geom_point(size = ptsz * 0.7) +
+          geom_line(linewidth = lw) + geom_point(size = ptsz) +
           base_scales_nf + marker_scales(samps, aes_v, labs_m) +
           labs(x = x_label_obj(), y = axis_y_label(paste0(input$y_axis_label, " relative to ", ref_lab)))
       },
@@ -18754,7 +18755,7 @@ server <- function(input, output, session) {
           geom_errorbar(aes(ymin = mean - sd, ymax = mean + sd, color = sample),
                         width = 0, linewidth = pt2lw(0.5), na.rm = TRUE) +
           geom_point(data = d, aes(x = moi, y = value, color = sample), shape = 21, fill = "white",
-                     size = ptsz * 0.6, stroke = pt2lw(0.5)) +
+                     size = ptsz, stroke = pt2lw(0.5)) +
           geom_point(aes(color = sample, shape = sample, fill = sample), size = ptsz) +
           base_scales_nf + marker_scales(samps, aes_v, labs_m) +
           scale_x_log10(labels = scales::label_number(drop0trailing = TRUE, big.mark = ""),
@@ -18914,7 +18915,7 @@ server <- function(input, output, session) {
         leg_xy <- list(x = d$time, y = d$diff, g = d$variable)
         g <- ggplot(d, aes(x = time, y = diff, color = variable, linetype = variable, shape = variable, fill = variable, group = variable)) +
           geom_hline(yintercept = 0, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed") +
-          geom_line(linewidth = lw) + geom_point(size = ptsz * 0.7)
+          geom_line(linewidth = lw) + geom_point(size = ptsz)
         if (isTRUE(input$diff_mark %||% TRUE) && "p_adj_holm" %in% names(d)) {
           mk <- d[is.finite(d$p_adj_holm) & d$p_adj_holm < 0.05, , drop = FALSE]
           if (nrow(mk)) {
@@ -18960,7 +18961,7 @@ server <- function(input, output, session) {
         g <- ggplot(summ, aes(x = mx, y = my))
         if (grepl("^Per replicate", sel1("explorer_level", "Per replicate")))
           g <- g + geom_point(data = d, aes(x = x, y = y, color = sample), shape = 21, fill = "white",
-                              size = ptsz * 0.6, stroke = pt2lw(0.5), inherit.aes = FALSE, show.legend = FALSE)
+                              size = ptsz, stroke = pt2lw(0.5), inherit.aes = FALSE, show.legend = FALSE)
         if (any(is.finite(summ$ey)))
           g <- g + do.call(geom_linerange, c(list(data = summ, mapping = eb_aes_v, linewidth = pt2lw(0.5),
                                                   inherit.aes = FALSE, na.rm = TRUE, show.legend = FALSE), eb_fixed))
@@ -19161,10 +19162,10 @@ server <- function(input, output, session) {
         if (isTRUE(input$extract_points %||% TRUE))
           g <- g + if (sty == "bar")
             geom_point(data = x, aes(x = xpos, y = value), color = "grey15", shape = 21, fill = "white",
-                       size = ptsz * 0.6, stroke = pt2lw(0.5), position = pjit, show.legend = FALSE)
+                       size = ptsz, stroke = pt2lw(0.5), position = pjit, show.legend = FALSE)
           else
             geom_point(data = x, aes(x = xpos, y = value, color = sample), shape = 21, fill = "white",
-                       size = ptsz * 0.6, stroke = pt2lw(0.5), position = pjit, show.legend = FALSE)
+                       size = ptsz, stroke = pt2lw(0.5), position = pjit, show.legend = FALSE)
         if (sty == "dot")
           g <- g + geom_point(data = summ, aes(x = xpos, y = mean, color = sample, shape = sample, fill = sample), size = ptsz)
         x_ang_ok <- x_angle_in() == 0
@@ -19339,7 +19340,7 @@ server <- function(input, output, session) {
         pk <- pd[is.finite(pd$lo) & is.finite(pd$hi), , drop = FALSE]
         g <- ggplot(pd, aes(x = time, y = mean_value, color = variable, linetype = variable, shape = variable, fill = variable, group = variable))
         if (nrow(pk)) g <- g + do.call(geom_linerange, c(list(data = pk, mapping = eb_aes, linewidth = pt2lw(0.5), show.legend = FALSE, inherit.aes = FALSE), eb_fixed))
-        g <- g + geom_line(linewidth = lw) + geom_point(size = ptsz * 0.7)
+        g <- g + geom_line(linewidth = lw) + geom_point(size = ptsz)
         if (!is.null(st) && nrow(st))
           g <- g + geom_text(data = st, aes(x = time, y = y, label = stars, color = variable), vjust = 0.45, size = max(ptsz * 1.5, (nin("axis_text_font_size", 8)) / ggplot2::.pt), fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
         # v2.33.0: room on the right for the longest end label at its size (it ran past the panel at 8 pt)
@@ -20734,7 +20735,7 @@ server <- function(input, output, session) {
     q <- quantile(d$residual, c(0.25, 0.75)); z <- qnorm(c(0.25, 0.75)); sl <- diff(q) / diff(z); ic <- q[1] - sl * z[1]
     p <- ggplot(d, aes(x = theoretical, y = residual)) +
       (if (is.finite(sl) && sl > 0) geom_abline(slope = sl, intercept = ic, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed")) +
-      geom_point(aes(color = sample, shape = sample, fill = sample), size = nin("shape_size", 3) * 0.8) +
+      geom_point(aes(color = sample, shape = sample, fill = sample), size = nin("shape_size", 3)) +
       scale_color_manual(values = cols, labels = labs_v, limits = lim_q, name = NULL) +
       marker_scales(samps, aes_v, labs_v, limits = lim_q) +
       labs(x = "Theoretical normal quantile", y = axis_y_label(paste0("Residual: ", metric_axis_label(m, tunit = time_unit_from_label(xlab_now()), ylab = input$y_axis_label %||% "OD"))))
@@ -21056,7 +21057,7 @@ server <- function(input, output, session) {
     rf$variable <- factor(rf$sample, levels = sample_levels(samps))
     p <- ggplot(rf, aes(x = t, y = residual, color = variable, shape = variable, fill = variable)) +
       geom_hline(yintercept = 0, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed") +
-      geom_point(size = nin("shape_size", 3) * 0.8, alpha = if (identical(fs$level, "replicate")) 0.7 else 1) +
+      geom_point(size = nin("shape_size", 3), alpha = if (identical(fs$level, "replicate")) 0.7 else 1) +
       scale_color_manual(values = cols, labels = labs_v, limits = sample_levels(samps), name = NULL) +
       marker_scales(samps, aes_v, labs_v, limits = sample_levels(samps)) +
       labs(x = input$x_axis_label, y = if (isTRUE(fs$log)) "Residual (ln OD/OD0)" else "Residual (OD change)")

@@ -239,8 +239,8 @@ testServer(app, {
 cat("\n--- v2.14: startup state is the journal standard ---\n")
 check("legacy_preset_settings() covers exactly the inputs the journal preset sets",
       setequal(names(env$legacy_preset_settings()), names(env$journal_preset_settings(89, 65))))
-check("APP_DEFAULTS = the Nature single-column preset (89 x 65 mm, SVG, Arial, inside-auto legend)",
-      identical(env$APP_DEFAULTS$export_units, "mm") && env$APP_DEFAULTS$export_width == 89 &&
+check("APP_DEFAULTS = the ASM single-column preset (84 x 65 mm since v2.33.0, SVG, Arial, inside-auto legend)",
+      identical(env$APP_DEFAULTS$export_units, "mm") && env$APP_DEFAULTS$export_width == 84 &&
       env$APP_DEFAULTS$export_height == 65 && identical(env$APP_DEFAULTS$export_format, "svg") &&
       identical(env$APP_DEFAULTS$font_family, "Arial") && identical(env$APP_DEFAULTS$legend_position, "inside-auto") &&
       identical(env$APP_DEFAULTS$preview_mode, "wysiwyg") && identical(env$APP_DEFAULTS$color_palette, "colorblind") &&
@@ -251,7 +251,7 @@ check("the legacy preset is the old look (10 x 8 in, PDF, 20 pt, canvas)",
       identical(env$legacy_preset_settings()$preview_mode, "canvas"))
 check("non-visual defaults are unchanged (metrics, notebook, compose, journal selectors)",
       env$APP_DEFAULTS$metrics_smooth_window == 5 && identical(env$APP_DEFAULTS$nb_exp_type, "Phage Infection") &&
-      identical(env$APP_DEFAULTS$journal_family, "nature") && identical(env$APP_DEFAULTS$journal_columns, "single") &&
+      identical(env$APP_DEFAULTS$journal_family, "asm") && identical(env$APP_DEFAULTS$journal_columns, "single") &&
       env$APP_DEFAULTS$journal_height_mm == 65 && identical(env$APP_DEFAULTS$demo_scenario, "lysis"))
 # The rendered UI (HTML attributes, not the R source) starts at the standard values
 ui_html <- htmltools::renderTags(env$ui)$html

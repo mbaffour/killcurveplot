@@ -2,17 +2,25 @@
 
 ## v2.33.0 — 2026-12-09
 
-**Larger text and markers by default.**
+**Larger text and markers by default, and ASM as the default journal.**
+- The app starts in the ASM single column (84 mm; double column 175 mm) instead of Nature (89 mm). ASM asks for
+  figures at final size with no type smaller than 6 pt. The journal menu still offers Nature, Cell Press, PLOS,
+  Science and a custom width.
 - The journal style (the startup look and *Apply journal preset*) now uses 9 pt axis titles, 8 pt tick labels, legend
   and labels, a 10 pt title and panel letter, and markers of size 2 (were 7 / 6 / 8 / 8 pt and 1.2). The panel stays
   65 × 65 mm; a single figure with the key inside is about 81 mm wide and still fits a single column.
-- The size header counts 5-12 pt as journal-standard (ASM, PLOS) and says when the chosen journal asks for smaller
-  text (Nature 5-7 pt, Cell Press 6-8 pt): set the sizes under Labels & Formatting for those journals.
+- The size header counts 5-12 pt as journal-standard (ASM: at least 6 pt; PLOS: 8-12 pt) and says when the chosen
+  journal asks for smaller text (Nature 5-7 pt, Cell Press 6-8 pt): set the sizes under Labels & Formatting for those.
 - The key's corner is judged for the larger key: its size follows the legend text and key size, a line that runs
   through the corner for 4 % of the x range or more holds it (so a falling curve no longer passes behind the key), and
   the main figure's corners are measured against the axis as drawn. On the demo the growth-rate, normalized and
   fitted-growth figures now put their key beside the panel.
 - Per-time figure: the end labels get room for their length at the larger size (they ran past the panel).
+- Every point follows the default point size: the replicate circles on the AUC, metric summary, OD-at-times and
+  explorer figures (were 0.6 of it), the points of the normalized, difference and per-time curves (0.7) and the
+  residual plots (0.8).
+- The AUC figure shows bars (mean ± error, replicates as circles, stars from the treatment comparison) by default;
+  the dot plot is still under Analysis figures > Style.
 - A saved project or settings file keeps the sizes it was saved with. To enlarge one, set the text sizes under Labels &
   Formatting and "Point Size" under Line & Point Settings > Point Options (*Apply journal preset* also takes them, but it resets the
   palette, legend and export size too).

@@ -235,8 +235,8 @@ This is useful when you want to apply the same visual style to different dataset
 
 ## Journal-ready figures (new in v2.10)
 
-The app now **starts in the journal standard**: Nature single column
-(89 x 65 mm), Arial 9 / 8 pt (v2.33.0; 7 / 6 pt before), 0.75 / 0.5 pt lines, SVG, the "True export size"
+The app now **starts in the journal standard**: ASM single column
+(84 mm wide, a 65 x 65 mm panel; Nature 89 mm before v2.33.0), Arial 9 / 8 pt (v2.33.0; 7 / 6 pt before), 0.75 / 0.5 pt lines, SVG, the "True export size"
 preview (zoomed to fit the window) and no panel letter (set one under *Panel label* if you want it). A bar above the tabs
 always shows what will be exported and warns when the settings are not
 journal-standard. Sample colours come from the Okabe-Ito palette (the
