@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.35.0"
+APP_VERSION <- "2.36.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -15878,7 +15878,11 @@ server <- function(input, output, session) {
   dyn_init <- function(which) {
     imp <- rv$imported_settings$global
     fresh <- !is.null(imp) && !identical(imp, dyn_seen[[which]]); assign(which, imp, envir = dyn_seen)
-    function(id, def) {
+    function(id, def, multi = FALSE) {
+      if (multi) {   # v2.36.0: a box of several values (a marker's panels)
+        v <- if (fresh && !is.null(imp[[id]])) as.character(unlist(imp[[id]])) else isolate(input[[id]])
+        return(if (is.null(v)) def else as.character(v))
+      }
       v <- if (fresh) tryCatch(settings_unbox(imp[[id]]), error = function(e) NULL) else NULL
       if (is.null(v) || length(v) != 1L || is.list(v) || is.na(v)) v <- isolate(input[[id]])
       if (is.null(v) || length(v) != 1L || is.list(v) || is.na(v)) return(def)
@@ -15915,13 +15919,31 @@ server <- function(input, output, session) {
     }))
   })
   
+  # v2.36.0: the panels of the lysis curve (name shown = choice label, the panel's key = value), for "Show in panels" of
+  # each time marker; NULL without two or more panels. Kept in a reactiveVal so the boxes redraw only when the panels change.
+  marker_panel_levels <- reactiveVal(NULL)
+  observe({
+    v <- if (!isTRUE(input$facet_by_group)) NULL else tryCatch({
+      sm <- sel_samples(); pm <- panel_membership_now(sm, resolve_aesthetics(sm), min_panels = 2L)
+      if (is.null(pm) || length(pm$levels) < 2L) NULL else setNames(vapply(pm$levels, pkey, ""), pm$levels)
+    }, error = function(e) NULL)
+    if (!identical(v, isolate(marker_panel_levels()))) marker_panel_levels(v)
+  })
+  # The panels marker i is drawn in: the keys chosen in its box; character(0) = every panel
+  marker_panels_sel <- function(i) { v <- as.character(unlist(input[[paste0("marker_panels_", i)]])); v[!is.na(v) & nzchar(v)] }
   output$time_marker_settings <- renderUI({
     req(count_in("marker_count", 10L), input$enable_time_markers)
     iv <- dyn_init("marker")
+    plv <- marker_panel_levels()
     do.call(tagList, lapply(seq_len(count_in("marker_count", 10L)), function(i) {
       div(style = "border:1px solid #ddd;padding:10px;margin-bottom:8px;border-radius:5px;",
           h5(paste("Marker", i)),
           numericInput(paste0("marker_time_", i), "Time Point:", iv(paste0("marker_time_", i), 30)),
+          if (length(plv)) selectizeInput(paste0("marker_panels_", i), "Show in panels (blank = every panel):", choices = plv,
+                                          selected = intersect(iv(paste0("marker_panels_", i), character(0), multi = TRUE), unname(plv)), multiple = TRUE,
+                                          options = list(placeholder = "Every panel", plugins = list("remove_button")))
+          else if (length(iv(paste0("marker_panels_", i), character(0), multi = TRUE)))
+            p(style = "font-size:.78em;color:#777;margin:-6px 0 6px;", "Set to some panels only: shown again when the figure is split into panels."),
           selectInput(paste0("marker_line_type_", i), "Line Type:",
                       choices  = c("Dashed" = "dashed", "Solid" = "solid",
                                    "Dotted" = "dotted", "DotDash" = "dotdash",
@@ -17239,7 +17261,7 @@ server <- function(input, output, session) {
 
   # ── Core plot builder ────────────────────────────────────────────────────────
   # highlight_samples: if non-NULL, all other samples are greyed out (not removed)
-  build_plot <- function(plot_data, samples, aes_vals, highlight_samples = NULL, facets = TRUE, rep_fn = NULL, panel_inside = FALSE) {
+  build_plot <- function(plot_data, samples, aes_vals, highlight_samples = NULL, facets = TRUE, rep_fn = NULL, panel_inside = FALSE, panel = NULL) {
     # v2.26.1: the replicate frame comes from rep_fn when given (Compare: each file's own replicates), else the main data
     rep_data <- function(samples, which = "kept") if (is.null(rep_fn)) prepare_replicate_data(samples = samples, which = which) else rep_fn(samples, which)
     shapes     <- aes_vals$shapes;     colors     <- aes_vals$colors
@@ -17288,8 +17310,20 @@ server <- function(input, output, session) {
         mc <- input[[paste0("marker_color_", i)]]
         lc <- if (!is.null(mc) && mc == "custom") input[[paste0("marker_color_custom_", i)]] else mc
         ls <- input[[paste0("marker_size_", i)]]
+        # v2.36.0: "Show in panels": a panel figure of its own (a legend in each panel) leaves the marker out when its panel
+        # is not chosen; one figure of facets (one legend for all panels) draws it in the chosen facets only
+        mp <- marker_panels_sel(i); in_fac <- NULL
+        if (length(mp) && isTRUE(input$facet_by_group)) {
+          if (!is.null(panel) && !(pkey(panel) %in% mp)) next
+          if (is.null(panel) && !is.null(grp_map)) {
+            in_fac <- grp_map$levels[vapply(grp_map$levels, pkey, "") %in% mp]
+            if (!length(in_fac)) next
+            in_fac <- factor(in_fac, levels = grp_map$levels)   # the levels of the facets (panel_expand)
+          }
+        }
         if (!is.null(tp) && !is.null(lc))
-          p <- p + geom_vline(xintercept = tp, linetype = lt, color = lc, linewidth = ls)
+          p <- p + (if (is.null(in_fac)) geom_vline(xintercept = tp, linetype = lt, color = lc, linewidth = ls)
+                    else geom_vline(data = data.frame(xi = tp, group = in_fac), aes(xintercept = xi), inherit.aes = FALSE, linetype = lt, color = lc, linewidth = ls))
         if (isTRUE(input[[paste0("marker_label_", i)]])) {
           lbl  <- input[[paste0("marker_text_",         i)]]
           lsz  <- input[[paste0("marker_label_size_",   i)]]
@@ -17298,7 +17332,10 @@ server <- function(input, output, session) {
           plc <- input$marker_label_yplace %||% "data"          # v2.22: "limits" = by the axis limits (the N4 paper app's rule)
           yr_l <- if (identical(plc, "limits")) { yl <- y_limits_now(plot_data); if (identical(sel1("y_scale_type"), "log")) yl[1] <- max(1e-9, yl[1]); yl } else yr
           yp <- marker_label_y(lpos, yr_l, identical(sel1("y_scale_type"), "log"), plc)
-          if (any(markup_has(lbl)))                                  # v2.22: markup in the label
+          if (!is.null(in_fac))                                      # v2.36.0: the label in the chosen facets only
+            p <- p + geom_text(data = data.frame(x = tp + lhj, y = yp, group = in_fac, lab = if (any(markup_has(lbl))) markup_to_plotmath(lbl) else lbl),
+                               aes(x = x, y = y, label = lab), inherit.aes = FALSE, parse = any(markup_has(lbl)), size = lsz, color = lc)
+          else if (any(markup_has(lbl)))                             # v2.22: markup in the label
             p <- p + annotate("text", x = tp + lhj, y = yp, label = markup_to_plotmath(lbl), parse = TRUE, size = lsz, color = lc)
           else
             p <- p + annotate("text", x = tp + lhj, y = yp, label = lbl, size = lsz, color = lc)
@@ -17899,7 +17936,7 @@ server <- function(input, output, session) {
       aes_g <- list(shapes = aes_v$shapes[gs], colors = aes_v$colors[gs], line_types = aes_v$line_types[gs],
                     leg_labels = aes_v$leg_labels[gs], filled_map = aes_v$filled_map[gs])   # no groups: a plain panel
       aes_g <- apply_panel_samples(aes_g, panel_smp_get(g, gs))            # v2.26.0: the samples' styles in this panel
-      tryCatch({ pg <- build_plot(pd[pd$variable %in% gs, , drop = FALSE], gs, aes_g, facets = FALSE, panel_inside = TRUE) + labs(tag = NULL)   # (the set's letter goes on the set)
+      tryCatch({ pg <- build_plot(pd[pd$variable %in% gs, , drop = FALSE], gs, aes_g, facets = FALSE, panel_inside = TRUE, panel = g) + labs(tag = NULL)   # (the set's letter goes on the set)
                  if (show_names) pg <- pg + labs(title = text_label(g))
                  pg <- apply_panel_cfg(pg, panel_cfg_get(g), isTRUE(input$axis_subscripts))   # v2.26.0: the panel's own settings
                  if (!is.null(ax <- attr(pg, "kc_cfg_note")))
