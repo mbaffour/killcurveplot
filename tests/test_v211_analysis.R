@@ -669,7 +669,7 @@ testServer(app, {
   do.call(session$setInputs, fit_defaults)
   session$setInputs(selected_samples = rv$od_vars, error_type = "sem", exclude_timepoints = "",
                     metrics_ref_sample = "Uninfected")
-  do.call(session$setInputs, modifyList(env$journal_preset_settings(89, 65, "a"), list(panel_size_mode = "fit")))
+  do.call(session$setInputs, modifyList(env$journal_preset_settings(89, 65, "a"), list(panel_size_mode = "fit", journal_family = "nature")))   # (v2.33.0: the default is ASM; this block checks the Nature widths)
   session$setInputs(analysis_metrics = c("lysis_time", "od_drop"), analysis_panel_label = "b")
   info <- compose_info()
   check("compose_info: main + metric summary + growth rate + normalized, two columns, two rows",
@@ -777,7 +777,7 @@ testServer(app, {
   check("analysis download name at startup: metric_summary_84x65mm.svg (v2.24.0: the figure name once)", identical(analysis_download_name(), "metric_summary_84x65mm.svg"))
   check("the startup Figure Legend Text has no '(a) ' prefix and the startup figure has no tag",
         !grepl("^\\(", output$figure_legend_text) && is.null(generate_plot()$labels$tag))
-  check("composed download name: figure_composed_183x120mm.svg", identical(composed_download_name(), "figure_composed_183x120mm.svg"))
+  check("composed download name: figure_composed_175x120mm.svg (ASM double column, v2.33.0)", identical(composed_download_name(), "figure_composed_175x120mm.svg"))
   check("file names carry no timestamp", all(!grepl("[0-9]{8}", c(main_download_name(), analysis_download_name(), composed_download_name()))))
   session$setInputs(panel_label = "", analysis_panel_label = "", analysis_type = "growth_rate", export_format = "png")
   check("empty panel labels fall back to 'main' and the figure type",
@@ -786,7 +786,7 @@ testServer(app, {
   # the bar
   bar <- output$figure_standard_bar$html
   check("size bar at startup shows size, journal, font, text and line sizes and format",
-        grepl("Export: 84 × 65 mm", bar, fixed = TRUE) && grepl("ASM journals single column", bar, fixed = TRUE)   # v2.33.0: ASM by default &&
+        grepl("Export: 84 × 65 mm", bar, fixed = TRUE) && grepl("ASM journals single column", bar, fixed = TRUE) &&
         grepl("Arial 9 / 8 pt", bar, fixed = TRUE) && grepl("lines 0.75 / 0.5 pt", bar, fixed = TRUE) && grepl("SVG", bar, fixed = TRUE) &&
         !grepl("not journal-standard", bar, fixed = TRUE))
   session$setInputs(export_width = 100)

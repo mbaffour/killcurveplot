@@ -262,7 +262,7 @@ ui_selected <- function(id) { blk <- regmatches(ui_html, regexpr(sprintf('<selec
                               sub('.*<option value="([^"]*)" selected.*', "\\1", gsub("\n", " ", blk)) }
 ui_radio    <- function(name) { m <- regmatches(ui_html, gregexpr(sprintf('<input type="radio" name="%s"[^>]*>', name), ui_html))[[1]]
                                 m <- m[grepl("checked", m)]; if (!length(m)) NA_character_ else sub('.*value="([^"]*)".*', "\\1", m) }
-check("UI starts at export_width 89 and export_height 65", identical(ui_value("export_width"), "89") && identical(ui_value("export_height"), "65"))
+check("UI starts at export_width 84 (ASM, v2.33.0) and export_height 65", identical(ui_value("export_width"), "84") && identical(ui_value("export_height"), "65"))
 check("UI starts with units mm checked and preview 'wysiwyg' checked",
       identical(ui_radio("export_units"), "mm") && identical(ui_radio("preview_mode"), "wysiwyg"))
 check("UI starts with SVG, Arial and the auto legend selected",
