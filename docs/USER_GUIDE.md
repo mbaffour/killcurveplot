@@ -165,8 +165,8 @@ Metrics that do not apply are reported as NA, never as an invented value.
 
 ## 8. Reproducibility checklist
 
-- [ ] Click **Save project** and keep the `.kcproj` with the figure: it holds the data and everything you did, and opens in the file picker with nothing else to upload (v2.27.0).
-- [ ] Click **Save Settings** and keep the `.json` with the figure. **Load Settings File** restores the style later.
+- [ ] Click **Save project** and keep the `.kcproj` with the figure: it holds the data and everything you did, and opens in the file picker with nothing else to upload (v2.27.0). Type a name in **Project file name** first to choose the file's name (blank = the data's name and the date); a project saved under its own name opens with that name in the box, so saving again keeps it (v2.35.0).
+- [ ] Click **Save Settings** and keep the `.json` with the figure (**Settings file name** names it; blank = `plot_settings_` and the date). **Load Settings File** restores the style later.
 - [ ] Keep the original CSV, the settings file and the report together.
 - [ ] For submission, download the figure bundle and keep its `README.txt`.
 - [ ] Check the report's provenance: blank value, filters, per-sample windows, lysis threshold, reference and error settings.

@@ -2,7 +2,7 @@
 
 ## v2.35.0 — 2026-12-10
 
-**Easier sample styles under each panel, and the app's own text size and font.**
+**Easier sample styles under each panel, the app's own text size and font, and names for saved files.**
 - Panels > each panel > *Samples in this panel* is now one button per sample, drawn as the sample is drawn in that
   panel (colour, line, marker; a dot marks one changed there). Click a button to open that sample's editor alone: a
   colour picker with swatches (the colours in the figure, each sample's own colour and the colour-blind-safe set) next
@@ -17,6 +17,10 @@
 - *Page text* (Small, Normal, Large, Larger, Largest) and *Page font* (as the system, Arial, Helvetica, Verdana, Tahoma,
   Georgia, Times New Roman), under Night mode, set the size and font of the app itself. The figures keep their own
   font and sizes (Labels & Formatting). Kept in this browser, not saved in projects or settings files.
+- *Project file name* and *Settings file name* (Save / Load Settings) name the files you save to open again later.
+  Blank keeps the automatic names (the data's name and the date and time; `plot_settings_` and the date). A typed
+  extension is dropped and characters a file name cannot hold become `_`. A project saved under its own name opens
+  with that name in the box, so saving it again keeps the name (the browser adds " (1)" if the file is still there).
 
 ## v2.34.0 — 2026-12-09
 

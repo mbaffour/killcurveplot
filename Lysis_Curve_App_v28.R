@@ -11692,6 +11692,8 @@ ui <- fluidPage(lang = "en",
                            "One file holds the data (with any Data-tab edits), the samples shown, excluded replicates and time points, ",
                            "every setting and sample style, panels, labels, notes, a colour map and the Compare file. ",
                            "Open it here or in the file picker at the top to carry on where you left off: no need to upload the data again."),
+                         # v2.35.0: the name of the saved file (blank = the data's name and the date and time)
+                         textInput("project_file_name", "Project file name:", "", width = "100%", placeholder = "blank = data name + date"),
                          downloadButton("saveProject", "Save project", style = "width:100%;margin-bottom:6px;"),
                          fileInput("loadProject", "Open project (.kcproj)", accept = c(".kcproj", ".json")),
                          uiOutput("project_status_ui")),
@@ -11700,6 +11702,7 @@ ui <- fluidPage(lang = "en",
                        "AND per-sample aesthetics (color, shape, linetype) keyed by sample name. ",
                        "Loading restores all those settings — but never touches your data, ",
                        "sample selection, or time filter."),
+                     textInput("settings_file_name", "Settings file name:", "", width = "100%", placeholder = "blank = plot_settings + date"),   # v2.35.0
                      fluidRow(
                        column(6, downloadButton("saveSettings",  "Save Settings",  style = "width:100%")),
                        column(6, actionButton("clearSettings", "Clear & Reset",
@@ -14912,7 +14915,7 @@ server <- function(input, output, session) {
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
                            "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
-                           "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "batch_select_all", "batch_select_none",
+                           "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
                            "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22: one-click style buttons
@@ -14990,8 +14993,10 @@ server <- function(input, output, session) {
       doc
   }
   output$saveSettings <- downloadHandler(
-    filename = function()
-      paste0("plot_settings_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".json"),
+    filename = function() {
+      own <- user_file_stem(input$settings_file_name, "json"); if (nzchar(own)) return(paste0(own, ".json"))
+      paste0("plot_settings_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".json")
+    },
     content = function(file) write_json(settings_json_list(), file, pretty = TRUE, auto_unbox = TRUE)
   )
 
@@ -15011,7 +15016,15 @@ server <- function(input, output, session) {
   write_project_file <- function(file) jsonlite::write_json(project_doc(), file, auto_unbox = TRUE, digits = NA, na = "null", null = "null", pretty = FALSE)
   output$saveProject    <- project_download()
   output$saveProjectTop <- project_download()   # the link under the file picker
+  # v2.35.0: a name typed for the saved file: no folder, no extension, none of the characters a file name cannot hold
+  user_file_stem <- function(x, ext) {
+    x <- trimws(as.character(x %||% "")[1]); if (is.na(x)) return("")
+    x <- sub(paste0("\\.(", ext, ")$"), "", x, ignore.case = TRUE)
+    x <- gsub("[\\/:*?\"<>|[:cntrl:]]+", "_", x); x <- gsub("^[ ._]+|[ .]+$", "", x)
+    substr(x, 1L, 120L)
+  }
   project_file_stem <- function() {
+    own <- user_file_stem(input$project_file_name, "kcproj|json"); if (nzchar(own)) return(own)
     src <- sub("\\.[A-Za-z0-9]+$", "", basename(as.character(rv$data_loaded_source %||% rv$data_source %||% "lysis")[1]))
     src <- gsub("[^A-Za-z0-9._-]+", "_", src); if (!nzchar(src)) src <- "lysis"
     paste0(substr(src, 1L, 60L), "_project_", format(Sys.time(), "%Y%m%d_%H%M%S"))
@@ -15119,6 +15132,10 @@ server <- function(input, output, session) {
                                  s1(doc$saved_at, "?"), s1(doc$app_version, "?"), length(vars),
                                  if (!is.null(dc)) ", with the Data-tab edits" else "")
     guard_notify("project_open", rv$project_status, "message")
+    # v2.35.0: a project saved under a name of its own opens with that name in the box (saving again keeps it); an
+    # automatic name (data name + date) is left to be made afresh
+    nm0 <- user_file_stem(name, "kcproj|json")
+    updateTextInput(session, "project_file_name", value = if (grepl("_project_[0-9]{8}_[0-9]{6}$", nm0)) "" else nm0)
     invisible(TRUE)
   }
   observeEvent(input$loadProject, {
@@ -15256,7 +15273,7 @@ server <- function(input, output, session) {
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
                          "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
-                         "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "batch_select_all", "batch_select_none",
+                         "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
                          "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22

@@ -103,5 +103,26 @@ check("Reset clears every field of that sample in that panel", length(r$after_re
 check("the style is the figure's again", identical(r$st2[["Panel 2"]][[v[3]]]$col, s0$col) && !isTRUE(r$st2[["Panel 2"]][[v[3]]]$own))
 check("the figure is as before the edits", identical(r$fig0, r$fig2))
 
+cat("\n--- the names of saved project and settings files ---\n")
+r3 <- new.env()
+suppressWarnings(testServer(app, {
+  ingest_data(env$make_demo_data("lysis"), "Demo"); do.call(session$setInputs, env$APP_DEFAULTS)
+  r3$auto <- project_file_stem()
+  session$setInputs(project_file_name = "  WT vs r: lysis/run 2.kcproj ")
+  r3$own <- project_file_stem()
+  r3$clean <- c(user_file_stem("a\\b?c*.JSON", "json"), user_file_stem(" ...", "json"), user_file_stem("x.kcproj", "kcproj|json"))
+  session$setInputs(project_file_name = "")
+  r3$blank <- project_file_stem()
+  r3$excl <- !any(c("project_file_name", "settings_file_name") %in% names(settings_json_list()$global_settings %||% list()))
+}))
+check("blank: the data's name and the date and time, as before", grepl("_project_[0-9]{8}_[0-9]{6}$", r3$auto) && grepl("_project_[0-9]{8}_[0-9]{6}$", r3$blank))
+check("a typed name is used as typed, without the extension and with no characters a file name cannot hold",
+      identical(r3$own, "WT vs r_ lysis_run 2"))
+check("odd names are cleaned (folders, wildcards, leading dots, a typed extension)", identical(r3$clean, c("a_b_c_", "", "x")))
+check("the name boxes are not saved as settings", isTRUE(r3$excl))
+check("the page has both name boxes and opening a project fills its own name back in",
+      grepl('textInput("project_file_name"', src, fixed = TRUE) && grepl('textInput("settings_file_name"', src, fixed = TRUE) &&
+      grepl('updateTextInput(session, "project_file_name"', src, fixed = TRUE))
+
 cat(sprintf("\n============ SUMMARY: %d passed / %d failed / 0 skipped ============\n", pass, fail))
 if (fail > 0) quit(status = 1)
