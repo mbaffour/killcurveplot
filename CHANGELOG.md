@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.35.0 — 2026-12-10
+
+**Easier sample styles under each panel, and the app's own text size and font.**
+- Panels > each panel > *Samples in this panel* is now one button per sample, drawn as the sample is drawn in that
+  panel (colour, line, marker; a dot marks one changed there). Click a button to open that sample's editor alone: a
+  colour picker with swatches (the colours in the figure, each sample's own colour and the colour-blind-safe set) next
+  to the colour box, the name, line, marker and fill, and *As the figure* to undo. The old list showed five boxes for
+  every sample at once (about 3,500 px for two panels of two samples) and the colour could only be typed.
+- On a figure with a legend in each panel, clicking a sample's name in one panel's legend opens a small editor for that
+  sample in that panel (colour, line, marker, fill); *More for this panel* opens the full editor in the sidebar. The
+  name box still renames the sample everywhere.
+- The settings are the ones panels always had (saved under the panel in projects and settings files); blank is still
+  "as the figure", so figures nobody touches are drawn byte for byte as before. The legend key and the legend text
+  starter follow the panel's styles.
+- *Page text* (Small, Normal, Large, Larger, Largest) and *Page font* (as the system, Arial, Helvetica, Verdana, Tahoma,
+  Georgia, Times New Roman), under Night mode, set the size and font of the app itself. The figures keep their own
+  font and sizes (Labels & Formatting). Kept in this browser, not saved in projects or settings files.
+
 ## v2.34.0 — 2026-12-09
 
 **Every analysis figure can be edited on its own, and on the figure itself.**

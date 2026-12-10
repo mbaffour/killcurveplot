@@ -116,6 +116,8 @@ each sample with its replicate count. Read it once for every new file.
 
 > **Keep the figure in view while I scroll the settings** (top of the left column) pins the figure so you can watch it
 > change while you work far down the settings. **Night mode** darkens the page only; the figure stays as it will print.
+> **Page text** (Small to Largest) and **Page font** set the size and font of the app itself (menus, boxes, notes); the
+> figures keep their own font and sizes (Labels & Formatting). Both are kept in this browser, not in projects.
 
 ---
 
@@ -397,8 +399,13 @@ the whole figure":
 * **Title**, **Legend** place (outside right / top / bottom, an inside corner, none) and **Legend title**.
 * **X-axis label**, **Y-axis label**, and **X / Y min and max** (zoom one panel on its own time window or OD range).
 * **Hide points**, **Hide lines**, **Hide error bars / bands**: what this panel shows.
-* **Samples in this panel (style here only)**: give a sample its own **name**, **colour**, **marker**, **fill** and
-  **line type** in this panel only, e.g. the control as a grey dashed "Uninfected" curve in panel B.
+* **Samples in this panel**: one button per sample, drawn as the sample is drawn in this panel (its colour, line and
+  marker). Click a button to open that sample's editor: a **colour** picker with the figure's colours and the
+  colour-blind-safe set as swatches (or type a code such as `grey50`), its **name**, **line**, **marker** and **fill**,
+  in this panel only, e.g. the control as a grey dashed "Uninfected" curve in panel B. **As the figure** puts the
+  sample back; a dot on the button marks a sample changed in this panel. On the figure, clicking a sample's name in
+  one panel's legend opens a small editor for that sample in that panel (colour, line, marker, fill), and **More for
+  this panel** opens the full editor in the sidebar.
 
 Panel B with its own title (*lysB* mutant, italic), its legend at the bottom, and the control restyled as a grey dashed
 "Uninfected" curve; the other panels are unchanged:
@@ -690,7 +697,7 @@ The **Help** tab holds a one-screen summary of where every label is set, and all
 **Panels that each look different.**
 1. As above, then *Legends*: A legend in each panel.
 2. Open a panel's block below the menu: title, legend place, axis ranges, hide error bars...
-3. *Samples in this panel*: restyle a sample in that panel only.
+3. *Samples in this panel*: click a sample to restyle it in that panel only (or click its name in that panel's legend on the figure).
 
 **The panels are panel A of a bigger figure.**
 Type `A` as the Panel label and choose letters *1, 2, 3* (drawn as A, then 1, 2, 3), or choose *A1, A2, A3*.

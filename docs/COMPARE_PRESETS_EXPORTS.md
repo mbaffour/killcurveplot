@@ -147,6 +147,8 @@ plus the quick-edit colours and display names; applying styles the samples whose
   statistics). **Merge note:** if the stats engine rewrites those two functions, only the two wrappers at the start of the v2.22
   server block and `compare_replicate_metric_both()` depend on their signatures.
 * Night mode (`night_mode`): a CSS class on `<body>`; the figure, exports and settings are unchanged (not saved).
+* Page text and Page font (`ui_text_size`, `ui_font`, v2.35.0): the app's own text size and font, kept in the browser
+  (localStorage); the figure, exports and settings are unchanged (not saved).
 
 ## 8. Merge notes
 
