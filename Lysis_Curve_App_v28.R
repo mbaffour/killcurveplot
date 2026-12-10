@@ -9777,6 +9777,20 @@ afig_caps <- function(type) {
 }
 afig_num  <- function(v) { v <- suppressWarnings(as.numeric(if (is.null(v)) NA else unlist(v))[1]); if (length(v) == 1L && is.finite(v)) v else NA_real_ }
 afig_text <- function(v) { v <- as.character(if (is.null(v)) "" else unlist(v))[1]; if (length(v) != 1L || is.na(v)) "" else trimws(v) }
+# The plain text a label draws (a string, or a plotmath expression's strings and names in reading order): what the page
+# matches against the figure's own <text> elements to make the title and axis titles clickable
+label_plain_text <- function(lab) {
+  if (is.null(lab)) return("")
+  if (is.character(lab)) return(paste(lab, collapse = " "))
+  skip <- c("paste", "paste0", "[", "^", "list", "italic", "bold", "plain", "bolditalic", "symbol", "atop", "*", "~", "group", "bgroup", "''", "underline", "textstyle", "scriptstyle", "displaystyle")
+  walk <- function(e) {
+    if (is.character(e) || is.numeric(e)) return(as.character(e))
+    if (is.name(e)) { nm <- as.character(e); return(if (nm %in% skip) character(0) else nm) }
+    if (is.call(e) || is.expression(e)) { parts <- as.list(e); if (is.call(e)) parts <- parts[-1]; return(unlist(lapply(parts, walk))) }
+    character(0)
+  }
+  paste(tryCatch(walk(lab), error = function(e) character(0)), collapse = "")
+}
 # A blank-free copy of one figure's settings (only known fields, one plain value each): what is saved and compared
 afig_clean <- function(cfg) {
   if (!is.list(cfg)) return(list())
@@ -10627,6 +10641,71 @@ ui <- fluidPage(lang = "en",
              t.setAttribute('aria-label', 'Click to edit ' + (kind === 'sample' ? s : kind.replace(/_/g, ' ')));
            });
          }
+         // v2.34.0: the analysis figure (#analysis_plot_svg). Its title and axis titles are matched to the plain text in
+         // #kc_afig_data row by row (a subscript's pieces are one title) and write to that figure's own boxes; the sample
+         // names write to the sample rows as on the main figure. A name just under the panel (samples on the x axis) is
+         // marked data-kc-axis so the key's drag handle never takes it.
+         function kcAfigData() {
+           var host = document.getElementById('analysis_plot_svg'), d = host && host.querySelector('#kc_afig_data'); if (!d) return null;
+           try { return JSON.parse(d.textContent || '{}'); } catch (e) { return null; }
+         }
+         function kcNorm(s) { return String(s || '').replace(/\\s+/g, ''); }
+         function kcMarkAfig() {
+           var host = document.getElementById('analysis_plot_svg'); if (!host) return;
+           var data = kcAfigData(), svg = host.querySelector('svg'); if (!data || !svg) return;
+           var ids = data.ids || {}, ss = kcSamples(), P = null, vbb = svg.viewBox && svg.viewBox.baseVal;
+           if (vbb && vbb.width) {
+             var A = vbb.width * vbb.height;
+             kcRects(svg).forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && (!P || a > P.w * P.h)) P = q; });
+           }
+           function tag(t, kind, id, label) {
+             t.setAttribute('data-kc', kind); if (id) t.setAttribute('data-kc-id', id);
+             t.classList.add('kc-ed'); t.setAttribute('aria-label', 'Click to edit ' + label);
+           }
+           function box(t) { try { var b = t.getBBox(); return b.width > 0 ? b : null; } catch (e) { return null; } }
+           var rest = [];
+           svg.querySelectorAll('text').forEach(function(t) {
+             if (/rotate\\(-90/.test(t.getAttribute('transform') || '')) { if (data.ylab && ids.ylab) tag(t, ids.ylab, null, 'the y-axis title'); return; }
+             var s = (t.textContent || '').trim(), i, b;
+             for (i = 0; i < ss.length; i++) if (s && ss[i].name === s) {
+               tag(t, 'sample', ss[i].id, s); b = box(t);
+               if (P && b && b.y >= P.y + P.h - 0.5 && b.y <= P.y + P.h + 0.16 * P.h && b.x + b.width / 2 >= P.x && b.x + b.width / 2 <= P.x + P.w)
+                 t.setAttribute('data-kc-axis', '1');
+               return;
+             }
+             b = box(t); if (b) rest.push({t: t, b: b});
+           });
+           // the other texts in rows (one baseline, give or take a subscript), each row read left to right; any run of a row
+           // that reads as the title or the x-axis title is that title
+           rest.sort(function(a, b) { return (a.b.y + a.b.height / 2) - (b.b.y + b.b.height / 2); });
+           var rows = [];
+           rest.forEach(function(o) {
+             var cy = o.b.y + o.b.height / 2, last = rows[rows.length - 1];
+             if (last && Math.abs(cy - last.cy) < 0.75 * Math.max(o.b.height, last.h)) { last.items.push(o); last.h = Math.max(last.h, o.b.height); }
+             else rows.push({cy: cy, h: o.b.height, items: [o]});
+           });
+           var want = [];
+           if (data.title && ids.title) want.push({kind: ids.title, text: kcNorm(data.title), label: 'the title'});
+           if (data.xlab && ids.xlab) want.push({kind: ids.xlab, text: kcNorm(data.xlab), label: 'the x-axis title'});
+           rows.forEach(function(r) {
+             r.items.sort(function(a, b) { return a.b.x - b.b.x; });
+             for (var i = 0; i < r.items.length; i++) {
+               var acc = '';
+               for (var j = i; j < r.items.length; j++) {
+                 acc += kcNorm(r.items[j].t.textContent);
+                 want.forEach(function(w) {
+                   if (!w.done && acc === w.text) { w.done = true; for (var k = i; k <= j; k++) tag(r.items[k].t, w.kind, null, w.label); }
+                 });
+               }
+             }
+           });
+         }
+         // the text the box shows when it is blank (automatic): what the figure draws
+         function kcAfigCur(kind) {
+           var d = kcAfigData(); if (!d || !d.ids) return '';
+           for (var k in d.ids) if (d.ids[k] === kind) return d[k] || '';
+           return '';
+         }
          function kcSetText(id, v) {
            var e = document.getElementById(id); if (!e) return;
            if (window.jQuery) jQuery(e).val(v).trigger('input');
@@ -10669,7 +10748,7 @@ ui <- fluidPage(lang = "en",
              var ni = document.getElementById('qe_name_' + id); if (!ni) return;
              var row = ni.closest('.kc-qe-row'); kcCur.sample = row ? row.getAttribute('data-sample') : null;
              cur = ni.value || ni.placeholder || '';
-           } else cur = kcVal(kind);
+           } else cur = kcVal(kind) || (kind.indexOf('afig_') === 0 ? kcAfigCur(kind) : '');
            txt.value = cur; txt.setAttribute('aria-label', 'New text');
            txt.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { kcApply(); } });
            kcPop.appendChild(txt);
@@ -10694,7 +10773,7 @@ ui <- fluidPage(lang = "en",
            txt.focus(); txt.select();
          }
          document.addEventListener('click', function(ev) {
-           var t = ev.target && ev.target.closest ? ev.target.closest('#od_plot_svg text.kc-ed') : null;
+           var t = ev.target && ev.target.closest ? ev.target.closest('#od_plot_svg text.kc-ed, #analysis_plot_svg text.kc-ed') : null;
            if (t) { kcOpen(t); return; }
            if (ev.target && ev.target.classList && (ev.target.classList.contains('kc-leg-drag') || ev.target.classList.contains('kc-lab-drag'))) return;   // the legend overlay: its own mouseup opened (or left) the editor
            if (kcPop && kcPop.style.display !== 'none' && !kcPop.contains(ev.target)) kcClose();
@@ -10782,16 +10861,17 @@ ui <- fluidPage(lang = "en",
          // box and the panel, both read off the figure); outside the panel a label names the side it will go to (the figure
          // then grows on that side, the panel keeps its size). The copy stays until the redrawn figure arrives: no jump back.
          var kcGhostSvg = null;
-         function kcDropGhost() {
-           var host = document.getElementById('od_plot_svg'); if (!host) return;
-           host.querySelectorAll('.kc-leg-ghost, .kc-leg-veil, .kc-leg-hint').forEach(function(e) { e.remove(); });
+         function kcDropGhost() {   // v2.34.0: on either figure
+           document.querySelectorAll('#od_plot_svg .kc-leg-ghost, #od_plot_svg .kc-leg-veil, #od_plot_svg .kc-leg-hint, ' +
+                                     '#analysis_plot_svg .kc-leg-ghost, #analysis_plot_svg .kc-leg-veil, #analysis_plot_svg .kc-leg-hint').forEach(function(e) { e.remove(); });
            kcGhostSvg = null;
          }
          // v2.27.4: a figure of panels, each with its own legend (#kc_panel_legend_data: the panels in grid order). Every
          // panel's legend gets its own handle; it is dragged within its own panel (dropped there: legend_x / legend_y of that
          // panel) or out of it (that side of its panel). The other panels are not touched. Returns false for other figures.
-         function kcPanelLegDrag() {
-           var host = document.getElementById('od_plot_svg'); if (!host) return false;
+         function kcPanelLegDrag(hostId) {   // v2.34.0: hostId 'analysis_plot_svg' = the analysis figure's key (one panel)
+           hostId = hostId || 'od_plot_svg';
+           var host = document.getElementById(hostId); if (!host) return false;
            var dj = host.querySelector('#kc_panel_legend_data'); if (!dj) return false;
            var data; try { data = JSON.parse(dj.textContent || '{}'); } catch (e) { return false; }
            host.querySelectorAll('.kc-leg-drag').forEach(function(e) { e.remove(); });
@@ -10816,7 +10896,7 @@ ui <- fluidPage(lang = "en",
            // each legend entry belongs to the panel it sits in; one outside every panel to the panel on its left (a legend on
            // the right), above it (below), below it (above) or on its right (left)
            var groups = panels.map(function() { return []; });
-           host.querySelectorAll('svg text.kc-ed[data-kc=sample]').forEach(function(t) {
+           host.querySelectorAll('svg text.kc-ed[data-kc=sample]:not([data-kc-axis])').forEach(function(t) {
              var b; try { b = t.getBBox(); } catch (e) { return; } if (!(b.width > 0)) return;
              var cx = b.x + b.width / 2, cy = b.y + b.height / 2, hit = -1, bd = 1e12;
              panels.forEach(function(P, i) { if (hit < 0 && cx >= P.x && cx <= P.x + P.w && cy >= P.y && cy <= P.y + P.h) hit = i; });
@@ -10873,13 +10953,13 @@ ui <- fluidPage(lang = "en",
                  document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); document.body.classList.remove('kc-nosel');
                  if (!moved) {
                    ov.style.pointerEvents = 'none'; var under = document.elementFromPoint(e.clientX, e.clientY); ov.style.pointerEvents = '';
-                   var tx = under && under.closest ? under.closest('#od_plot_svg text.kc-ed') : null; if (tx) kcOpen(tx); return;
+                   var tx = under && under.closest ? under.closest('#od_plot_svg text.kc-ed, #analysis_plot_svg text.kc-ed') : null; if (tx) kcOpen(tx); return;
                  }
                  if (hint) hint.style.display = 'none';
                  if (!drop || (!drop.inside && drop.side === pos)) { kcDropGhost(); ov.style.visibility = ''; return; }
                  if (window.Shiny && Shiny.setInputValue)
-                   Shiny.setInputValue('kc_panel_legend_drop', {panel: it.name, inside: drop.inside, fx: drop.fx, fy: drop.fy, side: drop.side, n: Date.now()}, {priority: 'event'});
-                 setTimeout(function() { if (kcGhostSvg === svg) { kcDropGhost(); kcPanelLegDrag(); } }, 6000);   // no redraw came: put things back
+                   Shiny.setInputValue(hostId === 'od_plot_svg' ? 'kc_panel_legend_drop' : 'kc_afig_legend_drop', {panel: it.name, inside: drop.inside, fx: drop.fx, fy: drop.fy, side: drop.side, n: Date.now()}, {priority: 'event'});
+                 setTimeout(function() { if (kcGhostSvg === svg) { kcDropGhost(); kcPanelLegDrag(hostId); } }, 6000);   // no redraw came: put things back
                }
                document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
              });
@@ -11067,11 +11147,18 @@ ui <- fluidPage(lang = "en",
            });
            if (hit) kcPlace(hit); else kcClose();
          }
+         function kcAfterRenderAfig() {
+           kcMarkAfig(); kcPanelLegDrag('analysis_plot_svg');
+           if (!kcCur || !kcPop || kcCur.kind.indexOf('afig_') !== 0) return;
+           var hit = document.querySelector('#analysis_plot_svg text.kc-ed[data-kc=' + kcCur.kind + ']');
+           if (hit) kcPlace(hit); else kcClose();
+         }
          if (window.jQuery) {
            jQuery(document).on('shiny:value', function(ev) {
              if (ev.name === 'od_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRender);
+             if (ev.name === 'analysis_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRenderAfig);
            });
-           jQuery(document).on('shiny:idle', kcMark);
+           jQuery(document).on('shiny:idle', function() { kcMark(); kcMarkAfig(); });
            jQuery(document).on('shiny:inputchanged', function(ev) { if (ev.name === 'canvas_edit' && !ev.value) kcClose(); });
          }
        })();
@@ -11159,10 +11246,10 @@ ui <- fluidPage(lang = "en",
     # v2.23.2: Copy figure -- the preview (inline SVG or PNG) is drawn to a PNG in the browser and put on the clipboard
     tags$script(HTML(
       "(function() {
-         var SEL = {main: ['#od_plot_svg svg', '#od_plot_img img', '#od_plot img'], analysis: ['#analysis_img img', '#analysis_plot img'],
+         var SEL = {main: ['#od_plot_svg svg', '#od_plot_img img', '#od_plot img'], analysis: ['#analysis_plot_svg svg', '#analysis_img img', '#analysis_plot img'],
                     fit: ['#fit_img img', '#fit_plot img'], compose: ['#compose_img img', '#compose_plot img'],
                     compare: ['#compare_img img', '#compare_plot img'], legend_key: ['#legend_key_preview img']};
-         var BOX = {main: '#od_plot_svg, #od_plot_img, #od_plot', analysis: '#analysis_img, #analysis_plot', fit: '#fit_img, #fit_plot',
+         var BOX = {main: '#od_plot_svg, #od_plot_img, #od_plot', analysis: '#analysis_plot_svg, #analysis_img, #analysis_plot', fit: '#fit_img, #fit_plot',
                     compose: '#compose_img, #compose_plot', compare: '#compare_img, #compare_plot', legend_key: '#legend_key_preview'};
          function figEl(kind) {
            var l = SEL[kind] || [];
@@ -14599,7 +14686,7 @@ server <- function(input, output, session) {
                            "time_filter_range", "exclude_timepoints",
                            # v2.24.1: buttons and file pickers are not settings (they were written into the file, and the colour-map picker's
                            # upload record came back as a "wrong type" warning)
-                           "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",
+                           "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",
                            "apply_journal_preset", "apply_journal_preset_bar", "apply_legacy_look",
                            "main_panel_width", "sticky_viewport_height", "boot_run", "sidebar_jump", "kc_copy_result",
                            # v2.22: data-tab and per-file inputs (the replicate exclusions belong to the file, not to the look)
@@ -14943,7 +15030,7 @@ server <- function(input, output, session) {
     # Skip anything data-specific or per-sample — only visual controls
     data_inputs     <- c("file","loadSettings","selected_samples",
                          "time_filter_range","exclude_timepoints",
-                         "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",   # v2.24.1 (files saved before it carry them)
+                         "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",   # v2.24.1 (files saved before it carry them)
                          "apply_journal_preset", "apply_journal_preset_bar", "apply_legacy_look",
                          "main_panel_width", "sticky_viewport_height", "boot_run", "sidebar_jump", "kc_copy_result",
                            # v2.22: data-tab and per-file inputs (the replicate exclusions belong to the file, not to the look)
@@ -16466,11 +16553,13 @@ server <- function(input, output, session) {
                          if (f %in% AFIG_NUM_FIELDS) afig_num(v) else afig_text(v) }
     txt <- function(f, lab, ph = "automatic") if (f %in% caps) textInput(afig_id(ty, f), lab, val(f), placeholder = ph)
     num <- function(f, lab, mn = NA, mx = NA, st = NA) if (f %in% caps) numericInput(afig_id(ty, f), lab, val(f), mn, mx, st)
-    two <- function(a, b) { a <- Filter(Negate(is.null), list(a, b)); if (!length(a)) NULL else do.call(fluidRow, lapply(a, function(x) column(12 / length(a), x))) }
-    three <- function(a, b, c) { a <- Filter(Negate(is.null), list(a, b, c)); if (!length(a)) NULL else do.call(fluidRow, lapply(a, function(x) column(12 / length(a), x))) }
+    # side by side whatever the column width (bootstrap columns stack in the narrow controls column)
+    row_of <- function(...) { a <- Filter(Negate(is.null), list(...)); if (!length(a)) NULL else div(class = "kc-afig-row", a) }
+    two <- function(a, b) row_of(a, b); three <- function(a, b, c) row_of(a, b, c)
     leg_id <- afig_id(ty, "legend")
     any_set <- length(afig_clean(isolate(afig_cfg_get(ty)))) > 0L
     tags$details(class = "kc-afig", open = if (any_set) NA else NULL,
+      tags$style(HTML(".kc-afig .kc-afig-row{display:flex;gap:6px}.kc-afig .kc-afig-row>*{flex:1 1 0;min-width:0}.kc-afig .form-group{margin-bottom:4px}.kc-afig label{font-size:.78em;margin-bottom:1px}.kc-afig .form-control{height:26px;padding:2px 6px;font-size:.85em}.kc-afig .selectize-input{min-height:26px;padding:3px 6px;font-size:.85em}")),
       tags$summary(style = "cursor:pointer;font-weight:600;font-size:.9em;margin:4px 0;", "This figure's own settings"),
       p(style = "font-size:.75em;color:#777;margin:2px 0 6px;",
         "Kept for this figure only and saved in the project. Blank = automatic. Click a title, an axis title or a name on the ",
@@ -17825,8 +17914,8 @@ server <- function(input, output, session) {
     if (identical(input$preview_mode, "wysiwyg")) {
       z <- preview_zoom_for(img_id, sz)
       # v2.22: the main figure as the inline export SVG, so its labels can be clicked (checkbox canvas_edit)
-      if (isTRUE(input$canvas_edit %||% TRUE) && identical(img_id, "od_plot_img"))
-        return(uiOutput("od_plot_svg", class = "kc-canvas",
+      if (isTRUE(input$canvas_edit %||% TRUE) && img_id %in% c("od_plot_img", "analysis_img"))   # v2.34.0: the analysis figure too
+        return(uiOutput(if (identical(img_id, "od_plot_img")) "od_plot_svg" else "analysis_plot_svg", class = "kc-canvas",
                         title = "Right-click > Copy Image, the Copy figure button, or Cmd/Ctrl+C while hovering copies the figure; Download Image for a file.",
                         style = paste0("width:", round(sz[1] * 96 * z), "px;height:", round(sz[2] * 96 * z), "px;")))
       imageOutput(img_id,
@@ -18049,6 +18138,47 @@ server <- function(input, output, session) {
     }
   })
   
+  # v2.34.0: the analysis figure as the inline export SVG, so its title, axis titles and key names can be clicked and its key
+  # dragged (the same page script as the main figure). kc_afig_data tells the page which texts are which: the drawn title and
+  # axis titles as plain text, the boxes they write to, and whether the key is drawn (only then can it be dragged).
+  afig_click_data <- function(ty, p) {
+    g <- tryCatch(kc_with_measure_device(ggplot2::ggplotGrob(p)), error = function(e) NULL)
+    lab_of <- function(nm) {
+      if (is.null(g)) return("")
+      i <- which(g$layout$name == nm); if (!length(i)) return("")
+      find <- function(x) { if (!is.null(x$label)) return(x$label); for (ch in x$children %||% list()) { v <- find(ch); if (!is.null(v)) return(v) }; NULL }
+      label_plain_text(tryCatch(find(g$grobs[[i[1]]]), error = function(e) NULL))
+    }
+    pos <- as.character(tryCatch(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme), error = function(e) "right"))[1]
+    leg_drawn <- !is.null(g) && any(grepl("^guide-box", g$layout$name) & vapply(g$grobs, function(x) !inherits(x, "zeroGrob"), NA)) && !identical(pos, "none")
+    list(type = ty, title = lab_of("title"), xlab = lab_of("xlab-b"), ylab = lab_of("ylab-l"),
+         ids = list(title = afig_id(ty, "title"), xlab = afig_id(ty, "xlab"), ylab = afig_id(ty, "ylab")),
+         legend = leg_drawn, faceted = inherits(p$facet, c("FacetWrap", "FacetGrid")))
+  }
+  output$analysis_plot_svg <- renderUI({
+    req(rv$data); need_a_sample()
+    ty <- sel1("analysis_type", "metric_summary")
+    sz <- analysis_size_in(); z <- preview_zoom_for("analysis_img", sz)
+    W  <- round(sz[1] * 96 * z); H <- round(sz[2] * 96 * z)
+    f  <- tempfile(fileext = ".svg"); on.exit(unlink(f), add = TRUE)
+    obj <- analysis_plot_obj()
+    tryCatch(ggsave(f, plot = obj, device = export_device("svg"), width = sz[1], height = sz[2], units = "in", bg = "white", limitsize = FALSE),
+      error = function(e) {
+        if (inherits(e, "shiny.silent.error")) stop(e)
+        msg <- friendly_error_message(e)
+        ggsave(f, plot = plot_error_figure(msg), device = export_device("svg"), width = min(sz[1], 6), height = min(sz[2], 4), units = "in", bg = "white")
+      })
+    sv <- svg_inline_for_preview(f, W, H)
+    if (is.null(sv)) return(p(class = "kc-qe-note", "Figure too large for on-canvas editing; untick 'Edit labels on the figure' to see the preview."))
+    p0 <- tryCatch(generate_analysis_plot(ty), error = function(e) NULL)
+    cd <- if (inherits(p0, "ggplot") && !is_placeholder_plot(p0)) tryCatch(afig_click_data(ty, p0), error = function(e) NULL) else NULL
+    pll <- if (!is.null(cd) && isTRUE(cd$legend) && !isTRUE(cd$faceted))
+      list(panels = list(list(name = ty, pos = { lp <- afig_text(afig_cfg_get(ty)$legend); if (nzchar(lp)) lp else sel1("legend_position", "right") })))
+    tagList(HTML(sv),
+            if (!is.null(cd)) tags$script(type = "application/json", id = "kc_afig_data", HTML(as.character(jsonlite::toJSON(cd, auto_unbox = TRUE)))),
+            if (!is.null(pll)) tags$script(type = "application/json", id = "kc_panel_legend_data", HTML(as.character(jsonlite::toJSON(pll, auto_unbox = TRUE)))))
+  })
+
   output$downloadPlot <- downloadHandler(
     filename = function() main_download_name(),
     content  = function(file) {

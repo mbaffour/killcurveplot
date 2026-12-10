@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.34.0 — 2026-12-09
+
+**Every analysis figure can be edited on its own, and on the figure itself.**
+- *This figure's own settings* (Analysis figures tab, under the panel label) holds, for the figure on screen only: a
+  title, the x- and y-axis titles, the legend place (outside on any side, a corner inside, where dragged, or none) and
+  its title, the axis ranges and tick spacing, the panel size (journal mode) or figure size (fit mode), the point size,
+  the bar and whisker-cap widths, and the sample order (AUC, time to threshold). A control a figure cannot use is not
+  shown (no y range on the metric summary, whose metrics each have their own y axis; no ranges on the heatmaps; no x
+  range where the samples are on the x axis). Blank = automatic: a figure nobody has set is drawn byte for byte as before.
+- A range that is set is exact: Y max 120 ends the axis at 120, and the panel clips at it. Tick spacing does nothing on
+  a log axis, which keeps its decades.
+- Click the title, an axis title or a sample name on the analysis preview to edit it, as on the main figure; drag the
+  key to move it (into the panel = that place, outside = that side). Sample names under the bars rename the sample
+  everywhere; the figure's titles write to its own boxes.
+- Each figure keeps its own settings when you switch figures. They are saved in projects and settings files
+  (`figure_settings`), used by the composed figure, Download all and the multi-figure export, and cleared by
+  *Reset this figure* or Clear & Reset. The legend key and its text starter follow them.
+- The figure's own panel size applies to each facet of a faceted figure (the figure grows, as everywhere); in a
+  composed figure every panel keeps the main figure's panel size.
+
 ## v2.33.0 — 2026-12-09
 
 **Larger text and markers by default, and ASM as the default journal.**

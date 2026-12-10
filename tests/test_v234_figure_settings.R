@@ -78,9 +78,18 @@ suppressWarnings(testServer(app, {
   doc <- settings_json_list()
   r$saved <- doc$figure_settings
   r$no_boxes_saved <- !any(startsWith(names(doc$global_settings %||% list()), "afig_"))
+  # the legend-key rule: the downloadable key follows the figure's own legend title
+  S(afig_growth_rate__legend_title = "Infection")
+  priv$.input$set("analysis_type", "growth_rate")
+  fk <- tryCatch(output$downloadAnalysisLegendKey, error = function(e) NULL)
+  r$key_has_title <- !is.null(fk) && file.exists(fk) && any(grepl("Infection", readLines(fk, warn = FALSE), fixed = TRUE))
+  fg <- tryCatch(output$downloadAnalysisPlot, error = function(e) NULL)
+  r$fig_has_title <- !is.null(fg) && file.exists(fg) && any(grepl("Infection", readLines(fg, warn = FALSE), fixed = TRUE))
+  priv$.input$set("analysis_type", "auc")
   # the composed figure draws each panel with its own settings
   S(compose_panels = c("main", "auc"))
-  r$comp_has_title <- any(grepl("Area under the curve", vapply(compose_info()$plots %||% list(), function(q) paste(as.character(q$labels$title %||% ""), collapse = ""), "")))
+  fc <- tryCatch(output$downloadComposedFigure, error = function(e) NULL)
+  r$comp_has_title <- !is.null(fc) && file.exists(fc) && any(grepl("Area under the curve", readLines(fc, warn = FALSE), fixed = TRUE))
   # the fit size mode: the figure's own size
   S(panel_size_mode = "fit", afig_auc__export_w = 120, afig_auc__export_h = 90)
   r$fit_size <- analysis_size_in() * 25.4
@@ -111,6 +120,8 @@ check("saved: the document holds figure_settings for the AUC and growth rate fig
       is.list(r$saved) && identical(r$saved$auc$title, "Area under the curve") && isTRUE(all.equal(r$saved$growth_rate$xstep, 30)))
 check("the boxes themselves are not saved as global settings", isTRUE(r$no_boxes_saved))
 check("fit size mode: the figure's own 120 x 90 mm", isTRUE(all.equal(as.numeric(r$fit_size), c(120, 90), tolerance = 1e-3)) && all(abs(r$fit_svg - c(120, 90)) < 0.2))
+check("the composed figure draws the AUC panel with its own title", isTRUE(r$comp_has_title))
+check("legend-key rule: the figure and its downloaded key both carry the figure's own legend title", isTRUE(r$fig_has_title) && isTRUE(r$key_has_title))
 check("Reset this figure clears its store", length(r$after_reset) == 0L)
 
 cat("\n--- a settings file brings the per-figure settings back ---\n")

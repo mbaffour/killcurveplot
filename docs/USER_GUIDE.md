@@ -101,6 +101,8 @@ Open the **Analysis figures** tab, choose a **Figure:**, set its **Panel label:*
 - **Phenotype heatmap:** samples (rows) by curve metrics (columns), chosen under **Metrics (columns):**. **Colour scale:** z-score (blue-white-red centred on zero), 0 to 1 range or raw values. Each cell can print its raw value. Undefined or constant metrics are left out and noted.
 - **Fitted growth curves:** the mean curve with the models from the **Curve fitting** tab (section 6). The best model by AIC is solid; with **Draw:** All converged models, the others are thin and dashed.
 
+**This figure's own settings (v2.34.0).** Under the panel label, *This figure's own settings* holds the title, axis titles, legend place and title, axis ranges and tick spacing, panel or figure size, point size, bar and cap widths and (AUC, time to threshold) the sample order of the figure on screen. Each figure keeps its own; blank means automatic. You can also click the title, an axis title or a sample name on the preview to edit it there, and drag the key to move it. *Reset this figure* clears them. They are saved with the project.
+
 **Groups and facets.** In **Variable Styling**, give each sample a **Group** (for example the phage or medium). With two or more groups, tick **One panel per group (main figure)**. Samples without a group go to "Other".
 
 **Per-sample time windows.** Under **Time Point Filtering**, the per-sample table gives each sample its own *from* and *to* time (blank means no limit). The windows apply to figures, statistics, metrics and exports, and are listed in the report and legend text.
