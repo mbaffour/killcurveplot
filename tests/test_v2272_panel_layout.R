@@ -54,6 +54,6 @@ check("the figure grows: about two single figures wide, and the export size foll
 check("each panel is the single figure's panel size (65 x 65 mm)",
       all(vapply(r$panel_mm, function(p) length(p) == 2L && isTRUE(all.equal(unname(p), c(65, 65), tolerance = 1e-6)), NA)))
 check("the single figure is unchanged: its legend rule is its own", length(r$single_pos) == 1L && nzchar(r$single_pos))
-check("one legend for all panels, and Fit a double column (183 mm), still work", isTRUE(r$shared_ok) && abs(r$fit_w - 183) < 1)
+check("one legend for all panels, and Fit a double column (175 mm, ASM since v2.33.0), still work", isTRUE(r$shared_ok) && abs(r$fit_w - 175) < 1)
 cat("\n", pass, "passed,", fail, "failed\n")
 if (fail > 0) quit(status = 1)

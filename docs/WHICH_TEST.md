@@ -80,7 +80,7 @@ sentences, and the methods sentence is in the Methods paragraph of the reports. 
 
 ## 7. Publication-ready figures: a checklist
 
-The app starts in a journal style (Arial, 7 pt axis titles, 6 pt tick labels, 0.5-0.75 pt lines, a 65 × 65 mm panel;
+The app starts in a journal style (Arial, 9 pt axis titles, 8 pt tick labels and legend, 0.5-0.75 pt lines, a 65 × 65 mm panel;
 see *Journal figure standards*). Before submitting:
 
 1. **Size**: export at the final printed size with the Journal Figure Preset for your journal, and do not rescale the

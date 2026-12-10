@@ -413,7 +413,7 @@ testServer(app, {
   set_in(session, gid(smp[1]), "Control", gid(smp[2]), "Phage", gid(smp[3]), "Phage", "facet_by_group", TRUE)
   p1 <- generate_plot(); b1 <- ggplot_build(p1)
   check("panels by group: two panels, plain strips as before (no background, axis-title size), shared scales, auto columns",
-        real_fig(p1) && nrow(b1$layout$layout) == 2 && inherits(p1$theme$strip.background, "element_blank") && p1$theme$strip.text$size == 7 && isFALSE(p1$facet$params$free$y) && is.null(p1$facet$params$ncol))
+        real_fig(p1) && nrow(b1$layout$layout) == 2 && inherits(p1$theme$strip.background, "element_blank") && p1$theme$strip.text$size == env$APP_DEFAULTS$axis_label_font_size && isFALSE(p1$facet$params$free$y) && is.null(p1$facet$params$ncol))
   session$setInputs(facet_ncol = 1)
   b2 <- ggplot_build(generate_plot())
   check("panels per row = 1: the two panels are stacked", identical(sort(unique(b2$layout$layout$COL)), 1L) && identical(sort(unique(b2$layout$layout$ROW)), 1:2))

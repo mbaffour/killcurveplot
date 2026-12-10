@@ -235,8 +235,8 @@ This is useful when you want to apply the same visual style to different dataset
 
 ## Journal-ready figures (new in v2.10)
 
-The app now **starts in the journal standard**: Nature single column
-(89 x 65 mm), Arial 7 / 6 pt, 0.75 / 0.5 pt lines, SVG, the "True export size"
+The app now **starts in the journal standard**: ASM single column
+(84 mm wide, a 65 x 65 mm panel; Nature 89 mm before v2.33.0), Arial 9 / 8 pt (v2.33.0; 7 / 6 pt before), 0.75 / 0.5 pt lines, SVG, the "True export size"
 preview (zoomed to fit the window) and no panel letter (set one under *Panel label* if you want it). A bar above the tabs
 always shows what will be exported and warns when the settings are not
 journal-standard. Sample colours come from the Okabe-Ito palette (the
@@ -290,8 +290,9 @@ Image downloads have stable, sized names without a timestamp
 2. Set the **Height** (65 mm is a good single-column default; Nature's
    maximum is 170 mm) and, for multi-panel figures, the **Panel label**
    (`a`, `b`, ...).
-3. Click **Apply journal preset**. The figure becomes Arial with 7 pt axis
-   titles, 6 pt tick/legend text and an 8 pt bold panel label; 0.75 pt data
+3. Click **Apply journal preset**. The figure becomes Arial with 9 pt axis
+   titles, 8 pt tick/legend text, size-2 markers and a 10 pt bold panel label (v2.33.0; Nature asks for
+   5-7 pt, so for Nature set 7 / 6 pt under Labels & Formatting); 0.75 pt data
    lines and 0.5 pt axes/error bars; the Okabe-Ito colour-blind-safe palette;
    the legend inside the panel; trimmed log labels (0.1, not 0.10); export in
    mm as **SVG**. The preview switches to **True export size** so what you see
@@ -659,4 +660,4 @@ published work, please cite it using that file's metadata (GitHub and Zenodo bot
 
 ---
 
-*Lysis Curve OD Visualization App v2.32.0 (2026-12-08) — Michael Baffour Awuah / Ramsey Lab*
+*Lysis Curve OD Visualization App v2.34.0 (2026-12-09) — Michael Baffour Awuah / Ramsey Lab*

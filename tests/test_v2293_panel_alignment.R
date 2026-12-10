@@ -92,14 +92,23 @@ testServer(app, {
   # the "fit" size mode: the figure keeps its typed size, the panels share it
   S(panel_size_mode = "fit")
   r$fit3 <- main()
+  # (v2.33.0: three panels in an 89 mm figure leave about 10 mm each at 8 / 9 pt text, and none with a key beside one;
+  # the layout rule is checked at the 6 / 7 pt text it was written for)
+  S(axis_text_font_size = 6, axis_label_font_size = 7, legend_font_size = 6, legend_key_mm = 4, theme_base_pt = 7)
   for (side in c("bottom", "right", "top")) { cfg("Host + phage B", legend = side); r[[paste0("fit_p2_", side)]] <- main(); reset() }
+  S(axis_text_font_size = env$APP_DEFAULTS$axis_text_font_size, axis_label_font_size = env$APP_DEFAULTS$axis_label_font_size,
+    legend_font_size = env$APP_DEFAULTS$legend_font_size, legend_key_mm = env$APP_DEFAULTS$legend_key_mm, theme_base_pt = env$APP_DEFAULTS$theme_base_pt)
   S(facet_strip_style = "none"); cfg("Host + phage B", title = "A title of its own"); r$fit_title <- main(); reset(); S(facet_strip_style = "plain")
   S(facet_by_group = FALSE, compose_panels = c("main", "growth_rate", "heatmap", "od_at_times")); r$fit_comp <- comp()
   S(panel_size_mode = "fixed")
   # Compose, journal standard
   S(compose_panels = c("main", "growth_rate")); r$c2 <- comp()
   S(compose_panels = c("main", "metric_summary")); r$c_strip <- comp()
+  # (v2.33.0: with the 8 pt key the OD-at-times bars reach every corner it would take; the free-corner rule is checked
+  # with the 6 pt key and the 7 pt spacing base, the sizes it was written for)
+  S(legend_font_size = 6, legend_key_mm = 4, theme_base_pt = 7)
   S(compose_panels = c("main", "landmarks", "heatmap", "od_at_times", "phenotype_heatmap", "phases")); r$c6 <- comp()
+  S(legend_font_size = env$APP_DEFAULTS$legend_font_size, legend_key_mm = env$APP_DEFAULTS$legend_key_mm, theme_base_pt = env$APP_DEFAULTS$theme_base_pt)
   r$pheno_alone <- attr(fixed_figure(generate_analysis_plot("phenotype_heatmap"), "phenotype_heatmap"), "panel_mm")
   r$alone <- vapply(c("landmarks", "phases", "od_at_times"), function(ty) pos_of(generate_analysis_plot(ty)), "")
   S(extract_times = "100, 120, 140, 160, 200, 300"); S(compose_panels = c("main", "od_at_times")); r$c_full <- comp(); S(extract_times = "")
@@ -126,8 +135,8 @@ check("five panels on a 3 + 2 grid: 65 x 65 mm, rows and columns in line", nrow(
 check("... with wider tick labels on panel 4: panel 1 above it moves to the same left edge", nrow(r$p4_ticks) == 5L && all65(r$p4_ticks) && rows_ok(r$p4_ticks, 3) && cols_ok(r$p4_ticks, 3) &&
         r$p4_ticks$left[1] > r$split5$left[1] + 1)
 check("... names off and a title on panel 5 only: panel 4 beside it moves down to the same top edge", nrow(r$p5_title) == 5L && all65(r$p5_title) && rows_ok(r$p5_title, 3) && cols_ok(r$p5_title, 3))
-check("Fit a double column with a legend on top of one panel: the figure is still 183 mm wide, panels equal and in line",
-      abs(r$fitd_w - 183) < 1 && nrow(r$fitd) == 3L && same(r$fitd$w) && same(r$fitd$h) && same(r$fitd$top))
+check("Fit a double column with a legend on top of one panel: the figure is still 175 mm wide (ASM double column), panels equal and in line",
+      abs(r$fitd_w - 175) < 1 && nrow(r$fitd) == 3L && same(r$fitd$w) && same(r$fitd$h) && same(r$fitd$top))
 
 cat("\n--- the 'fit' size mode (the figure keeps its typed size) ---\n")
 eq <- function(p, n) nrow(p) == n && same(p$w) && same(p$h) && all(p$w > 1) && all(p$h > 1)

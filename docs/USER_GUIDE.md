@@ -7,7 +7,7 @@ This guide is for finishing phage lysis-curve figures and their statistics for a
 1. **Start the app** with `Run Lysis Curve Plotter.command` (macOS), `Run Lysis Curve Plotter.bat` (Windows) or `./run.sh` (Linux).
 2. **Load data.** Click **Browse...** next to **Choose CSV or Excel file** (`.xlsx` / `.xls` need the readxl package), paste a table in the **Data** tab, or pick a scenario beside **Load Demo Data** (for example Lysis curve (3 samples) or MOI series (dose-response)). A scenario also sets the x-axis label and the reference sample.
 3. **Check the data.** The green data summary box under the file picker states how many replicate columns were found for each sample. Below it, the QC flag list shows any of CEILING, NEGATIVE, GAP or FLAT_REFERENCE. Clean data shows nothing.
-4. **Check the figure.** The app starts in the journal standard: a fixed 65 x 65 mm square panel, Arial with 7 pt axis titles and 6 pt tick and legend text, 0.75 pt data lines, Okabe-Ito colours, no panel letter and SVG export.
+4. **Check the figure.** The app starts in the journal standard: a fixed 65 x 65 mm square panel, Arial with 9 pt axis titles and 8 pt tick and legend text (v2.33.0), 0.75 pt data lines, Okabe-Ito colours, no panel letter and SVG export.
 5. **Adjust.** The **Quick edit** strip under the figure holds a name, a colour and a **show** box for each sample (the name you type there is used in the legend, every table, the CSV files and the reports; the CSV files keep the file's own column name in `sample_raw`), plus **X-axis label**, **Y-axis label** and **Legend position**. For writing the figure legend, open the **Legend text** tab: the legend draft (**Copy text**), a table of each sample's colour, marker and line in words, and the legend key (**Download legend key**, **Copy key**). The figure stays pinned to the top of the window while you scroll the sidebar, the sections open one at a time, and the **Jump to a section...** menu above them goes straight to one. Set colours for a whole palette in **Color Palettes** or per sample in **Variable Styling**, and error display in **Error Bars / Shadow**.
 6. **Download.** In **Plot Dimensions & Export**, keep **Format:** as SVG and click **Download Image**.
 
@@ -37,7 +37,7 @@ The layout is detected automatically. Check the data summary box after every loa
 
 **Subscripts.** With **Typeset wavelength as subscript** ticked (the default), `A550` and `OD600` in the y label are drawn as A₅₅₀ and OD₆₀₀. Untick it for plain text.
 
-*Limitation:* the subscript digits are drawn by R's plotmath at 70 % of the axis-title size, which is 4.9 pt at 7 pt, just under Nature's 5 pt floor. Set the axis-title size to 7.2 pt or more, or untick the box if the journal checks.
+*Limitation:* the subscript digits are drawn by R's plotmath at 70 % of the axis-title size, 6.3 pt at the 9 pt default. At 7 pt (for Nature) it is 4.9 pt, just under Nature's 5 pt floor: use 7.2 pt or more, or untick the box if the journal checks.
 
 **Panel letters** are drawn only when you set a **Panel label:**. Put the MOI, host and phage in the **Figure Legend Text**, not on the panel.
 
@@ -50,7 +50,7 @@ The layout is detected automatically. Check the data summary box after every loa
 **Finishing in Inkscape**
 
 1. Apply the preset, check the size bar and preview, then download the figure as SVG.
-2. Open the SVG in Inkscape. *Document Properties* shows the width in mm (89 mm is 336.4 px at 96 dpi). Do not scale the drawing; if it must be narrower, re-export from the app.
+2. Open the SVG in Inkscape. *Document Properties* shows the width in mm (84 mm is 317.5 px at 96 dpi). Do not scale the drawing; if it must be narrower, re-export from the app.
 3. Edit text by double-clicking. It is real Arial, not outlines.
 4. Assemble multi-panel figures at 100 %, or use the Compose figure tab (section 4).
 5. Use **File > Save a Copy** as Plain SVG (Nature accepts plain SVG, not Inkscape SVG) or as PDF with fonts embedded. For ASM, export TIFF at 600 dpi. Paste the **Figure Legend Text** into the manuscript and edit it.
@@ -100,6 +100,8 @@ Open the **Analysis figures** tab, choose a **Figure:**, set its **Panel label:*
 - **Separation from the reference:** each non-reference sample's curve minus the reference over time, shown as **Show:** Difference (OD) or log2 ratio, with a dashed zero line. An asterisk marks times where the Holm-adjusted p is below 0.05; untick **Mark times with p (Holm) < 0.05 with \*** to hide them. It needs a reference; first separation times are listed under the figure.
 - **Phenotype heatmap:** samples (rows) by curve metrics (columns), chosen under **Metrics (columns):**. **Colour scale:** z-score (blue-white-red centred on zero), 0 to 1 range or raw values. Each cell can print its raw value. Undefined or constant metrics are left out and noted.
 - **Fitted growth curves:** the mean curve with the models from the **Curve fitting** tab (section 6). The best model by AIC is solid; with **Draw:** All converged models, the others are thin and dashed.
+
+**This figure's own settings (v2.34.0).** Under the panel label, *This figure's own settings* holds the title, axis titles, legend place and title, axis ranges and tick spacing, panel or figure size, point size, bar and cap widths and (AUC, time to threshold) the sample order of the figure on screen. Each figure keeps its own; blank means automatic. You can also click the title, an axis title or a sample name on the preview to edit it there, and drag the key to move it. *Reset this figure* clears them. They are saved with the project.
 
 **Groups and facets.** In **Variable Styling**, give each sample a **Group** (for example the phage or medium). With two or more groups, tick **One panel per group (main figure)**. Samples without a group go to "Other".
 

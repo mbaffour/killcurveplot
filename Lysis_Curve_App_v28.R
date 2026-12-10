@@ -106,7 +106,7 @@
 #
 # v2.14.0 -- Journal standard by default (a deliberate change of default output):
 #   STARTUP STATE     -- APP_DEFAULTS = journal_preset_settings(89, 65, "a"): Nature single
-#                        column, Arial 6-8 pt, SVG, true-size preview. The pre-v2.14 look is
+#                        column, Arial 6-8 pt (v2.33.0: ASM single column, 84 mm, Arial 8-10 pt), SVG, true-size preview. The pre-v2.14 look is
 #                        legacy_preset_settings() (button "Legacy look"); the byte-identical
 #                        test against v2.9 applies it. Widgets start from APP_DEFAULTS.
 #   TRUE-SIZE PREVIEW -- zoom fits the main panel (input$main_panel_width, rounded down to
@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.32.0"
+APP_VERSION <- "2.34.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -2959,7 +2959,7 @@ PANEL_GUTTER_MM <- 5   # gap assumed between two side-by-side panels
 
 journal_width_mm <- function(family, columns, custom_mm = 89) {
   one <- function(x, d) if (is.atomic(x) && length(x) >= 1L && !is.na(x[1])) as.character(x[1]) else d     # round 3: one string, whatever was sent
-  family <- one(family, "nature")
+  family <- one(family, "asm")
   jp     <- if (family %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[family]] else NULL
   if (is.null(jp) || identical(family, "custom")) return(custom_mm)
   switch(one(columns, "single"),
@@ -3012,6 +3012,24 @@ densify_xy <- function(x, y, g, k = 8) {
     data.frame(x = c(unlist(lapply(seq_len(length(ix) - 1), function(i) x[ix[i]] + t * (x[ix[i + 1]] - x[ix[i]]))), x[ix[length(ix)]]),
                y = c(unlist(lapply(seq_len(length(ix) - 1), function(i) y[ix[i]] + t * (y[ix[i + 1]] - y[ix[i]]))), y[ix[length(ix)]]))
   })
+  do.call(rbind, c(parts, list(make.row.names = FALSE)))
+}
+# v2.33.0: each line sampled at n + 1 evenly spaced x values across the x range (y interpolated as given), so how much
+# of a line lies in a corner is measured by its length along x, not by how densely it was read (a 200-point fitted curve
+# and a 13-point mean curve count alike)
+uniform_x_samples <- function(x, y, g, n = 200, xrange = NULL) {
+  ok <- is.finite(x) & is.finite(y)
+  if (!any(ok)) return(data.frame(x = numeric(0), y = numeric(0)))
+  xr <- if (length(xrange) == 2L && all(is.finite(xrange)) && diff(range(xrange)) > 0) range(xrange) else range(x[ok])
+  xg <- seq(xr[1], xr[2], length.out = n + 1)
+  parts <- lapply(split(which(ok), g[ok], drop = TRUE), function(ix) {
+    if (length(unique(x[ix])) < 2) return(NULL)
+    xo <- xg[xg >= min(x[ix]) & xg <= max(x[ix])]
+    if (!length(xo)) return(NULL)
+    a <- stats::approx(x[ix], y[ix], xout = xo, ties = mean)
+    data.frame(x = a$x, y = a$y) })
+  parts <- Filter(Negate(is.null), parts)
+  if (!length(parts)) return(data.frame(x = numeric(0), y = numeric(0)))
   do.call(rbind, c(parts, list(make.row.names = FALSE)))
 }
 # Points per corner (named, in tie-break order); all zero for no finite points.
@@ -3073,32 +3091,35 @@ facet_inside_corner <- function(x, y, series, panel, levels, ncol = NULL, log_y 
 # Corner box a legend occupies, as fractions of the panel (x, y): about 9 % of
 # the height per entry, and 22 % + 1.7 % per label character of the width
 # (measured on 89 x 60 mm journal panels at 6 pt).
-inside_legend_box <- function(n_entries, label_chars = 12)
-  c(min(0.7, 0.22 + 0.017 * label_chars), min(0.9, 0.09 * n_entries + 0.02))
+# v2.33.0: the text part of the width scales with the legend text (font_pt; 1.7 % per character is for 6 pt), and the
+# height grows once a row is taller than 5 mm (key_mm, or the text); measured on 65 mm panels at 6 and 8 pt
+inside_legend_box <- function(n_entries, label_chars = 12, font_pt = 6, key_mm = 4)
+  c(min(0.7, 0.22 + 0.017 * label_chars * max(font_pt, 1) / 6),
+    min(0.9, (0.09 * n_entries + 0.02) * max(1, max(key_mm, font_pt * 0.6) / 5)))
 
 # Everything a journal preset pushes into the UI. Each is an ordinary input
 # afterwards, so Save Settings captures it and the user can still adjust it.
 # Text 6-8 pt (Nature: 5-7 pt max, Cell: 6-8 pt), data lines 0.75 pt, axes and
 # error bars 0.5 pt (Nature: 0.25-1 pt), Okabe-Ito palette (Nature's own
 # recommendation), legend inside the panel, SVG for Inkscape, 600 dpi rasters.
-JOURNAL_AXES_MM <- 12   # v2.28.3: the width the axes, tick labels and title take beside a journal-standard panel (77 - 65 mm)
+JOURNAL_AXES_MM <- 16   # v2.28.3: the width the axes, tick labels and title take beside a journal-standard panel (v2.33.0: 81 - 65 mm at 8 / 9 pt; was 12 at 6 / 7 pt)
 journal_preset_settings <- function(width_mm, height_mm, panel_label = "", x_range = NULL) {
   s <- list(
     export_units = "mm", export_width = width_mm, export_height = height_mm,
     export_format = "svg", export_dpi = 600,
     preview_mode = "wysiwyg", preview_zoom = 2,
     font_family = "Arial",
-    title_font_size = 8, axis_label_font_size = 7, axis_text_font_size = 6,
-    legend_font_size = 6, label_font_size = 6,
+    title_font_size = 10, axis_label_font_size = 9, axis_text_font_size = 8,   # v2.33.0: larger (was 8 / 7 / 6 pt); within the
+    legend_font_size = 8, label_font_size = 8,                                 # 6-12 pt journals ask for (ASM 6-12, Cell 6-8)
     bold_title = FALSE, italic_axis_labels = FALSE,
     line_thickness = 0.35,        # 0.75 pt data lines
-    shape_size = 1.2, point_stroke = 0.25,
+    shape_size = 2, point_stroke = 0.4,   # v2.33.0: larger markers (was 1.2 / 0.25)
     error_bar_thickness = 0.25,   # ~0.5 pt error bars
     axis_line_pt = 0.5, tick_length_mm = 1.2,
-    theme_base_pt = 7, y_tick_label_style = "trim",
-    legend_position = "inside-auto", legend_box_border = FALSE, legend_key_mm = 4,
+    theme_base_pt = 9, y_tick_label_style = "trim",   # v2.33.0: was 7
+    legend_position = "inside-auto", legend_box_border = FALSE, legend_key_mm = 5,   # v2.33.0: was 4 (room for the larger markers)
     legend_order = "selected",   # control first, as listed in the file; same order in every panel
-    panel_label = panel_label, panel_label_size = 8,
+    panel_label = panel_label, panel_label_size = 10,   # v2.33.0: was 8
     color_palette = "colorblind",
     show_major_gridlines = FALSE, show_minor_gridlines = FALSE,
     show_error_caption = FALSE,   # the Figure Legend Text box carries measure + n instead
@@ -3932,7 +3953,7 @@ LEGACY_BASE <- list(
   error_bar_color = "sample", show_replicate_points = FALSE, error_log_floor = TRUE,
   error_cap_relative = FALSE,
   legend_order = "alpha",
-  journal_family = "nature", journal_columns = "single", journal_custom_width_mm = 89,
+  journal_family = "asm", journal_columns = "single", journal_custom_width_mm = 84,   # v2.33.0: ASM by default (was Nature, 89 mm)
   journal_height_mm = 65, journal_panel_label = "",
   nb_exp_id = "", nb_experimenter = "", nb_project = "", nb_institution = "",
   nb_exp_type = "Phage Infection", nb_host_strain = "", nb_phage_plasmid = "",
@@ -3965,7 +3986,8 @@ LEGACY_BASE <- list(
   s22_metrics = c("lysis_time", "od_drop", "mu_max", "auc"), s22_qq_metric = "lysis_time",
   posthoc_method = "holm_welch",
   tc_adjust = "sidak", tc_repeated = TRUE,
-  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "dot",
+  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "bar",   # v2.33.0: bars by default (was the dot plot)
+ 
   outlier_method = "grubbs", onesample_text = "",
   explorer_stats = "none", explorer_line = FALSE, explorer_band = "confidence",
   fit_ci_method = "profile", fit_weights_scheme = "none", fit_bands_on = FALSE, fit_bands_type = "confidence",
@@ -4014,7 +4036,7 @@ n4_preset_settings <- function()
                   error_log_floor = FALSE, error_cap_relative = FALSE, error_bar_color = "sample", error_display_mode = "bars",
                   error_bar_width = 1, error_bar_thickness = 0.8,
                   font_family = "sans", color_palette = "custom", x_tick_interval = 30))
-APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(89, 65)),   # v2.16: no panel letter unless the user sets one
+APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(84, 65)),   # v2.16: no panel letter unless the user sets one; v2.33.0: ASM single column (84 mm; was Nature 89 mm)
                   list(legend_inside_x = 0.98, legend_inside_y = 0.98),        # v2.23.4: appended at the end (the dragged legend, top-right)
                   list(figure_labels = ""),                                     # v2.25.0: extra labels on the figure, one per line
                   list(facet_letters = "none", facet_size_mode = "each", facet_legends = "each", facet_n_panels = 2),   # v2.26.0: panel letters, panel size, legends (Panels section); v2.27.2: each panel full size with its own legend inside
@@ -7608,7 +7630,7 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
     }
   } else if (style == "box") {
     g <- g + geom_boxplot(aes(color = sample, fill = sample), width = 0.6, alpha = 0.25, outlier.shape = 1,
-                          outlier.size = ptsz * 0.6, linewidth = pt2lw(0.5))
+                          outlier.size = ptsz, linewidth = pt2lw(0.5))
   } else {
     g <- g +
       geom_violin(aes(color = sample, fill = sample), trim = FALSE, scale = "width", width = 0.8, alpha = 0.3,
@@ -7617,9 +7639,9 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
                     width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path")
   }
   g <- g + if (is.null(pt_col))
-    geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz * 0.6, stroke = pt2lw(0.5), position = jit)
+    geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)   # v2.33.0: replicate circles at the default point size (were 0.6 x)
   else
-    geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz * 0.6, stroke = pt2lw(0.5), position = jit)
+    geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)
   if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)))   # v2.22: markup in a facet title
   g + scale_color_manual(values = cols_by_label, guide = if (style == "bar") "none" else kg, name = NULL) +     # (bars map fill only, dots colour only:
     scale_fill_manual(values = cols_by_label, guide = if (style == "dot") "none" else kg, name = NULL) +        #  a key only for the scale that has data)
@@ -8113,7 +8135,7 @@ OLD_NEVER_GLOBAL <- c("file", "loadSettings", "selected_samples", "time_filter_r
                       "samples_deselect_all", "saveSettings", "clearSettings", "load_demo", "compare_file")
 # v2.25.1: what a table widget reports about itself (rows on screen, sort, search box) is not a setting: never saved, never
 # loaded. A file saved after a visit to the Statistics tab came back as "7 settings had the wrong type and were ignored".
-TABLE_STATE_PREFIXES <- c("data_view_table_", "stats_tab_summary_", "panelcfg_", "panelpick_", "panelsmp_")   # v2.26.0: per-panel boxes are saved as panel_settings
+TABLE_STATE_PREFIXES <- c("data_view_table_", "stats_tab_summary_", "panelcfg_", "panelpick_", "panelsmp_", "afig_")   # v2.34.0: per-figure boxes are saved as figure_settings   # v2.26.0: per-panel boxes are saved as panel_settings
 is_table_state_key <- function(nm) {
   out <- rep(FALSE, length(nm))
   for (pfx in TABLE_STATE_PREFIXES) out <- out | startsWith(nm, pfx)
@@ -9729,6 +9751,96 @@ PANEL_CFG_LEGEND_CHOICES <- c("As the figure" = "", "Right (outside)" = "right",
                               "Inside: top-left" = "inside-top-left", "Inside: top-right" = "inside-top-right",
                               "Inside: bottom-left" = "inside-bottom-left", "Inside: bottom-right" = "inside-bottom-right",
                               "Inside: where dragged" = "inside-custom", "None" = "none")   # v2.27.4: drag a panel's legend on the figure
+# v2.34.0: each analysis figure's own settings (Analysis figures > This figure's own settings). Blank = the figure's own
+# default, so a figure nobody has touched is drawn exactly as before. Stored per figure type (rv$afig_cfg), so the composed
+# figure, Download all and the reports draw every figure with its own settings, not the one on screen.
+AFIG_FIELDS <- c("title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y",
+                 "xmin", "xmax", "ymin", "ymax", "xstep", "ystep",
+                 "panel_w", "panel_h", "export_w", "export_h",
+                 "point_size", "bar_width", "cap_width", "sort")
+AFIG_NUM_FIELDS <- c("legend_x", "legend_y", "xmin", "xmax", "ymin", "ymax", "xstep", "ystep",
+                     "panel_w", "panel_h", "export_w", "export_h", "point_size", "bar_width", "cap_width")
+AFIG_SORT_CHOICES <- c("As the legend order" = "", "Alphabetical" = "alpha", "By value, low to high" = "asc", "By value, high to low" = "desc")
+# What each figure type can take: a control it cannot use is not shown (and not applied)
+AFIG_BAR_FIGURES <- c("metric_summary", "auc", "time_to_threshold", "od_at_times")   # bars / dots per sample, with whisker caps
+afig_caps <- function(type) {
+  time_x <- c("growth_rate", "od_rate", "normalized", "difference", "replicate_overlay", "landmarks", "phases",
+              "fit_overlay", "lysed_fraction", "per_time", "replicate_facets", "metric_explorer")
+  no_y   <- c("heatmap", "phenotype_heatmap", "treatment_effects", "metric_summary")   # a sample / metric axis, or one free y per facet
+  out <- c("title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y", "panel_w", "panel_h", "export_w", "export_h")
+  if (type %in% time_x) out <- c(out, "xmin", "xmax", "xstep")
+  if (!(type %in% no_y)) out <- c(out, "ymin", "ymax", "ystep")
+  if (!(type %in% c("heatmap", "phenotype_heatmap"))) out <- c(out, "point_size")
+  if (type %in% AFIG_BAR_FIGURES) out <- c(out, "bar_width", "cap_width")
+  if (type %in% c("auc", "time_to_threshold")) out <- c(out, "sort")
+  out
+}
+afig_num  <- function(v) { v <- suppressWarnings(as.numeric(if (is.null(v)) NA else unlist(v))[1]); if (length(v) == 1L && is.finite(v)) v else NA_real_ }
+afig_text <- function(v) { v <- as.character(if (is.null(v)) "" else unlist(v))[1]; if (length(v) != 1L || is.na(v)) "" else trimws(v) }
+# The plain text a label draws (a string, or a plotmath expression's strings and names in reading order): what the page
+# matches against the figure's own <text> elements to make the title and axis titles clickable
+label_plain_text <- function(lab) {
+  if (is.null(lab)) return("")
+  if (is.character(lab)) return(paste(lab, collapse = " "))
+  skip <- c("paste", "paste0", "[", "^", "list", "italic", "bold", "plain", "bolditalic", "symbol", "atop", "*", "~", "group", "bgroup", "''", "underline", "textstyle", "scriptstyle", "displaystyle")
+  walk <- function(e) {
+    if (is.character(e) || is.numeric(e)) return(as.character(e))
+    if (is.name(e)) { nm <- as.character(e); return(if (nm %in% skip) character(0) else nm) }
+    if (is.call(e) || is.expression(e)) { parts <- as.list(e); if (is.call(e)) parts <- parts[-1]; return(unlist(lapply(parts, walk))) }
+    character(0)
+  }
+  paste(tryCatch(walk(lab), error = function(e) character(0)), collapse = "")
+}
+# A blank-free copy of one figure's settings (only known fields, one plain value each): what is saved and compared
+afig_clean <- function(cfg) {
+  if (!is.list(cfg)) return(list())
+  out <- list()
+  for (f in intersect(names(cfg), AFIG_FIELDS)) {
+    v <- if (f %in% AFIG_NUM_FIELDS) afig_num(cfg[[f]]) else substr(afig_text(cfg[[f]]), 1L, 500L)
+    if ((is.numeric(v) && is.finite(v)) || (is.character(v) && nzchar(v))) out[[f]] <- v
+  }
+  out
+}
+# A continuous position scale's breaks every `step` data units (a log scale, or more than 200 ticks, keeps its own)
+afig_step_breaks <- function(step) {
+  force(step)
+  function(lims) {
+    lims <- lims[is.finite(lims)]; if (length(lims) < 2L) return(numeric(0))
+    lo <- min(lims); hi <- max(lims)
+    if ((hi - lo) / step > 200) return(scales::extended_breaks()(c(lo, hi)))
+    st <- ceiling(lo / step - 1e-9) * step
+    round(seq(st, hi + step * 1e-9, by = step), 10)
+  }
+}
+afig_set_step <- function(p, aes, step) {
+  if (!is.finite(step) || step <= 0) return(p)
+  sl <- p$scales; idx <- which(vapply(sl$scales, function(sc) aes %in% sc$aesthetics, NA))
+  if (!length(idx)) return(p + (if (identical(aes, "x")) ggplot2::scale_x_continuous else ggplot2::scale_y_continuous)(breaks = afig_step_breaks(step)))
+  sc <- sl$scales[[idx[1]]]
+  if (!inherits(sc, "ScaleContinuousPosition")) return(p)                      # a sample / category axis
+  tr <- tryCatch(sc$get_transformation(), error = function(e) sc$trans)
+  if (!is.null(tr) && grepl("log|reverse|sqrt", tr$name %||% "")) return(p)    # log axes keep their decades
+  sc2 <- sc$clone(); sc2$breaks <- afig_step_breaks(step); sl$scales[[idx[1]]] <- sc2
+  p
+}
+# Bar width and whisker-cap width as a share of their defaults (0.6 and 0.3 of one sample's slot): every column / bar and
+# every error bar of the figure. The layers are copied, never changed in place (a layer is shared by reference).
+afig_set_widths <- function(p, bar = NA_real_, cap = NA_real_) {
+  sw <- function(l, k) {
+    l2 <- ggplot2::ggproto(NULL, l)      # (ggplot2 4 keeps an error bar's width in both lists)
+    if (!is.null(l$aes_params$width)) { ap <- l$aes_params; ap$width <- ap$width * k; l2$aes_params <- ap }
+    gp <- l$geom_params
+    if (!is.null(gp$width) || is.null(l$aes_params$width)) { gp$width <- (gp$width %||% 0.9) * k; l2$geom_params <- gp }
+    l2
+  }
+  p$layers <- lapply(p$layers, function(l) {
+    if (is.finite(bar) && bar > 0 && inherits(l$geom, c("GeomCol", "GeomBar", "GeomRect")) && !inherits(l$geom, "GeomTile")) sw(l, bar / 0.6)
+    else if (is.finite(cap) && cap >= 0 && inherits(l$geom, "GeomErrorbar")) sw(l, cap / 0.3)
+    else l
+  })
+  p
+}
+
 # One panel's settings onto its own figure: title, legend place and title, axis titles, axis ranges (a blank bound keeps
 # the figure's own). The samples' colours, markers and names stay those of the whole figure.
 apply_panel_cfg <- function(pg, cfg, subscripts = TRUE) {
@@ -10529,6 +10641,71 @@ ui <- fluidPage(lang = "en",
              t.setAttribute('aria-label', 'Click to edit ' + (kind === 'sample' ? s : kind.replace(/_/g, ' ')));
            });
          }
+         // v2.34.0: the analysis figure (#analysis_plot_svg). Its title and axis titles are matched to the plain text in
+         // #kc_afig_data row by row (a subscript's pieces are one title) and write to that figure's own boxes; the sample
+         // names write to the sample rows as on the main figure. A name just under the panel (samples on the x axis) is
+         // marked data-kc-axis so the key's drag handle never takes it.
+         function kcAfigData() {
+           var host = document.getElementById('analysis_plot_svg'), d = host && host.querySelector('#kc_afig_data'); if (!d) return null;
+           try { return JSON.parse(d.textContent || '{}'); } catch (e) { return null; }
+         }
+         function kcNorm(s) { return String(s || '').replace(/\\s+/g, ''); }
+         function kcMarkAfig() {
+           var host = document.getElementById('analysis_plot_svg'); if (!host) return;
+           var data = kcAfigData(), svg = host.querySelector('svg'); if (!data || !svg) return;
+           var ids = data.ids || {}, ss = kcSamples(), P = null, vbb = svg.viewBox && svg.viewBox.baseVal;
+           if (vbb && vbb.width) {
+             var A = vbb.width * vbb.height;
+             kcRects(svg).forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && (!P || a > P.w * P.h)) P = q; });
+           }
+           function tag(t, kind, id, label) {
+             t.setAttribute('data-kc', kind); if (id) t.setAttribute('data-kc-id', id);
+             t.classList.add('kc-ed'); t.setAttribute('aria-label', 'Click to edit ' + label);
+           }
+           function box(t) { try { var b = t.getBBox(); return b.width > 0 ? b : null; } catch (e) { return null; } }
+           var rest = [];
+           svg.querySelectorAll('text').forEach(function(t) {
+             if (/rotate\\(-90/.test(t.getAttribute('transform') || '')) { if (data.ylab && ids.ylab) tag(t, ids.ylab, null, 'the y-axis title'); return; }
+             var s = (t.textContent || '').trim(), i, b;
+             for (i = 0; i < ss.length; i++) if (s && ss[i].name === s) {
+               tag(t, 'sample', ss[i].id, s); b = box(t);
+               if (P && b && b.y >= P.y + P.h - 0.5 && b.y <= P.y + P.h + 0.16 * P.h && b.x + b.width / 2 >= P.x && b.x + b.width / 2 <= P.x + P.w)
+                 t.setAttribute('data-kc-axis', '1');
+               return;
+             }
+             b = box(t); if (b) rest.push({t: t, b: b});
+           });
+           // the other texts in rows (one baseline, give or take a subscript), each row read left to right; any run of a row
+           // that reads as the title or the x-axis title is that title
+           rest.sort(function(a, b) { return (a.b.y + a.b.height / 2) - (b.b.y + b.b.height / 2); });
+           var rows = [];
+           rest.forEach(function(o) {
+             var cy = o.b.y + o.b.height / 2, last = rows[rows.length - 1];
+             if (last && Math.abs(cy - last.cy) < 0.75 * Math.max(o.b.height, last.h)) { last.items.push(o); last.h = Math.max(last.h, o.b.height); }
+             else rows.push({cy: cy, h: o.b.height, items: [o]});
+           });
+           var want = [];
+           if (data.title && ids.title) want.push({kind: ids.title, text: kcNorm(data.title), label: 'the title'});
+           if (data.xlab && ids.xlab) want.push({kind: ids.xlab, text: kcNorm(data.xlab), label: 'the x-axis title'});
+           rows.forEach(function(r) {
+             r.items.sort(function(a, b) { return a.b.x - b.b.x; });
+             for (var i = 0; i < r.items.length; i++) {
+               var acc = '';
+               for (var j = i; j < r.items.length; j++) {
+                 acc += kcNorm(r.items[j].t.textContent);
+                 want.forEach(function(w) {
+                   if (!w.done && acc === w.text) { w.done = true; for (var k = i; k <= j; k++) tag(r.items[k].t, w.kind, null, w.label); }
+                 });
+               }
+             }
+           });
+         }
+         // the text the box shows when it is blank (automatic): what the figure draws
+         function kcAfigCur(kind) {
+           var d = kcAfigData(); if (!d || !d.ids) return '';
+           for (var k in d.ids) if (d.ids[k] === kind) return d[k] || '';
+           return '';
+         }
          function kcSetText(id, v) {
            var e = document.getElementById(id); if (!e) return;
            if (window.jQuery) jQuery(e).val(v).trigger('input');
@@ -10571,7 +10748,7 @@ ui <- fluidPage(lang = "en",
              var ni = document.getElementById('qe_name_' + id); if (!ni) return;
              var row = ni.closest('.kc-qe-row'); kcCur.sample = row ? row.getAttribute('data-sample') : null;
              cur = ni.value || ni.placeholder || '';
-           } else cur = kcVal(kind);
+           } else cur = kcVal(kind) || (kind.indexOf('afig_') === 0 ? kcAfigCur(kind) : '');
            txt.value = cur; txt.setAttribute('aria-label', 'New text');
            txt.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { kcApply(); } });
            kcPop.appendChild(txt);
@@ -10596,7 +10773,7 @@ ui <- fluidPage(lang = "en",
            txt.focus(); txt.select();
          }
          document.addEventListener('click', function(ev) {
-           var t = ev.target && ev.target.closest ? ev.target.closest('#od_plot_svg text.kc-ed') : null;
+           var t = ev.target && ev.target.closest ? ev.target.closest('#od_plot_svg text.kc-ed, #analysis_plot_svg text.kc-ed') : null;
            if (t) { kcOpen(t); return; }
            if (ev.target && ev.target.classList && (ev.target.classList.contains('kc-leg-drag') || ev.target.classList.contains('kc-lab-drag'))) return;   // the legend overlay: its own mouseup opened (or left) the editor
            if (kcPop && kcPop.style.display !== 'none' && !kcPop.contains(ev.target)) kcClose();
@@ -10684,16 +10861,17 @@ ui <- fluidPage(lang = "en",
          // box and the panel, both read off the figure); outside the panel a label names the side it will go to (the figure
          // then grows on that side, the panel keeps its size). The copy stays until the redrawn figure arrives: no jump back.
          var kcGhostSvg = null;
-         function kcDropGhost() {
-           var host = document.getElementById('od_plot_svg'); if (!host) return;
-           host.querySelectorAll('.kc-leg-ghost, .kc-leg-veil, .kc-leg-hint').forEach(function(e) { e.remove(); });
+         function kcDropGhost() {   // v2.34.0: on either figure
+           document.querySelectorAll('#od_plot_svg .kc-leg-ghost, #od_plot_svg .kc-leg-veil, #od_plot_svg .kc-leg-hint, ' +
+                                     '#analysis_plot_svg .kc-leg-ghost, #analysis_plot_svg .kc-leg-veil, #analysis_plot_svg .kc-leg-hint').forEach(function(e) { e.remove(); });
            kcGhostSvg = null;
          }
          // v2.27.4: a figure of panels, each with its own legend (#kc_panel_legend_data: the panels in grid order). Every
          // panel's legend gets its own handle; it is dragged within its own panel (dropped there: legend_x / legend_y of that
          // panel) or out of it (that side of its panel). The other panels are not touched. Returns false for other figures.
-         function kcPanelLegDrag() {
-           var host = document.getElementById('od_plot_svg'); if (!host) return false;
+         function kcPanelLegDrag(hostId) {   // v2.34.0: hostId 'analysis_plot_svg' = the analysis figure's key (one panel)
+           hostId = hostId || 'od_plot_svg';
+           var host = document.getElementById(hostId); if (!host) return false;
            var dj = host.querySelector('#kc_panel_legend_data'); if (!dj) return false;
            var data; try { data = JSON.parse(dj.textContent || '{}'); } catch (e) { return false; }
            host.querySelectorAll('.kc-leg-drag').forEach(function(e) { e.remove(); });
@@ -10718,7 +10896,7 @@ ui <- fluidPage(lang = "en",
            // each legend entry belongs to the panel it sits in; one outside every panel to the panel on its left (a legend on
            // the right), above it (below), below it (above) or on its right (left)
            var groups = panels.map(function() { return []; });
-           host.querySelectorAll('svg text.kc-ed[data-kc=sample]').forEach(function(t) {
+           host.querySelectorAll('svg text.kc-ed[data-kc=sample]:not([data-kc-axis])').forEach(function(t) {
              var b; try { b = t.getBBox(); } catch (e) { return; } if (!(b.width > 0)) return;
              var cx = b.x + b.width / 2, cy = b.y + b.height / 2, hit = -1, bd = 1e12;
              panels.forEach(function(P, i) { if (hit < 0 && cx >= P.x && cx <= P.x + P.w && cy >= P.y && cy <= P.y + P.h) hit = i; });
@@ -10775,13 +10953,13 @@ ui <- fluidPage(lang = "en",
                  document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); document.body.classList.remove('kc-nosel');
                  if (!moved) {
                    ov.style.pointerEvents = 'none'; var under = document.elementFromPoint(e.clientX, e.clientY); ov.style.pointerEvents = '';
-                   var tx = under && under.closest ? under.closest('#od_plot_svg text.kc-ed') : null; if (tx) kcOpen(tx); return;
+                   var tx = under && under.closest ? under.closest('#od_plot_svg text.kc-ed, #analysis_plot_svg text.kc-ed') : null; if (tx) kcOpen(tx); return;
                  }
                  if (hint) hint.style.display = 'none';
                  if (!drop || (!drop.inside && drop.side === pos)) { kcDropGhost(); ov.style.visibility = ''; return; }
                  if (window.Shiny && Shiny.setInputValue)
-                   Shiny.setInputValue('kc_panel_legend_drop', {panel: it.name, inside: drop.inside, fx: drop.fx, fy: drop.fy, side: drop.side, n: Date.now()}, {priority: 'event'});
-                 setTimeout(function() { if (kcGhostSvg === svg) { kcDropGhost(); kcPanelLegDrag(); } }, 6000);   // no redraw came: put things back
+                   Shiny.setInputValue(hostId === 'od_plot_svg' ? 'kc_panel_legend_drop' : 'kc_afig_legend_drop', {panel: it.name, inside: drop.inside, fx: drop.fx, fy: drop.fy, side: drop.side, n: Date.now()}, {priority: 'event'});
+                 setTimeout(function() { if (kcGhostSvg === svg) { kcDropGhost(); kcPanelLegDrag(hostId); } }, 6000);   // no redraw came: put things back
                }
                document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
              });
@@ -10969,11 +11147,18 @@ ui <- fluidPage(lang = "en",
            });
            if (hit) kcPlace(hit); else kcClose();
          }
+         function kcAfterRenderAfig() {
+           kcMarkAfig(); kcPanelLegDrag('analysis_plot_svg');
+           if (!kcCur || !kcPop || kcCur.kind.indexOf('afig_') !== 0) return;
+           var hit = document.querySelector('#analysis_plot_svg text.kc-ed[data-kc=' + kcCur.kind + ']');
+           if (hit) kcPlace(hit); else kcClose();
+         }
          if (window.jQuery) {
            jQuery(document).on('shiny:value', function(ev) {
              if (ev.name === 'od_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRender);
+             if (ev.name === 'analysis_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRenderAfig);
            });
-           jQuery(document).on('shiny:idle', kcMark);
+           jQuery(document).on('shiny:idle', function() { kcMark(); kcMarkAfig(); });
            jQuery(document).on('shiny:inputchanged', function(ev) { if (ev.name === 'canvas_edit' && !ev.value) kcClose(); });
          }
        })();
@@ -11061,10 +11246,10 @@ ui <- fluidPage(lang = "en",
     # v2.23.2: Copy figure -- the preview (inline SVG or PNG) is drawn to a PNG in the browser and put on the clipboard
     tags$script(HTML(
       "(function() {
-         var SEL = {main: ['#od_plot_svg svg', '#od_plot_img img', '#od_plot img'], analysis: ['#analysis_img img', '#analysis_plot img'],
+         var SEL = {main: ['#od_plot_svg svg', '#od_plot_img img', '#od_plot img'], analysis: ['#analysis_plot_svg svg', '#analysis_img img', '#analysis_plot img'],
                     fit: ['#fit_img img', '#fit_plot img'], compose: ['#compose_img img', '#compose_plot img'],
                     compare: ['#compare_img img', '#compare_plot img'], legend_key: ['#legend_key_preview img']};
-         var BOX = {main: '#od_plot_svg, #od_plot_img, #od_plot', analysis: '#analysis_img, #analysis_plot', fit: '#fit_img, #fit_plot',
+         var BOX = {main: '#od_plot_svg, #od_plot_img, #od_plot', analysis: '#analysis_plot_svg, #analysis_img, #analysis_plot', fit: '#fit_img, #fit_plot',
                     compose: '#compose_img, #compose_plot', compare: '#compare_img, #compare_plot', legend_key: '#legend_key_preview'};
          function figEl(kind) {
            var l = SEL[kind] || [];
@@ -12003,14 +12188,14 @@ ui <- fluidPage(lang = "en",
                    div(class = "panel-section",
                        h4("Target Journal & Width", class = "panel-title"),
                        p(style = "font-size:.8em;color:#777;margin-top:-4px;",
-                         "Sets the export size to a real column width, text to Arial 6-8 pt, lines to ",
+                         "Sets the export size to a real column width, text to Arial 8-10 pt, lines to ",
                          "0.5-0.75 pt, the Okabe-Ito colour-blind-safe palette, and the legend inside the ",
                          "panel. Everything it sets stays an ordinary control you can adjust. ",
                          "Export as SVG, edit in Inkscape, never rescale. See docs/FIGURE_STANDARDS.md."),
                        selectInput("journal_family", "Journal:",
                                    choices  = setNames(names(JOURNAL_PRESETS),
                                                        vapply(JOURNAL_PRESETS, `[[`, "", "label")),
-                                   selected = "nature"),
+                                   selected = APP_DEFAULTS$journal_family),
                        selectInput("journal_columns", "Width:",
                                    choices  = c("Single column"                               = "single",
                                                 "1.5 columns"                                 = "onehalf",
@@ -12018,7 +12203,7 @@ ui <- fluidPage(lang = "en",
                                                 "Half of a double column (one panel of two)" = "half_double"),
                                    selected = "single"),
                        conditionalPanel(condition = "input.journal_family == 'custom'",
-                                        numericInput("journal_custom_width_mm", "Width (mm):", 89, 20, 300, 1)),
+                                        numericInput("journal_custom_width_mm", "Width (mm):", APP_DEFAULTS$journal_custom_width_mm, 20, 300, 1)),
                        numericInput("journal_height_mm", "Height (mm):", 65, 20, 250, 1),
                        textInput("journal_panel_label", "Panel label (optional):", "", placeholder = "a"),
                        uiOutput("journal_preset_summary"),
@@ -12043,7 +12228,7 @@ ui <- fluidPage(lang = "en",
                          "Band style: thin lines, no points, a shaded band, L-shaped axes. Presentation slide: 10 x 7.5 in PNG, large text, thick lines. ",
                          "PDF vector: 7 x 5 in PDF with embedded fonts. Like the presets above they only set ordinary controls."),
                        p(style = "font-size:.78em;color:#777;margin-top:4px;",
-                         "The app starts in the journal standard (Nature single column, 89 x 65 mm). ",
+                         "The app starts in the journal standard (ASM single column, 84 mm wide, a 65 x 65 mm panel; v2.33.0). ",
                          "Legacy look restores the pre-v2.14 start: 10 x 8 in, 20 pt text, PDF, pixel canvas."),
                        p(style = "font-size:.78em;color:#777;margin-top:6px;",
                          "Use Save Settings afterwards to keep the result as a reusable style file.")
@@ -12437,7 +12622,8 @@ ui <- fluidPage(lang = "en",
                 selectInput("analysis_type", "Figure:",
                             choices = ANALYSIS_FIGURE_CHOICES,
                             selected = "metric_summary"),
-                textInput("analysis_panel_label", "Panel label:", APP_DEFAULTS$analysis_panel_label, placeholder = "b")
+                textInput("analysis_panel_label", "Panel label:", APP_DEFAULTS$analysis_panel_label, placeholder = "b"),
+                uiOutput("afig_settings_ui")   # v2.34.0: this figure's own title, axes, legend, size and style
               ),
               column(3,
                 conditionalPanel("input.analysis_type == 'metric_summary'",
@@ -13570,7 +13756,7 @@ server <- function(input, output, session) {
     intersect(v, as.character(valid))
   }
   palette_in <- function() { p <- sel1("color_palette"); if (is.null(p) || !(p %in% SELECT_INPUT_CHOICES$color_palette)) "custom" else p }
-  jfam <- function() { f <- sel1("journal_family"); if (is.null(f) || !(f %in% names(JOURNAL_PRESETS))) "nature" else f }
+  jfam <- function() { f <- sel1("journal_family"); if (is.null(f) || !(f %in% names(JOURNAL_PRESETS))) "asm" else f }
   # Round 3: the selection read from the sample box: only samples of the loaded file count (a stale or scripted selection with
   # unknown names must not run a render, a colour observer and a style card per name). NULL when nothing valid is selected.
   sel_samples <- function() {
@@ -13624,6 +13810,7 @@ server <- function(input, output, session) {
                            contentType = contentType, outputArgs = outputArgs)
   
   rv <- reactiveValues(
+    afig_cfg          = list(),  # v2.34.0: each analysis figure's own settings (type -> AFIG_FIELDS)
     float_pos         = list(),  # v2.25.0: sample name -> c(fx, fy), the dragged place of its floating label (panel fractions)
     note_pos          = list(),  # v2.25.0: extra label text -> c(fx, fy)
     data              = NULL,
@@ -14499,7 +14686,7 @@ server <- function(input, output, session) {
                            "time_filter_range", "exclude_timepoints",
                            # v2.24.1: buttons and file pickers are not settings (they were written into the file, and the colour-map picker's
                            # upload record came back as a "wrong type" warning)
-                           "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",
+                           "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",
                            "apply_journal_preset", "apply_journal_preset_bar", "apply_legacy_look",
                            "main_panel_width", "sticky_viewport_height", "boot_run", "sidebar_jump", "kc_copy_result",
                            # v2.22: data-tab and per-file inputs (the replicate exclusions belong to the file, not to the look)
@@ -14578,6 +14765,8 @@ server <- function(input, output, session) {
                                on_screen <- if (is.null(pm)) character(0) else unique(c(pm$levels, vapply(pm$levels, pkey, ""), names(cur)))
                                c(rv$panel_cfg[setdiff(names(rv$panel_cfg), on_screen)], cur) }), error = function(e) list())
       if (length(pcs)) doc$panel_settings <- pcs                                        # v2.26.0: each panel's own settings
+      afs <- tryCatch(isolate(afig_cfg_all()), error = function(e) list())
+      if (length(afs)) doc$figure_settings <- afs                                      # v2.34.0: each analysis figure's own settings
       pks <- tryCatch(isolate(if (identical(sel1("facet_source", "group"), "pick")) panel_picks_now() else NULL), error = function(e) NULL)
       if (length(pks)) doc$panel_picks <- lapply(pks, function(q) list(name = q$name, samples = as.list(q$samples)))   # v2.26.0
       doc
@@ -14814,6 +15003,10 @@ server <- function(input, output, session) {
                else if (identical(f, "legend")) updateSelectInput(session, nm, selected = v %||% "")
                else updateTextInput(session, nm, value = v %||% ""), error = function(e) NULL)
     }
+    rv$afig_cfg <- list()                                # v2.34.0: each analysis figure's own settings
+    if (is.list(s$figure_settings)) for (ty in intersect(names(s$figure_settings), unname(ANALYSIS_FIGURE_CHOICES))) {
+      cf <- afig_clean(s$figure_settings[[ty]]); if (length(cf)) rv$afig_cfg[[ty]] <- cf }
+    afig_reset_boxes()
     rv$panel_picks <- list()                             # v2.26.0: the picked samples of each panel
     if (is.list(s$panel_picks)) for (k in seq_len(min(length(s$panel_picks), 26L))) {
       q <- s$panel_picks[[k]]; if (!is.list(q)) next
@@ -14837,7 +15030,7 @@ server <- function(input, output, session) {
     # Skip anything data-specific or per-sample — only visual controls
     data_inputs     <- c("file","loadSettings","selected_samples",
                          "time_filter_range","exclude_timepoints",
-                         "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",   # v2.24.1 (files saved before it carry them)
+                         "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",   # v2.24.1 (files saved before it carry them)
                          "apply_journal_preset", "apply_journal_preset_bar", "apply_legacy_look",
                          "main_panel_width", "sticky_viewport_height", "boot_run", "sidebar_jump", "kc_copy_result",
                            # v2.22: data-tab and per-file inputs (the replicate exclusions belong to the file, not to the look)
@@ -15073,6 +15266,7 @@ server <- function(input, output, session) {
     rv$float_pos <- list(); rv$note_pos <- list()          # v2.25.0: the dragged labels go back to their default column
     every_wanted(character(0))                              # v2.26.0: no sample in every panel
     rv$panel_cfg <- list()                                  # v2.26.0: and no per-panel settings
+    rv$afig_cfg <- list(); afig_reset_boxes()               # v2.34.0: and no per-figure settings
     rv$panel_picks <- list()                                # v2.26.0: nor picked samples
     for (nm in grep("^panelsmp_", names(input), value = TRUE))
       tryCatch(if (grepl("_name$|_color$", nm)) updateTextInput(session, nm, value = "") else updateSelectInput(session, nm, selected = ""),
@@ -16167,15 +16361,26 @@ server <- function(input, output, session) {
     if (identical(leg_pos, "inside-auto")) {
       # emptiest corner of the plotted data; too many entries, or a corner that
       # still holds data -> outside right
+      ug <- NULL
       if (!is.null(xy) && !is.null(xy$g)) {      # count along the lines, not just at the data points
         yy <- if (log_y) log10(ifelse(xy$y > 0, xy$y, NA_real_)) else xy$y
         dd <- densify_xy(xy$x, yy, xy$g, k = 8)
+        ug <- uniform_x_samples(xy$x, yy, xy$g, n = 200, xrange = xrange)   # v2.33.0: the lines by length along x
+        ug$y <- if (log_y) 10^ug$y else ug$y
         xy <- list(x = dd$x, y = if (log_y) 10^dd$y else dd$y, per_point = 8)
       }
       cnt <- if (is.null(xy)) c("top-left" = 0L)
-             else legend_corner_counts(xy$x, xy$y, log_y, box = inside_legend_box(n_entries, label_chars), yrange = if (isTRUE(force_inside)) yrange,
+             else legend_corner_counts(xy$x, xy$y, log_y, box = inside_legend_box(n_entries, label_chars, font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)), yrange = yrange,   # v2.33.0: the axis as drawn, whenever it is known
                                        xrange = xrange)   # v2.29.0 (review A4): the corners of the panel as drawn (a typed x range), not of the data's own time range
       if (!is.null(xy$per_point)) cnt <- cnt / xy$per_point   # interpolated points -> data-point equivalents
+      # v2.33.0: a line that runs through the key's corner for 4 % of the x range or more holds that corner, however few
+      # data points lie there: the key would hide it (a falling curve passing behind the key)
+      if (!is.null(ug) && nrow(ug)) {
+        run <- legend_corner_counts(ug$x, ug$y, log_y, box = inside_legend_box(n_entries, label_chars, font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)),
+                                    yrange = yrange, xrange = xrange)
+        hit <- run[names(cnt)] >= 8
+        cnt[hit] <- pmax(cnt[hit], INSIDE_LEGEND_MAX_POINTS)
+      }
       if (if (isTRUE(force_inside)) n_entries > PANEL_INSIDE_MAX_ENTRIES else (n_entries > INSIDE_LEGEND_MAX_ENTRIES || min(cnt) >= INSIDE_LEGEND_MAX_POINTS)) {
         layers <- c(layers, list(theme(legend.position = "right")))
       } else {
@@ -16315,6 +16520,91 @@ server <- function(input, output, session) {
   }
   cfg_id_k <- function(k, f) paste0("panelcfg_", panel_idp(k), "_", f)
   smp_id_k <- function(k, x, f) paste0("panelsmp_", panel_idp(k), "__", safe_id(x), "_", f)
+  # ── v2.34.0: each analysis figure's own settings ─────────────────────────────
+  # Boxes afig_<type>__<field>, drawn for the figure on screen; rv$afig_cfg holds what a file brought (and the values of
+  # figures not drawn yet). A figure is always built from ITS OWN settings (afig_cfg_get(type)), so the composed figure,
+  # Download all and the reports never borrow the settings of the figure on screen.
+  afig_id <- function(type, f) paste0("afig_", type, "__", f)
+  afig_cfg_get <- function(type) {
+    if (!length(type) || !nzchar(type)) return(list())
+    st <- rv$afig_cfg[[type]] %||% list()
+    setNames(lapply(AFIG_FIELDS, function(f) { v <- input[[afig_id(type, f)]]; if (is.null(v)) st[[f]] else v }), AFIG_FIELDS)
+  }
+  afig_cfg_all <- function() {
+    tys <- unique(c(names(rv$afig_cfg), unique(sub("__.*$", "", sub("^afig_", "", grep("^afig_.+__", names(input), value = TRUE))))))
+    tys <- intersect(tys, unname(ANALYSIS_FIGURE_CHOICES))
+    out <- list(); for (t in tys) { cf <- afig_clean(afig_cfg_get(t)); if (length(cf)) out[[t]] <- cf }
+    out
+  }
+  afig_reset_boxes <- function(types = NULL) {          # the boxes on screen back to blank (or to the store's values)
+    for (nm in grep("^afig_.+__", names(input), value = TRUE)) {
+      ty <- sub("__.*$", "", sub("^afig_", "", nm)); f <- sub("^.*__", "", nm)
+      if (!is.null(types) && !(ty %in% types)) next
+      v <- rv$afig_cfg[[ty]][[f]]
+      tryCatch(if (f %in% AFIG_NUM_FIELDS) updateNumericInput(session, nm, value = if (is.null(v)) NA else v)
+               else if (f %in% c("legend", "sort")) updateSelectInput(session, nm, selected = v %||% "")
+               else updateTextInput(session, nm, value = v %||% ""), error = function(e) NULL)
+    }
+  }
+  output$afig_settings_ui <- renderUI({
+    ty <- sel1("analysis_type", "metric_summary")
+    caps <- afig_caps(ty)
+    val <- function(f) { v <- isolate(input[[afig_id(ty, f)]]) %||% isolate(rv$afig_cfg[[ty]][[f]]) %||% (if (f %in% AFIG_NUM_FIELDS) NA else "")
+                         if (f %in% AFIG_NUM_FIELDS) afig_num(v) else afig_text(v) }
+    txt <- function(f, lab, ph = "automatic") if (f %in% caps) textInput(afig_id(ty, f), lab, val(f), placeholder = ph)
+    num <- function(f, lab, mn = NA, mx = NA, st = NA) if (f %in% caps) numericInput(afig_id(ty, f), lab, val(f), mn, mx, st)
+    # side by side whatever the column width (bootstrap columns stack in the narrow controls column)
+    row_of <- function(...) { a <- Filter(Negate(is.null), list(...)); if (!length(a)) NULL else div(class = "kc-afig-row", a) }
+    two <- function(a, b) row_of(a, b); three <- function(a, b, c) row_of(a, b, c)
+    leg_id <- afig_id(ty, "legend")
+    any_set <- length(afig_clean(isolate(afig_cfg_get(ty)))) > 0L
+    tags$details(class = "kc-afig", open = if (any_set) NA else NULL,
+      tags$style(HTML(".kc-afig .kc-afig-row{display:flex;gap:6px}.kc-afig .kc-afig-row>*{flex:1 1 0;min-width:0}.kc-afig .form-group{margin-bottom:4px}.kc-afig label{font-size:.78em;margin-bottom:1px}.kc-afig .form-control{height:26px;padding:2px 6px;font-size:.85em}.kc-afig .selectize-input{min-height:26px;padding:3px 6px;font-size:.85em}")),
+      tags$summary(style = "cursor:pointer;font-weight:600;font-size:.9em;margin:4px 0;", "This figure's own settings"),
+      p(style = "font-size:.75em;color:#777;margin:2px 0 6px;",
+        "Kept for this figure only and saved in the project. Blank = automatic. Click a title, an axis title or a name on the ",
+        "figure to edit it there; drag the key to move it."),
+      txt("title", "Title:", "none"),
+      two(txt("xlab", "X-axis title:"), txt("ylab", "Y-axis title:")),
+      two(if ("legend" %in% caps) selectInput(leg_id, "Legend:", setNames(unname(PANEL_CFG_LEGEND_CHOICES), sub("^As the figure$", "Automatic", names(PANEL_CFG_LEGEND_CHOICES))), selected = val("legend")),
+          txt("legend_title", "Legend title:", "none")),
+      conditionalPanel(sprintf("input['%s'] == 'inside-custom'", leg_id),
+        two(num("legend_x", "Legend x (0-1):", 0, 1, 0.01), num("legend_y", "Legend y (0-1):", 0, 1, 0.01))),
+      three(num("xmin", "X min:"), num("xmax", "X max:"), num("xstep", "X tick every:", 0)),
+      three(num("ymin", "Y min:"), num("ymax", "Y max:"), num("ystep", "Y tick every:", 0)),
+      conditionalPanel("input.panel_size_mode == 'fixed'",
+        two(num("panel_w", "Panel width (mm):", 10, 400, 1), num("panel_h", "Panel height (mm):", 10, 400, 1))),
+      conditionalPanel("input.panel_size_mode != 'fixed'",
+        two(num("export_w", "Figure width (mm):", 20, 600, 1), num("export_h", "Figure height (mm):", 20, 600, 1))),
+      three(num("point_size", "Point size:", 0.2, 10, 0.1), num("bar_width", "Bar width (0.6):", 0.05, 1, 0.05), num("cap_width", "Cap width (0.3):", 0, 1, 0.05)),
+      if ("sort" %in% caps) selectInput(afig_id(ty, "sort"), "Sample order:", AFIG_SORT_CHOICES, selected = val("sort")),
+      actionButton("afig_reset", "Reset this figure", class = "btn-xs", style = "margin-bottom:6px;"))
+  })
+  observeEvent(input$afig_reset, {
+    ty <- sel1("analysis_type", "metric_summary")
+    rv$afig_cfg[[ty]] <- NULL
+    for (f in AFIG_FIELDS) { nm <- afig_id(ty, f); if (!is.null(input[[nm]]))
+      tryCatch(if (f %in% AFIG_NUM_FIELDS) updateNumericInput(session, nm, value = NA)
+               else if (f %in% c("legend", "sort")) updateSelectInput(session, nm, selected = "")
+               else updateTextInput(session, nm, value = ""), error = function(e) NULL) }
+  })
+  # The key of an analysis figure dragged on the figure (the page script's kc_afig_legend_drop): inside its panel = that place,
+  # dropped outside = that side
+  observeEvent(input$kc_afig_legend_drop, {
+    d <- input$kc_afig_legend_drop; ty <- sel1("analysis_type", "metric_summary"); if (!is.list(d)) return()
+    cfg <- rv$afig_cfg[[ty]] %||% list()
+    if (isTRUE(d$inside)) {
+      fx <- min(max(afig_num(d$fx), 0), 1); fy <- min(max(afig_num(d$fy), 0), 1); if (!is.finite(fx) || !is.finite(fy)) return()
+      cfg$legend <- "inside-custom"; cfg$legend_x <- fx; cfg$legend_y <- fy
+      updateNumericInput(session, afig_id(ty, "legend_x"), value = fx); updateNumericInput(session, afig_id(ty, "legend_y"), value = fy)
+      updateSelectInput(session, afig_id(ty, "legend"), selected = "inside-custom")
+    } else {
+      side <- afig_text(d$side); if (!(side %in% c("right", "left", "top", "bottom"))) return()
+      cfg$legend <- side; updateSelectInput(session, afig_id(ty, "legend"), selected = side)
+    }
+    rv$afig_cfg[[ty]] <- cfg
+  })
+
   panel_cfg_id <- function(g, f) cfg_id_k(pkey(g), f)
   panel_cfg_get <- function(g) {
     st <- rv$panel_cfg[[pkey(g)]] %||% list()
@@ -16433,7 +16723,7 @@ server <- function(input, output, session) {
     pd <- if (identical(fsm, "each")) d else if (identical(fsm, "share")) pmax(10, d / c(nc, nr)) else d
     items <- lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2]))
     if (startsWith(fsm, "fit_")) {
-      fam <- sel1("journal_family", "nature")
+      fam <- sel1("journal_family", "asm")
       tw <- journal_width_mm(fam, sub("^fit_", "", fsm), input$journal_custom_width_mm %||% 89)
       if (!is.numeric(tw) || !is.finite(tw)) tw <- journal_width_mm(fam, "double", input$journal_custom_width_mm %||% 89)
       mh <- if (fam %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[fam]]$max_h else NA
@@ -17202,7 +17492,7 @@ server <- function(input, output, session) {
         corner <- if (n_vars > PANEL_INSIDE_MAX_ENTRIES) NULL else tryCatch(
           facet_inside_corner(plot_data$time, plot_data$mean_value, plot_data$variable, plot_data$group, grp_map$levels, ncol = fnc_f,
                               log_y = identical(sel1("y_scale_type"), "log"),
-                              box = inside_legend_box(n_vars, max(nchar(unname(leg_labels)), 1)),
+                              box = inside_legend_box(n_vars, max(nchar(unname(leg_labels)), 1), font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)),
                               # v2.29.0 (review A6): panels that share one y axis are measured against it (the range of all the
                               # data when none is typed), not each against its own points
                               yrange = y_lims %||% (if ((input$facet_scales %||% "fixed") %in% c("fixed", "free_x")) {
@@ -17214,7 +17504,7 @@ server <- function(input, output, session) {
       fsm <- sel1("facet_size_mode", "share")
       if (fsm %in% c("each", "fit_single", "fit_onehalf", "fit_double")) attr(p, "kc_panel_each") <- TRUE   # v2.26.0: read by fixed_panel_grob
       if (startsWith(fsm, "fit_")) {                       # v2.26.0: the whole figure as wide as a journal column (fixed_figure sizes the panels)
-        fam <- sel1("journal_family", "nature"); col <- sub("^fit_", "", fsm)
+        fam <- sel1("journal_family", "asm"); col <- sub("^fit_", "", fsm)
         tw <- journal_width_mm(fam, col, input$journal_custom_width_mm %||% 89)
         if (!is.numeric(tw) || !is.finite(tw)) tw <- journal_width_mm(fam, "double", input$journal_custom_width_mm %||% 89)
         mh <- if (fam %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[fam]]$max_h else NA
@@ -17392,6 +17682,11 @@ server <- function(input, output, session) {
       if (!is.finite(n) || n < 1) n <- length(sel_samples())
       h <- min(max(25, 10 * max(n, 1)), 400)
     }
+    if (kind %in% ANALYSIS_FIGURE_CHOICES) {     # v2.34.0: the figure's own panel size (each facet of a faceted figure gets it)
+      cf <- afig_cfg_get(kind); pw <- afig_num(cf$panel_w); ph <- afig_num(cf$panel_h)
+      if (is.finite(pw)) { w <- min(max(pw, 10), 400); if (!is.finite(ph) && kind %in% CURVE_KINDS && isTRUE(input$panel_square %||% TRUE)) h <- w }
+      if (is.finite(ph)) h <- min(max(ph, 10), 400)
+    }
     c(w, h)
   }
   # v2.29.3: dims = the panel size to use instead of the kind's own (Compose: every panel the size of the main figure's)
@@ -17438,8 +17733,17 @@ server <- function(input, output, session) {
   }
   # the figure size when a ggplot cannot be built yet (no data): the panel plus a typical margin
   fixed_fallback_in <- function(kind = "main") (panel_dims_mm(kind) + c(13, 12)) / 25.4
+  # v2.34.0: an analysis figure's size in the fit mode: its own width / height (mm) where set, else the export size
+  analysis_fit_size_in <- function(ty) {
+      cf <- afig_cfg_get(ty); sz <- export_size_in()
+      ew <- afig_num(cf$export_w); eh <- afig_num(cf$export_h)
+      if (!is.finite(ew) && !is.finite(eh)) return(sz)
+      if (is.finite(ew)) sz[1] <- min(max(ew, 20), 600) / 25.4
+      if (is.finite(eh)) sz[2] <- min(max(eh, 20), 600) / 25.4
+      c(safe_figure_size_in(sz[1], sz[2]))
+  }
   analysis_size_in <- function() {
-    if (!fixed_mode()) return(export_size_in())
+    if (!fixed_mode()) return(analysis_fit_size_in(sel1("analysis_type", "metric_summary")))
     tryCatch(size_from_grob(analysis_fixed_info(), sel1("analysis_type", "metric_summary")),
              error = function(e) { if (inherits(e, "shiny.silent.error")) fixed_fallback_in("metric_summary") else stop(e) })
   }
@@ -17586,8 +17890,13 @@ server <- function(input, output, session) {
         w <- 0; h <- 0
         for (i in hit) {
           nm <- g$layout$name[i]
-          if (grepl("left|right", nm)) w <- w + grid::convertWidth(g$widths[g$layout$l[i]], "in", valueOnly = TRUE)
-          else                         h <- h + grid::convertHeight(g$heights[g$layout$t[i]], "in", valueOnly = TRUE)
+          # v2.33.0: and the spacing track between the key and the panel (legend.box.spacing; 9 pt at the larger text)
+          gap_w <- function(j) if (j >= 1 && j <= length(g$widths)) { v <- grid::convertWidth(g$widths[j], "in", valueOnly = TRUE); if (is.finite(v) && v < 0.25) v else 0 } else 0
+          gap_h <- function(j) if (j >= 1 && j <= length(g$heights)) { v <- grid::convertHeight(g$heights[j], "in", valueOnly = TRUE); if (is.finite(v) && v < 0.25) v else 0 } else 0
+          if (grepl("right", nm))     w <- w + grid::convertWidth(g$widths[g$layout$l[i]], "in", valueOnly = TRUE) + gap_w(g$layout$l[i] - 1)
+          else if (grepl("left", nm)) w <- w + grid::convertWidth(g$widths[g$layout$l[i]], "in", valueOnly = TRUE) + gap_w(g$layout$l[i] + 1)
+          else if (grepl("bottom", nm)) h <- h + grid::convertHeight(g$heights[g$layout$t[i]], "in", valueOnly = TRUE) + gap_h(g$layout$t[i] - 1)
+          else                        h <- h + grid::convertHeight(g$heights[g$layout$t[i]], "in", valueOnly = TRUE) + gap_h(g$layout$t[i] + 1)
         }
         c(w, h)
       })
@@ -17605,8 +17914,8 @@ server <- function(input, output, session) {
     if (identical(input$preview_mode, "wysiwyg")) {
       z <- preview_zoom_for(img_id, sz)
       # v2.22: the main figure as the inline export SVG, so its labels can be clicked (checkbox canvas_edit)
-      if (isTRUE(input$canvas_edit %||% TRUE) && identical(img_id, "od_plot_img"))
-        return(uiOutput("od_plot_svg", class = "kc-canvas",
+      if (isTRUE(input$canvas_edit %||% TRUE) && img_id %in% c("od_plot_img", "analysis_img"))   # v2.34.0: the analysis figure too
+        return(uiOutput(if (identical(img_id, "od_plot_img")) "od_plot_svg" else "analysis_plot_svg", class = "kc-canvas",
                         title = "Right-click > Copy Image, the Copy figure button, or Cmd/Ctrl+C while hovering copies the figure; Download Image for a file.",
                         style = paste0("width:", round(sz[1] * 96 * z), "px;height:", round(sz[2] * 96 * z), "px;")))
       imageOutput(img_id,
@@ -17753,8 +18062,13 @@ server <- function(input, output, session) {
     } else
     txt  <- sprintf("Export: %s \u00b7 %s \u00b7 %s %s / %s pt \u00b7 lines %s / %s pt \u00b7 %s",
                     size_txt, jname, fnt, g(al), g(at), g(dl), g(xl), toupper(sel1("export_format", "svg")))
-    standard <- (fx || identical(u, "mm")) && al <= 8 && al >= 5 && at <= 8 && at >= 5 &&
+    # v2.33.0: text of 5-12 pt counts as journal-standard (ASM: at least 6 pt at final size; PLOS: 8-12 pt); a journal with a lower cap
+    # (Nature 5-7 pt, Cell Press 6-8 pt) is named in the header when the text is larger than it asks for
+    standard <- (fx || identical(u, "mm")) && al <= 12 && al >= 5 && at <= 12 && at >= 5 &&
       fnt %in% c("Arial", "Helvetica", "sans") && dl <= 1.5
+    cap <- c(nature = 7, cell = 8)[sel1("journal_family", "asm")]
+    if (length(cap) == 1L && is.finite(cap) && max(al, at) > cap)
+      txt <- paste0(txt, sprintf(" \u00b7 %s asks for text of %s pt or less (Labels & Formatting)", c(nature = "Nature", cell = "Cell Press")[sel1("journal_family", "asm")], cap))
     comp <- NULL
     if (identical(input$main_tabs, "Compose figure") && has_patchwork) {
       i <- tryCatch(compose_info(), error = function(e) NULL)
@@ -17824,6 +18138,48 @@ server <- function(input, output, session) {
     }
   })
   
+  # v2.34.0: the analysis figure as the inline export SVG, so its title, axis titles and key names can be clicked and its key
+  # dragged (the same page script as the main figure). kc_afig_data tells the page which texts are which: the drawn title and
+  # axis titles as plain text, the boxes they write to, and whether the key is drawn (only then can it be dragged).
+  afig_click_data <- function(ty, p) {
+    g <- tryCatch(kc_with_measure_device(ggplot2::ggplotGrob(p)), error = function(e) NULL)
+    lab_of <- function(nm) {
+      if (is.null(g)) return("")
+      i <- which(g$layout$name == nm); if (!length(i)) return("")
+      find <- function(x) { if (!is.null(x$label)) return(x$label); for (ch in x$children %||% list()) { v <- find(ch); if (!is.null(v)) return(v) }; NULL }
+      label_plain_text(tryCatch(find(g$grobs[[i[1]]]), error = function(e) NULL))
+    }
+    pos <- as.character(tryCatch(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme), error = function(e) "right"))[1]
+    leg_drawn <- !is.null(g) && any(grepl("^guide-box", g$layout$name) & vapply(g$grobs, function(x) !inherits(x, "zeroGrob"), NA)) && !identical(pos, "none")
+    list(type = ty, title = lab_of("title"), xlab = lab_of("xlab-b"), ylab = lab_of("ylab-l"),
+         ids = list(title = afig_id(ty, "title"), xlab = afig_id(ty, "xlab"), ylab = afig_id(ty, "ylab")),
+         legend = leg_drawn, faceted = inherits(p$facet, c("FacetWrap", "FacetGrid")))
+  }
+  output$analysis_plot_svg <- renderUI({
+    req(rv$data); need_a_sample()
+    ty <- sel1("analysis_type", "metric_summary")
+    sz <- analysis_size_in(); z <- preview_zoom_for("analysis_img", sz)
+    W  <- round(sz[1] * 96 * z); H <- round(sz[2] * 96 * z)
+    f  <- tempfile(fileext = ".svg"); on.exit(unlink(f), add = TRUE)
+    obj <- analysis_plot_obj()
+    tryCatch(ggsave(f, plot = obj, device = export_device("svg"), width = sz[1], height = sz[2], units = "in", bg = "white", limitsize = FALSE),
+      error = function(e) {
+        if (inherits(e, "shiny.silent.error")) stop(e)
+        msg <- friendly_error_message(e)
+        ggsave(f, plot = plot_error_figure(msg), device = export_device("svg"), width = min(sz[1], 6), height = min(sz[2], 4), units = "in", bg = "white")
+      })
+    sv <- svg_inline_for_preview(f, W, H)
+    if (is.null(sv)) return(p(class = "kc-qe-note", "Figure too large for on-canvas editing; untick 'Edit labels on the figure' to see the preview."))
+    p0 <- tryCatch(generate_analysis_plot(ty), error = function(e) NULL)
+    cd <- if (inherits(p0, "ggplot") && !is_placeholder_plot(p0)) tryCatch(afig_click_data(ty, p0), error = function(e) NULL) else NULL
+    # the key can be dragged when it lists the samples (not a colour bar) and the figure is one panel
+    pll <- if (!is.null(cd) && isTRUE(cd$legend) && !isTRUE(cd$faceted) && !(ty %in% c("heatmap", "phenotype_heatmap")))
+      list(panels = list(list(name = ty, pos = { lp <- afig_text(afig_cfg_get(ty)$legend); if (nzchar(lp)) lp else sel1("legend_position", "right") })))
+    tagList(HTML(sv),
+            if (!is.null(cd)) tags$script(type = "application/json", id = "kc_afig_data", HTML(as.character(jsonlite::toJSON(cd, auto_unbox = TRUE)))),
+            if (!is.null(pll)) tags$script(type = "application/json", id = "kc_panel_legend_data", HTML(as.character(jsonlite::toJSON(pll, auto_unbox = TRUE)))))
+  })
+
   output$downloadPlot <- downloadHandler(
     filename = function() main_download_name(),
     content  = function(file) {
@@ -18389,6 +18745,17 @@ server <- function(input, output, session) {
     tunit  <- time_unit_from_label(xlab_now())
     lw     <- nin("line_thickness", 1)
     ptsz   <- nin("shape_size", 3)
+    # v2.34.0: this figure's own settings (blank = as before); only what its type can take (afig_caps)
+    afc    <- afig_cfg_get(type); afcaps <- afig_caps(type)
+    af_n   <- function(f) if (f %in% afcaps) afig_num(afc[[f]]) else NA_real_
+    af_t   <- function(f) if (f %in% afcaps) afig_text(afc[[f]]) else ""
+    if (is.finite(af_n("point_size")) && af_n("point_size") > 0) ptsz <- af_n("point_size")
+    af_order <- function(smp, vals) {          # the sample order of a figure with its samples on the x axis
+      mode <- af_t("sort"); if (!nzchar(mode) || length(smp) < 2L) return(smp)
+      if (identical(mode, "alpha")) return(smp[order(tolower(unname(labs_v[smp])))])
+      m <- vapply(smp, function(x) { v <- vals[[x]]; v <- v[is.finite(v)]; if (length(v)) mean(v) else NA_real_ }, 0)
+      smp[order(m, decreasing = identical(mode, "desc"), na.last = TRUE)]
+    }
     tag    <- trimws(input$analysis_panel_label %||% "")
     ref    <- sel1("metrics_ref_sample", "")
     base_scales <- list(scale_color_manual(   values = cols, labels = labs_m, name = NULL),
@@ -18494,7 +18861,7 @@ server <- function(input, output, session) {
         g <- g +
           geom_crossbar(data = summ, aes(x = sample, y = mean, ymin = mean, ymax = mean, color = sample),
                         width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path") +
-          geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz * 0.6,
+          geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz,
                      stroke = pt2lw(0.5), position = position_jitter(width = 0.12, height = 0, seed = 1)) +
           facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric))) +
           scale_color_manual(values = setNames(unname(cols), unname(labs_v[names(cols)])), guide = if (axis_key) "legend" else "none", name = NULL) +
@@ -18653,7 +19020,7 @@ server <- function(input, output, session) {
         ggplot(nd, aes(x = time, y = ratio, color = variable, linetype = variable,
                        shape = variable, fill = variable, group = variable)) +
           geom_hline(yintercept = 1, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed") +
-          geom_line(linewidth = lw) + geom_point(size = ptsz * 0.7) +
+          geom_line(linewidth = lw) + geom_point(size = ptsz) +
           base_scales_nf + marker_scales(samps, aes_v, labs_m) +
           labs(x = x_label_obj(), y = axis_y_label(paste0(input$y_axis_label, " relative to ", ref_lab)))
       },
@@ -18712,7 +19079,7 @@ server <- function(input, output, session) {
           geom_errorbar(aes(ymin = mean - sd, ymax = mean + sd, color = sample),
                         width = 0, linewidth = pt2lw(0.5), na.rm = TRUE) +
           geom_point(data = d, aes(x = moi, y = value, color = sample), shape = 21, fill = "white",
-                     size = ptsz * 0.6, stroke = pt2lw(0.5)) +
+                     size = ptsz, stroke = pt2lw(0.5)) +
           geom_point(aes(color = sample, shape = sample, fill = sample), size = ptsz) +
           base_scales_nf + marker_scales(samps, aes_v, labs_m) +
           scale_x_log10(labels = scales::label_number(drop0trailing = TRUE, big.mark = ""),
@@ -18872,7 +19239,7 @@ server <- function(input, output, session) {
         leg_xy <- list(x = d$time, y = d$diff, g = d$variable)
         g <- ggplot(d, aes(x = time, y = diff, color = variable, linetype = variable, shape = variable, fill = variable, group = variable)) +
           geom_hline(yintercept = 0, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed") +
-          geom_line(linewidth = lw) + geom_point(size = ptsz * 0.7)
+          geom_line(linewidth = lw) + geom_point(size = ptsz)
         if (isTRUE(input$diff_mark %||% TRUE) && "p_adj_holm" %in% names(d)) {
           mk <- d[is.finite(d$p_adj_holm) & d$p_adj_holm < 0.05, , drop = FALSE]
           if (nrow(mk)) {
@@ -18918,7 +19285,7 @@ server <- function(input, output, session) {
         g <- ggplot(summ, aes(x = mx, y = my))
         if (grepl("^Per replicate", sel1("explorer_level", "Per replicate")))
           g <- g + geom_point(data = d, aes(x = x, y = y, color = sample), shape = 21, fill = "white",
-                              size = ptsz * 0.6, stroke = pt2lw(0.5), inherit.aes = FALSE, show.legend = FALSE)
+                              size = ptsz, stroke = pt2lw(0.5), inherit.aes = FALSE, show.legend = FALSE)
         if (any(is.finite(summ$ey)))
           g <- g + do.call(geom_linerange, c(list(data = summ, mapping = eb_aes_v, linewidth = pt2lw(0.5),
                                                   inherit.aes = FALSE, na.rm = TRUE, show.legend = FALSE), eb_fixed))
@@ -19119,10 +19486,10 @@ server <- function(input, output, session) {
         if (isTRUE(input$extract_points %||% TRUE))
           g <- g + if (sty == "bar")
             geom_point(data = x, aes(x = xpos, y = value), color = "grey15", shape = 21, fill = "white",
-                       size = ptsz * 0.6, stroke = pt2lw(0.5), position = pjit, show.legend = FALSE)
+                       size = ptsz, stroke = pt2lw(0.5), position = pjit, show.legend = FALSE)
           else
             geom_point(data = x, aes(x = xpos, y = value, color = sample), shape = 21, fill = "white",
-                       size = ptsz * 0.6, stroke = pt2lw(0.5), position = pjit, show.legend = FALSE)
+                       size = ptsz, stroke = pt2lw(0.5), position = pjit, show.legend = FALSE)
         if (sty == "dot")
           g <- g + geom_point(data = summ, aes(x = xpos, y = mean, color = sample, shape = sample, fill = sample), size = ptsz)
         x_ang_ok <- x_angle_in() == 0
@@ -19147,6 +19514,7 @@ server <- function(input, output, session) {
         tt   <- time_to_od(prepare_replicate_data(), th, dirn, if (identical(input$extract_after, "peak")) "peak" else NULL)
         if (nrow(tt) == 0) stop("No data.")
         smp  <- sample_levels(samps); smp <- smp[smp %in% unique(tt$sample)]
+        smp  <- af_order(smp, split(tt$time, tt$sample))   # v2.34.0: the figure's own sample order
         n_cur <- table(factor(tt$sample, levels = smp)); n_hit <- tapply(is.finite(tt$time), factor(tt$sample, levels = smp), sum)
         never <- smp[n_hit == 0]
         if (all(n_hit == 0)) stop(sprintf("No replicate crosses %s %s%s.", format(th, trim = TRUE),
@@ -19246,7 +19614,7 @@ server <- function(input, output, session) {
         # still stops at 1.
         y_top <- 1
         if (isTRUE(panel_ctx$inside) && identical(sel1("legend_position", "inside-auto"), "inside-auto")) {
-          bx <- inside_legend_box(length(samps), max(nchar(unname(labs_v)), 1))
+          bx <- inside_legend_box(length(samps), max(nchar(unname(labs_v)), 1), font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4))
           dd <- densify_xy(stp$time, stp$fraction, stp$variable, k = 8)
           if (min(legend_corner_counts(dd$x, dd$y, FALSE, box = bx) / 8) >= INSIDE_LEGEND_MAX_POINTS) y_top <- 1 / (1 - bx[2])
         }
@@ -19297,14 +19665,18 @@ server <- function(input, output, session) {
         pk <- pd[is.finite(pd$lo) & is.finite(pd$hi), , drop = FALSE]
         g <- ggplot(pd, aes(x = time, y = mean_value, color = variable, linetype = variable, shape = variable, fill = variable, group = variable))
         if (nrow(pk)) g <- g + do.call(geom_linerange, c(list(data = pk, mapping = eb_aes, linewidth = pt2lw(0.5), show.legend = FALSE, inherit.aes = FALSE), eb_fixed))
-        g <- g + geom_line(linewidth = lw) + geom_point(size = ptsz * 0.7)
+        g <- g + geom_line(linewidth = lw) + geom_point(size = ptsz)
         if (!is.null(st) && nrow(st))
           g <- g + geom_text(data = st, aes(x = time, y = y, label = stars, color = variable), vjust = 0.45, size = max(ptsz * 1.5, (nin("axis_text_font_size", 8)) / ggplot2::.pt), fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
+        # v2.33.0: room on the right for the longest end label at its size (it ran past the panel at 8 pt)
+        lab_mm <- max(nchar(lab$name)) * nin("legend_font_size", 14) * 0.18 + 1
+        pan_mm <- nin("panel_width_mm", 65); if (!is.finite(pan_mm) || pan_mm <= lab_mm + 10) pan_mm <- 65
+        r_exp <- max(0.32, 1.02 * lab_mm / (pan_mm - lab_mm))
         g <- g + ggrepel::geom_text_repel(data = lab, aes(x = time, y = mean_value, label = name, color = variable), hjust = 0, direction = "y", min.segment.length = Inf,
                                           box.padding = 0.25, point.padding = 0, seed = 1, show.legend = FALSE, inherit.aes = FALSE,
                                           size = (nin("legend_font_size", 14)) / ggplot2::.pt) +
           base_scales_nf + marker_scales(samps, aes_v, labs_m) +
-          scale_x_continuous(expand = expansion(mult = c(0.02, 0.32))) +
+          scale_x_continuous(expand = expansion(mult = c(0.02, r_exp))) +
           labs(x = input$x_axis_label, y = axis_y_label(y_axis_label_now()))
         if (logy) g + scale_y_log10(labels = y_tick_labels(), oob = y_oob_fn()) else g + scale_y_continuous(expand = expansion(mult = c(0.04, 0.12)))
       },
@@ -19314,6 +19686,7 @@ server <- function(input, output, session) {
         au <- s22_auc_current(); rep_df <- au$replicates
         if (is.null(rep_df) || nrow(rep_df) == 0 || !any(is.finite(rep_df$auc))) stop("No area under the curve could be computed.")
         smp  <- sample_levels(samps); smp <- smp[smp %in% unique(rep_df$sample)]
+        smp  <- af_order(smp, split(rep_df$auc, rep_df$sample))   # v2.34.0: the figure's own sample order
         long <- data.frame(sample = factor(rep_df$sample, levels = smp, labels = unname(labs_v[smp])), metric = "AUC", value = rep_df$auc, stringsAsFactors = FALSE)
         long <- long[is.finite(long$value), , drop = FALSE]
         summ <- do.call(rbind, lapply(levels(long$sample), function(s) {
@@ -19399,8 +19772,20 @@ server <- function(input, output, session) {
           labs(x = x_label_obj(), y = NULL)
       },
       stop("Unknown analysis figure type"))
+    # v2.34.0: the figure's own axis ranges (a blank bound keeps the figure's own; an impossible range, or a bound <= 0 on a
+    # log axis, is ignored). Both bounds of an axis set = the range the inside-auto key judges its corners against.
+    af_is_log <- function(a) { sc <- tryCatch(p$scales$get_scales(a), error = function(e) NULL); if (is.null(sc)) return(FALSE)
+                               tr <- tryCatch(sc$get_transformation(), error = function(e) sc$trans); !is.null(tr) && grepl("log", tr$name %||% "") }
+    af_lim <- function(a) {
+      l <- c(af_n(paste0(a, "min")), af_n(paste0(a, "max")))
+      if ((identical(a, "y") && isTRUE(leg_log_y)) || af_is_log(a)) l[is.finite(l) & l <= 0] <- NA_real_   # a log axis cannot reach 0
+      if (all(is.finite(l)) && l[1] >= l[2]) l <- c(NA_real_, NA_real_)
+      l
+    }
+    af_xl <- af_lim("x"); af_yl <- af_lim("y")
     p <- p + figure_theme_layers(xy = leg_xy, n_entries = length(samps), log_y = leg_log_y,
-                                 label_chars = max(nchar(unname(labs_v)), 1))
+                                 label_chars = max(nchar(unname(labs_v)), 1),
+                                 yrange = if (all(is.finite(af_yl))) af_yl else NULL, xrange = if (all(is.finite(af_xl))) af_xl else NULL)
     # v2.29.3 (the multi-panel agreement, legends inside their panels). OD at chosen times keeps its key outside because
     # its bars fill the panel. As a panel of a composed figure the key goes inside when a corner is free of bars (the
     # corner box a key of this many entries takes holds none), or where the legend setting names a corner; with bars
@@ -19425,7 +19810,7 @@ server <- function(input, output, session) {
           mm <- kc_with_measure_device(c(grid::convertWidth(sum(gb$widths), "mm", valueOnly = TRUE), grid::convertHeight(sum(gb$heights), "mm", valueOnly = TRUE)))
           bx <- mm / panel_dims_mm("main") + 0.03      # 2 % from the corner, 1 % clear of the bars
           if (length(bx) == 2L && all(is.finite(bx)) && all(bx > 0.03)) pmin(bx, 0.95) else stop("not measured")
-        }, error = function(e) inside_legend_box(od_key$n, max(nchar(unname(labs_v)), 1)))
+        }, error = function(e) inside_legend_box(od_key$n, max(nchar(unname(labs_v)), 1), font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)))
         cnt <- tryCatch(legend_corner_counts(od_key$x, od_key$y, od_key$log_y, box = box, yrange = yr, xrange = xr), error = function(e) NULL)
         if (!is.null(cnt) && min(cnt) == 0) { p <- p + inside_legend_theme(names(cnt)[which.min(cnt)]); key_inside_panel <- TRUE }
       } else key_inside_panel <- TRUE
@@ -19454,8 +19839,34 @@ server <- function(input, output, session) {
                      strip.background = element_blank())
     if (type == "od_at_times" && !key_inside_panel)   # v2.21: bars fill the panel, so the key sits outside (v2.29.3: unless a corner of a composed panel is free)
       p <- p + theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA))
+    # v2.34.0: this figure's own titles, legend, widths and ticks, after every per-type default above (the user's choice wins)
+    sub_on <- isTRUE(input$axis_subscripts)
+    if (nzchar(af_t("title"))) p <- p + labs(title = text_label(af_t("title")))
+    if (nzchar(af_t("xlab")))  p <- p + labs(x = text_label(af_t("xlab"), sub_on))
+    if (nzchar(af_t("ylab")))  p <- p + labs(y = text_label(af_t("ylab"), sub_on))
+    if (nzchar(af_t("legend_title"))) {        # the scales carry the legend title (name = NULL above), so each one is renamed
+      lt <- text_label(af_t("legend_title")); sl <- p$scales
+      for (i in seq_along(sl$scales)) if (any(sl$scales[[i]]$aesthetics %in% c("colour", "fill", "shape", "linetype"))) {
+        sc <- sl$scales[[i]]$clone(); sc$name <- lt; sl$scales[[i]] <- sc }
+    }
+    af_leg <- af_t("legend")
+    if (af_leg %in% c("right", "bottom", "top", "left", "none")) p <- p + theme(legend.position = af_leg)
+    else if (identical(af_leg, "inside-custom")) {
+      fx <- af_n("legend_x"); fy <- af_n("legend_y")
+      p <- p + inside_legend_theme("custom", if (is.finite(fx)) min(max(fx, 0), 1) else 0.98, if (is.finite(fy)) min(max(fy, 0), 1) else 0.98)
+    } else if (startsWith(af_leg, "inside-")) p <- p + inside_legend_theme(sub("^inside-", "", af_leg))
+    if (is.finite(af_n("bar_width")) || is.finite(af_n("cap_width"))) p <- afig_set_widths(p, af_n("bar_width"), af_n("cap_width"))
+    p <- afig_set_step(p, "x", af_n("xstep")); p <- afig_set_step(p, "y", af_n("ystep"))
     if (isTRUE(input$custom_aspect_ratio)) p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
-    p <- p + (if (identical(type, "metric_summary") && isTRUE(input$metric_horizontal)) coord_flip(clip = "off") else coord_cartesian(clip = "off")) +
+    # the figure's own ranges go into its one coordinate system (a flipped figure keeps its flip); with a range set the
+    # panel clips, so a curve leaves the panel at the range's edge
+    # a bound that is set is exact (no padding past it on that side); sides are top, right, bottom, left as drawn
+    af_has <- any(is.finite(c(af_xl, af_yl)))
+    af_x <- if (any(is.finite(af_xl))) af_xl else NULL; af_y <- if (any(is.finite(af_yl))) af_yl else NULL
+    af_flip <- identical(type, "metric_summary") && isTRUE(input$metric_horizontal)
+    af_exp <- if (!af_has) TRUE else if (af_flip) !is.finite(c(af_xl[2], af_yl[2], af_xl[1], af_yl[1])) else !is.finite(c(af_yl[2], af_xl[2], af_yl[1], af_xl[1]))
+    p <- p + (if (af_flip) coord_flip(xlim = af_x, ylim = af_y, expand = af_exp, clip = if (af_has) "on" else "off")
+              else coord_cartesian(xlim = af_x, ylim = af_y, expand = af_exp, clip = if (af_has) "on" else "off")) +
       labs(tag = if (nzchar(tag)) tag else NULL)
     if (length(fig_notes)) attr(p, "figure_note") <- fig_notes   # v2.21: shown by output$analysis_figure_note
     if (type %in% AXIS_NAMED_FIGURES) attr(p, "kc_axis_type") <- type   # v2.29.1: legend_key_for() cuts its key from the legend this figure shows when its switch is on
@@ -20688,7 +21099,7 @@ server <- function(input, output, session) {
     q <- quantile(d$residual, c(0.25, 0.75)); z <- qnorm(c(0.25, 0.75)); sl <- diff(q) / diff(z); ic <- q[1] - sl * z[1]
     p <- ggplot(d, aes(x = theoretical, y = residual)) +
       (if (is.finite(sl) && sl > 0) geom_abline(slope = sl, intercept = ic, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed")) +
-      geom_point(aes(color = sample, shape = sample, fill = sample), size = nin("shape_size", 3) * 0.8) +
+      geom_point(aes(color = sample, shape = sample, fill = sample), size = nin("shape_size", 3)) +
       scale_color_manual(values = cols, labels = labs_v, limits = lim_q, name = NULL) +
       marker_scales(samps, aes_v, labs_v, limits = lim_q) +
       labs(x = "Theoretical normal quantile", y = axis_y_label(paste0("Residual: ", metric_axis_label(m, tunit = time_unit_from_label(xlab_now()), ylab = input$y_axis_label %||% "OD"))))
@@ -21010,7 +21421,7 @@ server <- function(input, output, session) {
     rf$variable <- factor(rf$sample, levels = sample_levels(samps))
     p <- ggplot(rf, aes(x = t, y = residual, color = variable, shape = variable, fill = variable)) +
       geom_hline(yintercept = 0, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed") +
-      geom_point(size = nin("shape_size", 3) * 0.8, alpha = if (identical(fs$level, "replicate")) 0.7 else 1) +
+      geom_point(size = nin("shape_size", 3), alpha = if (identical(fs$level, "replicate")) 0.7 else 1) +
       scale_color_manual(values = cols, labels = labs_v, limits = sample_levels(samps), name = NULL) +
       marker_scales(samps, aes_v, labs_v, limits = sample_levels(samps)) +
       labs(x = input$x_axis_label, y = if (isTRUE(fs$log)) "Residual (ln OD/OD0)" else "Residual (OD change)")
@@ -21754,7 +22165,7 @@ server <- function(input, output, session) {
             skipped <- c(skipped, paste0(lab, " [", ty, "]: ", placeholder_reason(p)))
           } else {
             if (fixed_mode()) { g <- fixed_figure(p, ty); sz <- size_from_grob(g, ty); obj <- g }
-            else { sz <- export_size_in(); obj <- p }
+            else { sz <- analysis_fit_size_in(ty); obj <- p }   # v2.34.0: the figure's own size
             write_pair(obj, analysis_file_stem(ty, if (fixed_mode()) sz), sz[1], sz[2])
             key_pair(p, analysis_file_stem(ty, if (fixed_mode()) sz), kind = ty)
           }
@@ -22690,7 +23101,7 @@ server <- function(input, output, session) {
           corner <- if (length(used) > PANEL_INSIDE_MAX_ENTRIES) NULL else tryCatch(
             facet_inside_corner(pd$time, pd$mean_value, pd$variable, pd$dataset, levels(pd$dataset), ncol = nlevels(pd$dataset),
                                 log_y = identical(sel1("y_scale_type"), "log"),
-                                box = inside_legend_box(length(used), max(nchar(unname(aes_f$leg_labels)), 1)),
+                                box = inside_legend_box(length(used), max(nchar(unname(aes_f$leg_labels)), 1), font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4)),
                                 yrange = tryCatch({ l <- p$scales$get_scales("y")$limits   # the axis as drawn (transformed units on a log axis)
                                                     if (is.numeric(l) && length(l) == 2L && all(is.finite(l))) (if (identical(sel1("y_scale_type"), "log")) 10^l else l) else NULL },
                                                   error = function(e) NULL)),
@@ -22887,7 +23298,7 @@ server <- function(input, output, session) {
       if (!is.null(sz_custom)) { key_for(p, stem_fun(sz_custom)); return(put(p, stem_fun(sz_custom), sz_custom[1], sz_custom[2])) }
       if (fixed_mode()) { g <- fixed_figure(p, kind); s <- size_from_grob(g, kind); key_for(p, stem_fun(s), kind = kind); return(put(g, stem_fun(s), s[1], s[2])) }
       key_for(p, stem_fun(NULL))
-      s <- export_size_in(); put(p, stem_fun(NULL), s[1], s[2])
+      s <- if (kind %in% ANALYSIS_FIGURE_CHOICES) analysis_fit_size_in(kind) else export_size_in(); put(p, stem_fun(NULL), s[1], s[2])   # v2.34.0
     }
     sel <- as.character(outputs)
     # v2.26.1: the main figure as the Download button writes it (main_plot_obj(): the matrix legend, a legend in each panel);

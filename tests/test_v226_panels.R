@@ -139,13 +139,13 @@ check("A1, A2 parts: the strips read A1..A5 and the whole-figure letter is not d
 check("a legend in each panel: the set's letter 'B' once at the top, the panels a..e, and no letter inside the sub-figures",
       isTRUE(r$comp_whole) && identical(r$comp_tags, letters[1:5]) && all(r$comp_sub_tags))
 check("a legend in each panel with A1, A2 parts: B1..B5, no separate set letter", !isTRUE(r$comp_whole_pref) && identical(r$comp_tags_pref, paste0("B", 1:5)))
-check("size: shared keeps the figure small; fit one column = 89 mm; fit double = 183 mm; full size each is wider still",
-      abs(r$size$fit_single[1] - 89) < 0.6 && abs(r$size$fit_double[1] - 183) < 0.6 && r$size$each[1] > r$size$fit_double[1] && r$size$share[1] < r$size$fit_single[1] + 30)
+check("size: shared keeps the figure small; fit one column = 84 mm; fit double = 175 mm (ASM since v2.33.0); full size each is wider still",
+      abs(r$size$fit_single[1] - 84) < 0.6 && abs(r$size$fit_double[1] - 175) < 0.6 && r$size$each[1] > r$size$fit_double[1] && r$size$share[1] < r$size$fit_single[1] + 30)
 check("the export size is the figure's size", isTRUE(all.equal(unname(r$export_mm), unname(r$size$each), tolerance = 1e-3)))
 check("the legend text says what each panel holds, with the letters",
       grepl("Panels: (A) Phage 1: Control, Phage 1; (B) Phage 2: Control, Phage 2", r$legend, fixed = TRUE))
-check("a legend in each panel: one figure of 5 cells with 5 letters, 183 mm wide, exported at that size",
-      identical(r$each_class, "gtable") && r$each_cells == 5L && r$each_tags == 5L && abs(r$each_size[1] - 183) < 0.6 &&
+check("a legend in each panel: one figure of 5 cells with 5 letters, 175 mm wide (ASM double column), exported at that size",
+      identical(r$each_class, "gtable") && r$each_cells == 5L && r$each_tags == 5L && abs(r$each_size[1] - 175) < 0.6 &&
         isTRUE(all.equal(unname(r$each_export), unname(r$each_size), tolerance = 1e-3)))
 check("each panel figure holds its own samples only (control + its phage)", identical(r$p1_samples, c("Control", "Phage 1")) && r$each_n == 5L)
 check("panel settings: title with markup, legend at the bottom, no legend, y from 0.05, x to 120, own y label",

@@ -1,5 +1,50 @@
 # Changelog
 
+## v2.34.0 — 2026-12-09
+
+**Every analysis figure can be edited on its own, and on the figure itself.**
+- *This figure's own settings* (Analysis figures tab, under the panel label) holds, for the figure on screen only: a
+  title, the x- and y-axis titles, the legend place (outside on any side, a corner inside, where dragged, or none) and
+  its title, the axis ranges and tick spacing, the panel size (journal mode) or figure size (fit mode), the point size,
+  the bar and whisker-cap widths, and the sample order (AUC, time to threshold). A control a figure cannot use is not
+  shown (no y range on the metric summary, whose metrics each have their own y axis; no ranges on the heatmaps; no x
+  range where the samples are on the x axis). Blank = automatic: a figure nobody has set is drawn byte for byte as before.
+- A range that is set is exact: Y max 120 ends the axis at 120, and the panel clips at it. Tick spacing does nothing on
+  a log axis, which keeps its decades.
+- Click the title, an axis title or a sample name on the analysis preview to edit it, as on the main figure; drag the
+  key to move it (into the panel = that place, outside = that side). Sample names under the bars rename the sample
+  everywhere; the figure's titles write to its own boxes.
+- Each figure keeps its own settings when you switch figures. They are saved in projects and settings files
+  (`figure_settings`), used by the composed figure, Download all and the multi-figure export, and cleared by
+  *Reset this figure* or Clear & Reset. The legend key and its text starter follow them.
+- The figure's own panel size applies to each facet of a faceted figure (the figure grows, as everywhere); in a
+  composed figure every panel keeps the main figure's panel size.
+
+## v2.33.0 — 2026-12-09
+
+**Larger text and markers by default, and ASM as the default journal.**
+- The app starts in the ASM single column (84 mm; double column 175 mm) instead of Nature (89 mm). ASM asks for
+  figures at final size (its older instructions also ask for no type smaller than 6 pt). The journal menu still offers Nature, Cell Press, PLOS,
+  Science and a custom width.
+- The journal style (the startup look and *Apply journal preset*) now uses 9 pt axis titles, 8 pt tick labels, legend
+  and labels, a 10 pt title and panel letter, and markers of size 2 (were 7 / 6 / 8 / 8 pt and 1.2). The panel stays
+  65 × 65 mm; a single figure with the key inside is about 81 mm wide and still fits a single column.
+- The size header counts 5-12 pt as journal-standard (ASM's older instructions: at least 6 pt; PLOS: 8-12 pt) and says when the chosen
+  journal asks for smaller text (Nature 5-7 pt, Cell Press 6-8 pt): set the sizes under Labels & Formatting for those.
+- The key's corner is judged for the larger key: its size follows the legend text and key size, a line that runs
+  through the corner for 4 % of the x range or more holds it (so a falling curve no longer passes behind the key), and
+  the main figure's corners are measured against the axis as drawn. On the demo the growth-rate, normalized and
+  fitted-growth figures now put their key beside the panel.
+- Per-time figure: the end labels get room for their length at the larger size (they ran past the panel).
+- Every point follows the default point size: the replicate circles on the AUC, metric summary, OD-at-times and
+  explorer figures (were 0.6 of it), the points of the normalized, difference and per-time curves (0.7) and the
+  residual plots (0.8).
+- The AUC figure shows bars (mean ± error, replicates as circles, stars from the treatment comparison) by default;
+  the dot plot is still under Analysis figures > Style.
+- A saved project or settings file keeps the sizes it was saved with. To enlarge one, set the text sizes under Labels &
+  Formatting and "Point Size" under Line & Point Settings > Point Options (*Apply journal preset* also takes them, but it resets the
+  palette, legend and export size too).
+
 ## v2.32.0 — 2026-12-08
 
 **Publication check of every figure, and a guide to which test to use.**
