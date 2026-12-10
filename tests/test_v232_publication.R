@@ -72,8 +72,8 @@ faded <- Filter(function(l) inherits(l$geom, "GeomPoint") && isTRUE(all.equal(l$
 check("fitted growth: unfitted points are faded in their own colour (mapped colour, no grey), and the note says so",
         (length(faded) >= 1 && "colour" %in% names(faded[[1]]$mapping) && is.null(faded[[1]]$aes_params$colour) && any(grepl("^Faded points: readings outside the fitted range", R$fit_note))))
 check("time to threshold: the axis names the quantity", grepl("Time to.*A.*0\\.5", paste(deparse(R$ttt$labels$y), collapse = "")))
-check("Compose: four columns are wider than the double column and the note says so",
-      R$cw > 183 && grepl("Wider than this journal's double column \\(183 mm\\)", R$cnote))
+check("Compose: four columns are wider than the double column (ASM 175 mm, the default since v2.33.0) and the note says so",
+      R$cw > 175 && grepl("Wider than this journal's double column \\(175 mm\\)", R$cnote))
 
 # fraction lysed with an early rise to 1 in the top-left corner (where the key would go): the key must not sit over it
 early <- env$make_demo_data("lysis"); early[, 5:7] <- c(0.05, 0.07, 0.01, rep(NA, 10))   # lyses at 30 min and its readings stop (as a lysed culture often is)

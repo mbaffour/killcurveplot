@@ -37,7 +37,7 @@ The layout is detected automatically. Check the data summary box after every loa
 
 **Subscripts.** With **Typeset wavelength as subscript** ticked (the default), `A550` and `OD600` in the y label are drawn as A₅₅₀ and OD₆₀₀. Untick it for plain text.
 
-*Limitation:* the subscript digits are drawn by R's plotmath at 70 % of the axis-title size, which is 4.9 pt at 7 pt, just under Nature's 5 pt floor. Set the axis-title size to 7.2 pt or more, or untick the box if the journal checks.
+*Limitation:* the subscript digits are drawn by R's plotmath at 70 % of the axis-title size, 6.3 pt at the 9 pt default. At 7 pt (for Nature) it is 4.9 pt, just under Nature's 5 pt floor: use 7.2 pt or more, or untick the box if the journal checks.
 
 **Panel letters** are drawn only when you set a **Panel label:**. Put the MOI, host and phage in the **Figure Legend Text**, not on the panel.
 
@@ -50,7 +50,7 @@ The layout is detected automatically. Check the data summary box after every loa
 **Finishing in Inkscape**
 
 1. Apply the preset, check the size bar and preview, then download the figure as SVG.
-2. Open the SVG in Inkscape. *Document Properties* shows the width in mm (89 mm is 336.4 px at 96 dpi). Do not scale the drawing; if it must be narrower, re-export from the app.
+2. Open the SVG in Inkscape. *Document Properties* shows the width in mm (84 mm is 317.5 px at 96 dpi). Do not scale the drawing; if it must be narrower, re-export from the app.
 3. Edit text by double-clicking. It is real Arial, not outlines.
 4. Assemble multi-panel figures at 100 %, or use the Compose figure tab (section 4).
 5. Use **File > Save a Copy** as Plain SVG (Nature accepts plain SVG, not Inkscape SVG) or as PDF with fonts embedded. For ASM, export TIFF at 600 dpi. Paste the **Figure Legend Text** into the manuscript and edit it.

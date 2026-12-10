@@ -135,7 +135,7 @@ The text follows the current state of the figure, so draft it after the final se
 | A sample is named twice on the figure | end-of-line labels and a legend both on | set **Legend position:** to **None** |
 | The legend covers the curves | an inside position with many samples | **Inside: emptiest corner (auto)**, or an outside position |
 | Panel letter `b` on a single analysis figure | the Analysis figures tab's **Panel label:** defaults to `b` | clear the box |
-| Subscript digits flagged as too small | 70 % of a 7 pt title is 4.9 pt | title size 7.2 pt or more, or untick the subscript box |
+| Subscript digits flagged as too small | 70 % of a 7 pt title is 4.9 pt (6.3 pt at the 9 pt default) | title size 7.2 pt or more, or untick the subscript box |
 | Renamed sample is not found by the reference or MOI box | those use the file's column name | pick the column name there; the display name is only for labels |
 | Stars missing on the metric summary | no reference set, or the reference has no value for that metric | set **Reference sample (infection metrics):**; choose a metric the control has (peak OD, AUC) |
 

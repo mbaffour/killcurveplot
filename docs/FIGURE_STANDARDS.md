@@ -15,7 +15,7 @@ manuscript without re-editing every figure.
 | Height | 65 mm default (you choose) | Nature caps a figure at 170 mm so the legend fits beneath it. |
 | Panel | 65 × 65 mm fixed (figure ≈ 75 mm wide with the legend inside, up to the column width with it outside) | journals fix the figure width and text size, not the panel; a fixed panel keeps every curve figure the same shape and size |
 | Font | Arial | Nature: "standard fonts such as Arial or Helvetica". Arial ships with macOS and Windows, so an SVG that names it opens identically in Inkscape on both. |
-| Axis titles | 9 pt (v2.33.0; 7 pt before) | readable at print size; ASM asks for no type smaller than 6 pt at final size, PLOS for 8–12 pt. Nature asks for 5–7 pt and Cell Press for 6–8 pt: the size header says so when one of those is the chosen journal; set the sizes under Labels & Formatting. |
+| Axis titles | 9 pt (v2.33.0; 7 pt before) | readable at print size; ASM's older instructions to authors (2009–2011) ask for no type smaller than 6 pt at final size (check the journal's current page), PLOS for 8–12 pt. Nature asks for 5–7 pt and Cell Press for 6–8 pt: the size header says so when one of those is the chosen journal; set the sizes under Labels & Formatting. |
 | Tick labels, legend | 8 pt (6 pt before) | same |
 | Panel label | none by default; 10 pt bold, top-left when you set one (the composer adds a, b, c unless "Add panel letters" is off) | Nature's panel-label style ("a", "b", ...). |
 | Data lines | 0.75 pt | Nature: lines and strokes between 0.25 and 1 pt. |
@@ -30,9 +30,9 @@ manuscript without re-editing every figure.
 | Export | SVG, 600 dpi for rasters | SVG for Inkscape; 600 dpi line art for TIFF submissions (ASM: 300–600 dpi) |
 
 One exception to the sizes above: with **Typeset wavelength as subscript** on (the
-default), the digits of "A550" are drawn by R's plotmath at 70 % of the axis title,
-4.9 pt at 7 pt. That is a hair under Nature's 5 pt floor for text; set the axis
-title to 7.2 pt or more, or untick the box, if a journal checks it.
+default), the digits of "A550" are drawn by R's plotmath at 70 % of the axis title:
+6.3 pt at the 9 pt default (4.9 pt at the old 7 pt, a hair under Nature's 5 pt floor).
+If you set the axis title to 7 pt for Nature, use 7.2 pt or more, or untick the box.
 
 Everything the preset sets is an ordinary control afterwards. Adjust, then
 **Save Settings** to keep the result as a reusable style file for the next
@@ -79,9 +79,9 @@ one full-width figure at native size.
    the **True export size** preview (what you see is the physical figure at
    the chosen zoom), then **Download Image** (SVG).
 2. Open the SVG in Inkscape. *Document Properties* shows the width in mm
-   (89 mm = 336.4 px at Inkscape's 96 dpi). Do **not** rescale the drawing;
+   (84 mm = 317.5 px at Inkscape's 96 dpi; 89 mm = 336.4 px). Do **not** rescale the drawing;
    if the figure must be narrower, re-export from the app at the new width so
-   text stays 6–7 pt.
+   text keeps its size (8–9 pt by default).
 3. Edit text freely (double-click): it is real text in Arial, not outlines.
    Lines and points are plain paths with pt stroke widths.
 4. For a standard layout (the main curve plus analysis panels in one or two columns) the app

@@ -793,7 +793,7 @@ testServer(app, {
   check("a width that is no journal column reads 'custom size'", grepl("custom size", output$figure_standard_bar$html, fixed = TRUE))
   session$setInputs(export_width = 183, export_height = 120)
   check("183 mm is recognised as the Nature double column", grepl("Nature double column", output$figure_standard_bar$html, fixed = TRUE))
-  session$setInputs(export_width = 89, export_height = 65)
+  session$setInputs(export_width = 89, export_height = 65, journal_family = "nature")   # (v2.33.0: ASM is the default; these sizes are Nature's)
   session$setInputs(main_tabs = "Compose figure")
   check("on the Compose tab the bar also shows the composed size",
         grepl("Composed: 183 × 120 mm, 2 columns", output$figure_standard_bar$html, fixed = TRUE))
@@ -814,6 +814,7 @@ testServer(app, {
   session$setInputs(apply_legacy_look = 2); session$setInputs(apply_journal_preset_bar = 1)
   check("the size bar's button runs the same preset handler", identical(rv$units_seen, "mm"))
   do.call(session$setInputs, fit_defaults)
+  session$setInputs(journal_family = "nature", export_width = 89)   # (v2.33.0: the numbers below are for the Nature 89 / 183 mm sizes)
   # previews: aspect ratio in canvas mode, fitted zoom in true-size mode
   session$setInputs(preview_mode = "canvas", plot_width = 820)
   pc <- as.character(preview_container("od_plot", "od_plot_img"))

@@ -4,12 +4,12 @@
 
 **Larger text and markers by default, and ASM as the default journal.**
 - The app starts in the ASM single column (84 mm; double column 175 mm) instead of Nature (89 mm). ASM asks for
-  figures at final size with no type smaller than 6 pt. The journal menu still offers Nature, Cell Press, PLOS,
+  figures at final size (its older instructions also ask for no type smaller than 6 pt). The journal menu still offers Nature, Cell Press, PLOS,
   Science and a custom width.
 - The journal style (the startup look and *Apply journal preset*) now uses 9 pt axis titles, 8 pt tick labels, legend
   and labels, a 10 pt title and panel letter, and markers of size 2 (were 7 / 6 / 8 / 8 pt and 1.2). The panel stays
   65 × 65 mm; a single figure with the key inside is about 81 mm wide and still fits a single column.
-- The size header counts 5-12 pt as journal-standard (ASM: at least 6 pt; PLOS: 8-12 pt) and says when the chosen
+- The size header counts 5-12 pt as journal-standard (ASM's older instructions: at least 6 pt; PLOS: 8-12 pt) and says when the chosen
   journal asks for smaller text (Nature 5-7 pt, Cell Press 6-8 pt): set the sizes under Labels & Formatting for those.
 - The key's corner is judged for the larger key: its size follows the legend text and key size, a line that runs
   through the corner for 4 % of the x range or more holds it (so a falling curve no longer passes behind the key), and
