@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.34.0"
+APP_VERSION <- "2.35.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -10752,7 +10752,9 @@ ui <- fluidPage(lang = "en",
            txt.value = cur; txt.setAttribute('aria-label', 'New text');
            txt.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { kcApply(); } });
            kcPop.appendChild(txt);
-           if (kind === 'sample') {
+           var kpn = kind === 'sample' ? t.getAttribute('data-kc-panel') : null;   // v2.35.0: a name in one panel's legend
+           if (kind === 'sample' && kpn && kcCur.sample && window.kcPsmpPopover) window.kcPsmpPopover(kcPop, kpn, kcCur.sample);
+           else if (kind === 'sample') {
              var ci = document.getElementById('qe_color_' + id);
              var col = kcMk('input', {type: 'color', value: ci ? ci.value : '#000000'});
              col.setAttribute('aria-label', 'Colour');
@@ -10907,6 +10909,8 @@ ui <- fluidPage(lang = "en",
                if (d < bd) { bd = d; hit = i; }
              });
              if (hit >= 0) groups[hit].push(t);
+             // v2.35.0: the name's panel, for the editor a click opens (this sample in THIS panel)
+             if (hit >= 0 && hostId === 'od_plot_svg' && list.length > 1 && list[hit]) t.setAttribute('data-kc-panel', list[hit].name); else t.removeAttribute('data-kc-panel');
            });
            panels.forEach(function(P, i) {
              var texts = groups[i], it = list[i]; if (!texts.length || !it) return;
@@ -11472,6 +11476,7 @@ ui <- fluidPage(lang = "en",
       .kc-nav .checkbox { margin:0 0 6px; font-size:.9em; }
       .kc-nav .form-group { margin-bottom:4px; }
       .kc-nav .kc-nav-row { display:flex; align-items:center; gap:8px; }
+      .kc-nav .kc-ui-font { align-items:flex-end; } .kc-nav .kc-ui-font > .form-group { flex:1 1 0; min-width:0; margin-bottom:6px; } .kc-nav .kc-ui-font .control-label { font-weight:normal; font-size:.9em; margin-bottom:1px; }
       .kc-nav select { height:28px; padding:2px 6px; font-size:.9em; }
       .kc-nav .kc-collapse-all { white-space:nowrap; padding:0 4px; }
       .kc-qe { border:1px solid #dee2e6; border-radius:4px; background:#f8f9fa; padding:6px 10px 4px; margin:8px 0 10px; font-size:.85em; }
@@ -11575,6 +11580,49 @@ ui <- fluidPage(lang = "en",
                  div(class = "kc-nav",
                      checkboxInput("sticky_figure", "Keep the figure in view while I scroll the settings", APP_DEFAULTS$sticky_figure),
                      checkboxInput("night_mode", "Night mode (dark page; the figure stays as it is)", APP_DEFAULTS$night_mode),
+                     # v2.35.0: the page's own text size and font (not the figures'); kept in this browser
+                     div(class = "kc-nav-row kc-ui-font",
+                         selectInput("ui_text_size", "Page text:", width = "100%", selectize = FALSE,
+                                     choices = c("Small" = "small", "Normal" = "normal", "Large" = "large", "Larger" = "xlarge", "Largest" = "xxlarge"), selected = "normal"),
+                         selectInput("ui_font", "Page font:", width = "100%", selectize = FALSE,
+                                     choices = c("As the system" = "system", "Arial" = "arial", "Helvetica" = "helvetica", "Verdana" = "verdana",
+                                                 "Tahoma" = "tahoma", "Georgia" = "georgia", "Times New Roman" = "times"), selected = "system")),
+                     tags$script(HTML(r"---((function() {
+  // v2.35.0: the page's own text size and font (menus, boxes, labels, notes). The figures keep their own font and sizes
+  // (Labels & Formatting). Kept in this browser (localStorage), not in projects or settings files.
+  var SZ = {small: 0.9, normal: 1, large: 1.15, xlarge: 1.3, xxlarge: 1.5};
+  var FONTS = {system: '', arial: 'Arial, Helvetica, sans-serif', helvetica: 'Helvetica, Arial, sans-serif', verdana: 'Verdana, Geneva, sans-serif',
+               tahoma: 'Tahoma, Verdana, sans-serif', georgia: 'Georgia, serif', times: '"Times New Roman", Times, serif'};
+  function get(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } }
+  function put(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function apply(sz, ft) {
+    var r = SZ[sz] || 1, f = FONTS[ft] || '';
+    var el = document.getElementById('kc_ui_font_css');
+    if (!el) { el = document.createElement('style'); el.id = 'kc_ui_font_css'; (document.head || document.documentElement).appendChild(el); }
+    function px(n) { return (Math.round(n * r * 10) / 10) + 'px'; }
+    var css = '';
+    if (r !== 1) css += 'body{font-size:' + px(14) + '}' +
+      '.form-control,.selectize-input,.selectize-dropdown,.btn,.nav>li>a,.dropdown-menu,.control-label,.help-block,.checkbox,.radio,.well,table,.shiny-notification{font-size:' + px(14) + '}' +
+      '.btn-xs,.btn-sm,.input-sm,small,.small{font-size:' + px(12) + '}' +
+      'h1,.h1{font-size:' + px(36) + '}h2,.h2{font-size:' + px(30) + '}h3,.h3{font-size:' + px(24) + '}h4,.h4{font-size:' + px(18) + '}h5,.h5{font-size:' + px(14) + '}h6,.h6{font-size:' + px(12) + '}' +
+      '.form-control{height:auto;min-height:' + px(34) + '}';
+    if (f) css += 'body,input,button,select,textarea,.form-control,.selectize-input,.selectize-dropdown,.btn,.tooltip,.popover,.shiny-notification{font-family:' + f + ' !important}';
+    el.textContent = css;
+    document.documentElement.setAttribute('data-kc-ui-size', sz || 'normal');
+  }
+  apply(get('kc_ui_text_size', 'normal'), get('kc_ui_font', 'system'));   // at once: no flash of the default size
+  function sync() {
+    var a = document.getElementById('ui_text_size'), b = document.getElementById('ui_font');
+    if (a) a.value = get('kc_ui_text_size', 'normal'); if (b) b.value = get('kc_ui_font', 'system');
+  }
+  document.addEventListener('DOMContentLoaded', sync);
+  document.addEventListener('change', function(ev) {
+    var t = ev.target; if (!t || (t.id !== 'ui_text_size' && t.id !== 'ui_font')) return;
+    put(t.id === 'ui_text_size' ? 'kc_ui_text_size' : 'kc_ui_font', t.value);
+    apply(get('kc_ui_text_size', 'normal'), get('kc_ui_font', 'system'));
+    if (window.kcReportSize) window.kcReportSize();
+  });
+})();)---")),
                      div(class = "kc-nav-row",
                          selectInput("sidebar_jump", NULL, width = "100%", selectize = FALSE,
                                      choices = c("Jump to a section..." = "", SIDEBAR_SECTIONS), selected = ""),
@@ -11644,6 +11692,8 @@ ui <- fluidPage(lang = "en",
                            "One file holds the data (with any Data-tab edits), the samples shown, excluded replicates and time points, ",
                            "every setting and sample style, panels, labels, notes, a colour map and the Compare file. ",
                            "Open it here or in the file picker at the top to carry on where you left off: no need to upload the data again."),
+                         # v2.35.0: the name of the saved file (blank = the data's name and the date and time)
+                         textInput("project_file_name", "Project file name:", "", width = "100%", placeholder = "blank = data name + date"),
                          downloadButton("saveProject", "Save project", style = "width:100%;margin-bottom:6px;"),
                          fileInput("loadProject", "Open project (.kcproj)", accept = c(".kcproj", ".json")),
                          uiOutput("project_status_ui")),
@@ -11652,6 +11702,7 @@ ui <- fluidPage(lang = "en",
                        "AND per-sample aesthetics (color, shape, linetype) keyed by sample name. ",
                        "Loading restores all those settings — but never touches your data, ",
                        "sample selection, or time filter."),
+                     textInput("settings_file_name", "Settings file name:", "", width = "100%", placeholder = "blank = plot_settings + date"),   # v2.35.0
                      fluidRow(
                        column(6, downloadButton("saveSettings",  "Save Settings",  style = "width:100%")),
                        column(6, actionButton("clearSettings", "Clear & Reset",
@@ -11928,6 +11979,176 @@ ui <- fluidPage(lang = "en",
                            "a line type you set on a sample (Variable Styling) is kept for that sample. ",
                            "A sample shown in every panel keeps its own style. Crosses, X, plus and stars have no open form.")),
                        uiOutput("panel_custom_ui"),
+                       # v2.35.0: the sample buttons and editors under each panel, and the panel editor on the figure
+                       tags$style(HTML(r"---(.kc-psmp{margin:4px 0 8px}.kc-psmp-lab{font-size:.8em;color:#555;margin-bottom:3px}
+.kc-psmp-chips{display:flex;flex-wrap:wrap;gap:4px}
+.kc-psmp-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid #c8ced6;border-radius:12px;background:#fff;padding:1px 9px 1px 4px;font-size:.82em;line-height:1.5;cursor:pointer;max-width:100%;color:#222}
+.kc-psmp-chip:hover{border-color:#8fa6bf}.kc-psmp-chip.kc-psmp-on{border-color:#337ab7;box-shadow:0 0 0 2px rgba(51,122,183,.25);background:#eef5fc}
+.kc-psmp-chip.kc-psmp-own::after{content:'\2022';color:#337ab7;margin-left:1px}
+.kc-psmp-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14em}.kc-psmp-key svg{display:block}
+.kc-psmp-ed{border:1px solid #dde2e8;border-radius:4px;padding:6px 7px 2px;margin-top:6px;background:#fafbfc}
+.kc-psmp-head{display:flex;align-items:center;gap:4px;font-size:.85em;margin-bottom:4px}.kc-psmp-head .kc-psmp-reset{margin-left:auto}
+.kc-psmp-row{display:flex;gap:6px}.kc-psmp-row>*{flex:1 1 0;min-width:0}.kc-psmp .form-group{margin-bottom:4px}.kc-psmp .control-label{font-size:.85em;margin-bottom:2px}
+.kc-psmp-colin{display:flex;gap:4px;align-items:center}.kc-psmp-colin .form-group{flex:1 1 auto;margin:0;min-width:0}
+.kc-psmp-pick{width:34px;height:30px;padding:1px;border:1px solid #ccc;border-radius:3px;background:#fff;flex:0 0 34px;cursor:pointer}
+.kc-psmp-sw{display:flex;flex-wrap:wrap;gap:3px;margin:3px 0 4px}.kc-psmp-swb{width:16px;height:16px;border:1px solid rgba(0,0,0,.25);border-radius:3px;padding:0;cursor:pointer}
+.kc-pop-panel{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;padding-top:5px;border-top:1px solid #e3e6ea;font-size:12px}
+.kc-pop-panel-hd{flex:1 0 100%;font-weight:600}.kc-pop-panel select{font-size:12px;max-width:9.5em}.kc-pop-panel input[type=color]{width:30px;height:24px;padding:0}
+body.kc-night .kc-psmp-chip{background:#1b2028;color:#e6ebf1;border-color:#3a4450}body.kc-night .kc-psmp-chip.kc-psmp-on{background:#1d2a3a}
+body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night .kc-psmp-lab{color:#aab4bf})---")),
+                       tags$script(HTML(paste0("window.kcPsmpChoices = ", jsonlite::toJSON(list(
+                         line = unname(Map(c, names(PANEL_LINE_CHOICES), PANEL_LINE_CHOICES)), shape = unname(Map(c, names(PANEL_SHAPE_CHOICES), PANEL_SHAPE_CHOICES)),
+                         filled = unname(Map(c, names(PANEL_FILL_CHOICES), PANEL_FILL_CHOICES)))), ";
+", r"---((function() {
+  // v2.35.0: the sample buttons under each panel (Panels > each panel) and the panel editor on the figure
+  var DASH = {solid: '', dashed: '4,3', dotted: '1,2.5', dotdash: '1,2.5,4,2.5', longdash: '8,3', twodash: '5,2,2,2', blank: 'none'};
+  window.kcPsmpSel = window.kcPsmpSel || {};
+  function esc(s) { return String(s).replace(/[&<>"']/g, function(c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+  function marker(shape, filled, col, cx, cy, r) {
+    var f = filled ? col : '#ffffff', s = ' stroke="' + col + '" stroke-width="1.3" fill="' + f + '"', ln = ' stroke="' + col + '" stroke-width="1.4"';
+    function L(x1, y1, x2, y2) { return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '"' + ln + '/>'; }
+    switch (shape) {
+      case 15: return '<rect x="' + (cx - r) + '" y="' + (cy - r) + '" width="' + 2 * r + '" height="' + 2 * r + '"' + s + '/>';
+      case 17: return '<polygon points="' + cx + ',' + (cy - 1.2 * r) + ' ' + (cx + 1.15 * r) + ',' + (cy + 0.85 * r) + ' ' + (cx - 1.15 * r) + ',' + (cy + 0.85 * r) + '"' + s + '/>';
+      case 25: return '<polygon points="' + cx + ',' + (cy + 1.2 * r) + ' ' + (cx + 1.15 * r) + ',' + (cy - 0.85 * r) + ' ' + (cx - 1.15 * r) + ',' + (cy - 0.85 * r) + '"' + s + '/>';
+      case 18: return '<polygon points="' + cx + ',' + (cy - 1.3 * r) + ' ' + (cx + 1.1 * r) + ',' + cy + ' ' + cx + ',' + (cy + 1.3 * r) + ' ' + (cx - 1.1 * r) + ',' + cy + '"' + s + '/>';
+      case 4: return L(cx - r, cy - r, cx + r, cy + r) + L(cx - r, cy + r, cx + r, cy - r);
+      case 3: return L(cx - 1.2 * r, cy, cx + 1.2 * r, cy) + L(cx, cy - 1.2 * r, cx, cy + 1.2 * r);
+      case 8: return L(cx - r, cy - r, cx + r, cy + r) + L(cx - r, cy + r, cx + r, cy - r) + L(cx - 1.2 * r, cy, cx + 1.2 * r, cy) + L(cx, cy - 1.2 * r, cx, cy + 1.2 * r);
+      case 10: return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" stroke="' + col + '" stroke-width="1.3" fill="#ffffff"/>' + L(cx - r, cy, cx + r, cy) + L(cx, cy - r, cx, cy + r);
+      default: return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '"' + s + '/>';
+    }
+  }
+  function keySvg(st) {
+    var col = esc(st.col), d = DASH.hasOwnProperty(st.lt) ? DASH[st.lt] : '3,2';
+    var line = d === 'none' ? '' : '<line x1="2" y1="8" x2="30" y2="8" stroke="' + col + '" stroke-width="1.6"' + (d ? ' stroke-dasharray="' + d + '"' : '') + '/>';
+    return '<svg width="32" height="16" viewBox="0 0 32 16" focusable="false">' + line + marker(st.shape, st.filled, col, 16, 8, 3.6) + '</svg>';
+  }
+  function styleOf(panel, sample) {
+    var m = window.kcPsmpLast, out = null; if (!m) return null;
+    (m.panels || []).forEach(function(P) { if (P.panel === panel) (P.samples || []).forEach(function(st) { if (st.sample === sample) out = st; }); });
+    return out;
+  }
+  function eachChip(box, fn) { box.querySelectorAll('.kc-psmp-chip').forEach(fn); }
+  function draw(m) {
+    if (!m) return; window.kcPsmpLast = m;
+    var all = (m.palette || []).slice();
+    (m.panels || []).forEach(function(P) {
+      (P.samples || []).forEach(function(st) { if (all.indexOf(st.col) < 0) all.push(st.col); });
+      var box = document.querySelector('.kc-psmp[data-pid="' + P.pid + '"]'); if (!box) return;
+      (P.samples || []).forEach(function(st) {
+        eachChip(box, function(c) {
+          if (c.getAttribute('data-sample') !== st.sample) return;
+          var k = c.querySelector('.kc-psmp-key'); if (k) k.innerHTML = keySvg(st);
+          var n = c.querySelector('.kc-psmp-name'); if (n) n.textContent = st.label;
+          c.classList.toggle('kc-psmp-own', !!st.own);
+          var ed = document.getElementById(c.getAttribute('data-ed')), pk = ed && ed.querySelector('.kc-psmp-pick');
+          if (pk && document.activeElement !== pk) pk.value = String(st.col).toLowerCase();
+        });
+      });
+    });
+    var key = all.join(',');
+    document.querySelectorAll('.kc-psmp-sw').forEach(function(sw) {
+      if (sw.getAttribute('data-cols') === key) return;
+      sw.setAttribute('data-cols', key); sw.innerHTML = '';
+      all.forEach(function(c) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'kc-psmp-swb'; b.style.backgroundColor = c;
+        b.title = 'Use ' + c; b.setAttribute('aria-label', 'Use ' + c); b.setAttribute('data-col', c); sw.appendChild(b);
+      });
+    });
+  }
+  function show(chip, on) {
+    var box = chip.closest('.kc-psmp'); if (!box) return;
+    eachChip(box, function(c) { c.classList.remove('kc-psmp-on'); c.setAttribute('aria-expanded', 'false'); });
+    box.querySelectorAll('.kc-psmp-ed').forEach(function(e) { e.style.display = 'none'; });
+    var pid = box.getAttribute('data-pid');
+    if (!on) { delete window.kcPsmpSel[pid]; return; }
+    chip.classList.add('kc-psmp-on'); chip.setAttribute('aria-expanded', 'true');
+    var ed = document.getElementById(chip.getAttribute('data-ed')); if (ed) ed.style.display = '';
+    window.kcPsmpSel[pid] = chip.getAttribute('data-sample');
+  }
+  function setCol(id, c) {
+    var inp = document.getElementById(id); if (!inp) return;
+    inp.value = String(c).toUpperCase();
+    if (window.jQuery) jQuery(inp).trigger('change');
+  }
+  // from the figure: open the Panels section, that panel and that sample's editor
+  window.kcPsmpOpen = function(panel, sample) {
+    var box = null; document.querySelectorAll('.kc-psmp').forEach(function(b) { if (b.getAttribute('data-panel') === panel) box = b; });
+    if (!box) return false;
+    var sec = document.getElementById('sec_panels'); if (sec && !sec.open) sec.open = true;
+    var det = box.closest('details.kc-panel-cfg'); if (det) det.open = true;
+    var chip = null; eachChip(box, function(c) { if (c.getAttribute('data-sample') === sample) chip = c; });
+    if (chip) { show(chip, true); setTimeout(function() { chip.scrollIntoView({block: 'center'}); try { chip.focus({preventScroll: true}); } catch (e) {} }, 60); }
+    return true;
+  };
+  function send(panel, sample, field, value) {
+    if (window.Shiny && Shiny.setInputValue)
+      Shiny.setInputValue('kc_panel_sample_edit', {panel: panel, sample: sample, field: field, value: value, n: Date.now()}, {priority: 'event'});
+  }
+  // the block the figure's rename box gets when the name clicked is in one panel of a figure with a legend in each panel
+  window.kcPsmpPopover = function(pop, panel, sample) {
+    var st = styleOf(panel, sample), C = window.kcPsmpChoices || {};
+    var wrap = document.createElement('div'); wrap.className = 'kc-pop-panel';
+    var hd = document.createElement('div'); hd.className = 'kc-pop-panel-hd'; hd.textContent = 'In panel ' + panel + ':'; wrap.appendChild(hd);
+    var col = document.createElement('input'); col.type = 'color'; col.value = st ? String(st.col).toLowerCase() : '#000000';
+    col.setAttribute('aria-label', 'Colour in panel ' + panel); col.title = 'Colour in this panel';
+    var tm = null; col.addEventListener('input', function() { clearTimeout(tm); tm = setTimeout(function() { send(panel, sample, 'color', col.value); }, 250); });
+    wrap.appendChild(col);
+    function sel(field, label, cur) {
+      var s = document.createElement('select'); s.setAttribute('aria-label', label + ' in panel ' + panel); s.title = label + ' in this panel';
+      (C[field] || []).forEach(function(o) { var op = document.createElement('option'); op.value = o[1]; op.textContent = o[0]; s.appendChild(op); });
+      s.value = cur || '';
+      s.addEventListener('change', function() { send(panel, sample, field, s.value); });
+      wrap.appendChild(s);
+    }
+    var own = {line: '', shape: '', filled: ''};
+    document.querySelectorAll('.kc-psmp').forEach(function(b) {
+      if (b.getAttribute('data-panel') !== panel) return;
+      b.querySelectorAll('.kc-psmp-ed').forEach(function(ed) {
+        if (ed.getAttribute('data-sample') !== sample) return;
+        ['line', 'shape', 'filled'].forEach(function(f) { var e = ed.querySelector('select[id$="_' + f + '"]'); if (e) own[f] = e.value || ''; });
+      });
+    });
+    sel('line', 'Line', own.line); sel('shape', 'Marker', own.shape); sel('filled', 'Fill', own.filled);
+    var more = document.createElement('button'); more.type = 'button'; more.className = 'btn btn-link btn-xs kc-pop-panel-more';
+    more.textContent = 'More for this panel';
+    more.addEventListener('click', function() {
+      document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+      window.kcPsmpOpen(panel, sample);
+    });
+    wrap.appendChild(more);
+    pop.appendChild(wrap);
+  };
+  document.addEventListener('click', function(ev) {
+    var t = ev.target; if (!t || !t.closest) return;
+    var chip = t.closest('.kc-psmp-chip'); if (chip) { show(chip, !chip.classList.contains('kc-psmp-on')); return; }
+    var sw = t.closest('.kc-psmp-swb'); if (sw) { setCol(sw.parentNode.getAttribute('data-for'), sw.getAttribute('data-col')); return; }
+    var rs = t.closest('.kc-psmp-reset');
+    if (rs && window.Shiny) {
+      var ed = rs.closest('.kc-psmp-ed'), box = rs.closest('.kc-psmp');
+      Shiny.setInputValue('kc_psmp_reset', {panel: box.getAttribute('data-panel'), sample: ed.getAttribute('data-sample'), n: Date.now()}, {priority: 'event'});
+    }
+  });
+  var tms = {};
+  document.addEventListener('input', function(ev) {
+    var t = ev.target; if (!t || !t.classList || !t.classList.contains('kc-psmp-pick')) return;
+    var id = t.getAttribute('data-for'); clearTimeout(tms[id]); tms[id] = setTimeout(function() { setCol(id, t.value); }, 150);
+  });
+  function reg() { Shiny.addCustomMessageHandler('kcPanelChips', draw); }
+  if (window.Shiny && Shiny.addCustomMessageHandler) reg(); else if (window.jQuery) jQuery(document).on('shiny:connected', reg);
+  if (window.jQuery) jQuery(document).on('shiny:value', function(ev) {
+    if (ev.name !== 'panel_custom_ui') return;
+    setTimeout(function() {
+      draw(window.kcPsmpLast);
+      document.querySelectorAll('.kc-psmp').forEach(function(box) {
+        var s = window.kcPsmpSel[box.getAttribute('data-pid')]; if (s == null) return;
+        eachChip(box, function(c) { if (c.getAttribute('data-sample') === s) show(c, true); });
+      });
+    }, 30);
+  });
+})();
+)---"))),
                        fluidRow(
                          column(6, numericInput("facet_ncol", "Panels per row (blank = auto):", APP_DEFAULTS$facet_ncol, 1, 8, 1)),
                          column(6, selectInput("facet_scales", "Axis scales:", choices = FACET_SCALES_CHOICES, selected = APP_DEFAULTS$facet_scales))),
@@ -14686,7 +14907,7 @@ server <- function(input, output, session) {
                            "time_filter_range", "exclude_timepoints",
                            # v2.24.1: buttons and file pickers are not settings (they were written into the file, and the colour-map picker's
                            # upload record came back as a "wrong type" warning)
-                           "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",
+                           "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "kc_panel_sample_edit", "kc_psmp_reset", "reset_label_positions", "legend_key_on_figure", "facet_every",
                            "apply_journal_preset", "apply_journal_preset_bar", "apply_legacy_look",
                            "main_panel_width", "sticky_viewport_height", "boot_run", "sidebar_jump", "kc_copy_result",
                            # v2.22: data-tab and per-file inputs (the replicate exclusions belong to the file, not to the look)
@@ -14694,7 +14915,7 @@ server <- function(input, output, session) {
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
                            "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
-                           "delete_theme_confirm", "theme_name", "night_mode", "batch_select_all", "batch_select_none",
+                           "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
                            "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22: one-click style buttons
@@ -14772,8 +14993,10 @@ server <- function(input, output, session) {
       doc
   }
   output$saveSettings <- downloadHandler(
-    filename = function()
-      paste0("plot_settings_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".json"),
+    filename = function() {
+      own <- user_file_stem(input$settings_file_name, "json"); if (nzchar(own)) return(paste0(own, ".json"))
+      paste0("plot_settings_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".json")
+    },
     content = function(file) write_json(settings_json_list(), file, pretty = TRUE, auto_unbox = TRUE)
   )
 
@@ -14793,7 +15016,15 @@ server <- function(input, output, session) {
   write_project_file <- function(file) jsonlite::write_json(project_doc(), file, auto_unbox = TRUE, digits = NA, na = "null", null = "null", pretty = FALSE)
   output$saveProject    <- project_download()
   output$saveProjectTop <- project_download()   # the link under the file picker
+  # v2.35.0: a name typed for the saved file: no folder, no extension, none of the characters a file name cannot hold
+  user_file_stem <- function(x, ext) {
+    x <- trimws(as.character(x %||% "")[1]); if (is.na(x)) return("")
+    x <- sub(paste0("\\.(", ext, ")$"), "", x, ignore.case = TRUE)
+    x <- gsub("[\\/:*?\"<>|[:cntrl:]]+", "_", x); x <- gsub("^[ ._]+|[ .]+$", "", x)
+    substr(x, 1L, 120L)
+  }
   project_file_stem <- function() {
+    own <- user_file_stem(input$project_file_name, "kcproj|json"); if (nzchar(own)) return(own)
     src <- sub("\\.[A-Za-z0-9]+$", "", basename(as.character(rv$data_loaded_source %||% rv$data_source %||% "lysis")[1]))
     src <- gsub("[^A-Za-z0-9._-]+", "_", src); if (!nzchar(src)) src <- "lysis"
     paste0(substr(src, 1L, 60L), "_project_", format(Sys.time(), "%Y%m%d_%H%M%S"))
@@ -14901,6 +15132,10 @@ server <- function(input, output, session) {
                                  s1(doc$saved_at, "?"), s1(doc$app_version, "?"), length(vars),
                                  if (!is.null(dc)) ", with the Data-tab edits" else "")
     guard_notify("project_open", rv$project_status, "message")
+    # v2.35.0: a project saved under a name of its own opens with that name in the box (saving again keeps it); an
+    # automatic name (data name + date) is left to be made afresh
+    nm0 <- user_file_stem(name, "kcproj|json")
+    updateTextInput(session, "project_file_name", value = if (grepl("_project_[0-9]{8}_[0-9]{6}$", nm0)) "" else nm0)
     invisible(TRUE)
   }
   observeEvent(input$loadProject, {
@@ -15030,7 +15265,7 @@ server <- function(input, output, session) {
     # Skip anything data-specific or per-sample — only visual controls
     data_inputs     <- c("file","loadSettings","selected_samples",
                          "time_filter_range","exclude_timepoints",
-                         "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "reset_label_positions", "legend_key_on_figure", "facet_every",   # v2.24.1 (files saved before it carry them)
+                         "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "kc_panel_sample_edit", "kc_psmp_reset", "reset_label_positions", "legend_key_on_figure", "facet_every",   # v2.24.1 (files saved before it carry them)
                          "apply_journal_preset", "apply_journal_preset_bar", "apply_legacy_look",
                          "main_panel_width", "sticky_viewport_height", "boot_run", "sidebar_jump", "kc_copy_result",
                            # v2.22: data-tab and per-file inputs (the replicate exclusions belong to the file, not to the look)
@@ -15038,7 +15273,7 @@ server <- function(input, output, session) {
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
                          "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
-                         "delete_theme_confirm", "theme_name", "night_mode", "batch_select_all", "batch_select_none",
+                         "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
                          "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22
@@ -16637,6 +16872,76 @@ server <- function(input, output, session) {
     st <- rv$panel_cfg[[pkey(g)]]$samples %||% list()
     c(panel_smp_get(g, sm), st[setdiff(names(st), sm)])
   }
+  # v2.35.0: how each sample is DRAWN in each panel (the figure's style, the styles across panels, then this panel's own
+  # choices), for the sample buttons under each panel and the on-figure editor. list(panel = list(sample = style)).
+  panel_sample_styles <- function() {
+    samps <- sel_samples(); if (!length(samps)) return(list())
+    aes_v <- resolve_aesthetics_drawn(samps)
+    gm <- tryCatch(panel_membership_now(samps, aes_v), error = function(e) NULL)
+    if (is.null(gm) || length(gm$levels) < 2L) return(list())
+    hex <- function(x) tryCatch(grDevices::rgb(t(grDevices::col2rgb(x)), maxColorValue = 255), error = function(e) "#000000")
+    out <- lapply(gm$levels, function(g) {
+      gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
+      a <- list(shapes = aes_v$shapes[gs], colors = aes_v$colors[gs], line_types = aes_v$line_types[gs],
+                leg_labels = aes_v$leg_labels[gs], filled_map = aes_v$filled_map[gs])
+      a <- apply_panel_samples(a, panel_smp_get(g, gs))
+      own <- panel_smp_get(g, gs)
+      lapply(setNames(gs, gs), function(x) {
+        mk <- normalise_marker(a$shapes[[x]], a$filled_map[[x]])
+        list(sample = x, col = hex(a$colors[[x]]), lt = as.character(a$line_types[[x]] %||% "solid")[1],
+             shape = as.integer(mk$shape), filled = isTRUE(mk$filled), label = as.character(a$leg_labels[[x]] %||% x)[1],
+             own = length(own[[x]]) > 0L)
+      })
+    })
+    setNames(out, gm$levels)
+  }
+  # The styles go to the page whenever they change: the sample buttons and the colour pickers redraw without a new sidebar.
+  observe({
+    if (!panel_legend_mode()) return()
+    st <- tryCatch(panel_sample_styles(), error = function(e) list())
+    msg <- lapply(names(st), function(g) list(panel = g, pid = panel_idp(pkey(g)), samples = unname(st[[g]])))
+    # the swatches: the colours drawn now, each sample's own colour, then the colour-blind-safe set
+    hex <- function(x) tryCatch(toupper(grDevices::rgb(t(grDevices::col2rgb(x)), maxColorValue = 255)), error = function(e) NA_character_)
+    own <- tryCatch(vapply(unname(resolve_aesthetics(sel_samples())$colors), hex, ""), error = function(e) character(0))
+    drawn <- toupper(unlist(lapply(st, function(p) vapply(p, function(z) z$col, "")), use.names = FALSE))
+    pal <- unique(stats::na.omit(c(drawn, own, OKABE_ITO_COLOURS)))
+    session$sendCustomMessage("kcPanelChips", list(panels = msg, palette = as.list(pal)))
+  })
+  # One field of one sample in one panel, set from the page (the editor on the figure) or cleared (Reset): the box when it
+  # is on the page (a box that exists wins over the store), else the store.
+  panel_smp_set <- function(g, x, f, v) {
+    id <- panel_smp_id(g, x, f)
+    if (!is.null(isolate(input[[id]]))) {
+      if (f == "name" || f == "color") updateTextInput(session, id, value = v) else updateSelectInput(session, id, selected = v)
+    } else {
+      k <- pkey(g); cfg <- isolate(rv$panel_cfg[[k]]) %||% list(); sm <- cfg$samples %||% list(); o <- sm[[x]] %||% list()
+      o[[f]] <- if (nzchar(v)) v else NULL
+      sm[[x]] <- if (length(o)) o else NULL; cfg$samples <- if (length(sm)) sm else NULL
+      rv$panel_cfg[[k]] <- cfg
+    }
+  }
+  panel_smp_target <- function(d) {
+    if (!is.list(d)) return(NULL)
+    g <- as.character(unlist(d$panel))[1]; x <- as.character(unlist(d$sample))[1]
+    if (is.na(g) || is.na(x)) return(NULL)
+    sm <- sel_samples(); pm <- tryCatch(panel_membership_now(sm, resolve_aesthetics(sm)), error = function(e) NULL)
+    if (is.null(pm) || !(g %in% pm$levels) || !(x %in% sm) || !(g %in% pm$map[[x]])) return(NULL)
+    list(g = g, x = x)
+  }
+  observeEvent(input$kc_panel_sample_edit, {
+    d <- input$kc_panel_sample_edit; tg <- panel_smp_target(d); if (is.null(tg)) return()
+    f <- as.character(unlist(d$field))[1]; v <- trimws(as.character(unlist(d$value))[1] %||% "")
+    if (is.na(f) || !(f %in% PANEL_SAMPLE_FIELDS) || is.na(v)) return()
+    ok <- switch(f, color = !nzchar(v) || grepl("^#[0-9A-Fa-f]{6}$", v), line = v %in% PANEL_LINE_CHOICES,
+                 shape = v %in% PANEL_SHAPE_CHOICES, filled = v %in% PANEL_FILL_CHOICES, name = nchar(v) <= 200)
+    if (!isTRUE(ok)) return()
+    if (f == "color") v <- toupper(v)
+    panel_smp_set(tg$g, tg$x, f, v)
+  })
+  observeEvent(input$kc_psmp_reset, {
+    tg <- panel_smp_target(input$kc_psmp_reset); if (is.null(tg)) return()
+    for (f in PANEL_SAMPLE_FIELDS) panel_smp_set(tg$g, tg$x, f, "")
+  })
   output$panel_custom_ui <- renderUI({
     if (!panel_legend_mode()) return(NULL)
     samps <- sel_samples(); if (!length(samps)) return(NULL)
@@ -16665,16 +16970,34 @@ server <- function(input, output, session) {
           fluidRow(column(4, checkboxInput(panel_cfg_id(g, "hide_points"), "Hide points", isTRUE(val(g, "hide_points", FALSE)))),
                    column(4, checkboxInput(panel_cfg_id(g, "hide_lines"), "Hide lines", isTRUE(val(g, "hide_lines", FALSE)))),
                    column(4, checkboxInput(panel_cfg_id(g, "hide_errors"), "Hide error bars / bands", isTRUE(val(g, "hide_errors", FALSE))))),
+          # v2.35.0: one button per sample, drawn as it is in this panel (colour, line, marker); clicking one opens ITS editor
+          # (the others stay on the page, hidden, so every sample keeps its values). The colour has a picker and the
+          # figure's own colours; blank still means "as the figure".
           { gs <- samps[vapply(samps, function(x) g %in% pm$map[[x]], NA)]; st <- isolate(rv$panel_cfg[[pkey(g)]]$samples) %||% list()
             sv <- function(x, f) { v <- isolate(input[[panel_smp_id(g, x, f)]]) %||% st[[x]][[f]] %||% ""; if (is.na(v[1])) "" else v }
-            tags$details(style = "margin:2px 0 6px;", tags$summary(style = "cursor:pointer;font-size:.85em;", "Samples in this panel (style here only)"),
-              lapply(gs, function(x) div(style = "border-top:1px dotted #ccc;padding-top:2px;",
-                tags$div(style = "font-size:.8em;font-weight:600;", dname(x)),
-                fluidRow(column(6, textInput(panel_smp_id(g, x, "name"), "Name:", sv(x, "name"), placeholder = dname(x))),
-                         column(6, textInput(panel_smp_id(g, x, "color"), "Colour:", sv(x, "color"), placeholder = "e.g. grey50 or #999999"))),
-                fluidRow(column(4, selectInput(panel_smp_id(g, x, "shape"), "Marker:", PANEL_SHAPE_CHOICES, selected = sv(x, "shape"))),
-                         column(4, selectInput(panel_smp_id(g, x, "filled"), "Fill:", PANEL_FILL_CHOICES, selected = sv(x, "filled"))),
-                         column(4, selectInput(panel_smp_id(g, x, "line"), "Line:", PANEL_LINE_CHOICES, selected = sv(x, "line"))))))) })
+            pid <- panel_idp(pkey(g))
+            tags$div(class = "kc-psmp", `data-pid` = pid, `data-panel` = g,
+              tags$div(class = "kc-psmp-lab", "Samples in this panel: click one to change its colour, line or marker here only"),
+              tags$div(class = "kc-psmp-chips",
+                lapply(gs, function(x) tags$button(type = "button", class = "kc-psmp-chip", `data-sample` = x, `data-ed` = paste0("kcpsmp_", pid, "__", safe_id(x)),
+                  title = paste0("Change how ", dname(x), " is drawn in this panel"), `aria-expanded` = "false",
+                  tags$span(class = "kc-psmp-key", `aria-hidden` = "true"), tags$span(class = "kc-psmp-name", dname(x))))),
+              lapply(gs, function(x) div(class = "kc-psmp-ed", id = paste0("kcpsmp_", pid, "__", safe_id(x)), `data-sample` = x, style = "display:none;",
+                tags$div(class = "kc-psmp-head", tags$b(dname(x)), span(" in this panel"),
+                         tags$button(type = "button", class = "btn btn-default btn-xs kc-psmp-reset", "As the figure")),
+                tags$div(class = "kc-psmp-row",
+                  tags$div(class = "kc-psmp-col",
+                    tags$label(class = "control-label", `for` = panel_smp_id(g, x, "color"), "Colour:"),
+                    tags$div(class = "kc-psmp-colin",
+                      tags$input(type = "color", class = "kc-psmp-pick", value = "#000000", `data-for` = panel_smp_id(g, x, "color"),
+                                 title = paste("Pick a colour for", dname(x), "in this panel"), `aria-label` = paste("Pick a colour for", dname(x), "in this panel")),
+                      textInput(panel_smp_id(g, x, "color"), NULL, sv(x, "color"), placeholder = "as the figure")),
+                    tags$div(class = "kc-psmp-sw", `data-for` = panel_smp_id(g, x, "color"))),
+                  tags$div(class = "kc-psmp-name-in", textInput(panel_smp_id(g, x, "name"), "Name:", sv(x, "name"), placeholder = dname(x)))),
+                tags$div(class = "kc-psmp-row",
+                  selectInput(panel_smp_id(g, x, "line"), "Line:", PANEL_LINE_CHOICES, selected = sv(x, "line")),
+                  selectInput(panel_smp_id(g, x, "shape"), "Marker:", PANEL_SHAPE_CHOICES, selected = sv(x, "shape")),
+                  selectInput(panel_smp_id(g, x, "filled"), "Fill:", PANEL_FILL_CHOICES, selected = sv(x, "filled")))))) })
       }))
   })
   # The panels as figures of their own, laid out like the composer (fixed panel size) or with patchwork (fit mode).

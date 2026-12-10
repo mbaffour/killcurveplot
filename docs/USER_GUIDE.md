@@ -67,7 +67,7 @@ If CFU Plot Studio saved a paper style (`paper_style.json`) beside this app, the
 2. **Show in every panel:** pick the control so it is drawn in each panel next to its treatment.
 3. **Panel letters:** A, B, C, a, b, c, 1, 2, 3 or i, ii, iii. **Panel names:** plain, boxed, or *None* (letters alone, or nothing). For one letter on the whole set (the set is panel A of a larger figure), type it as the **Panel label** (Figure Layout): it is drawn once, top-left, over parts lettered a, b, c or 1, 2, 3; or choose **A1, A2, A3** so each part carries it.
 4. **Panel size:** *Fit a double column (page width)* makes the whole figure 183 mm wide (Nature; the width follows the journal family), however many panels; *Share the panel area* keeps the figure the size of one panel; *Each panel at the full panel size* lets it grow.
-5. **Legends:** *One legend for all panels*, or *A legend in each panel*: every panel becomes a figure of its own, with its own legend, and each one can be set on its own under the panel's name below the menu: title, legend place and title, axis titles, x and y ranges, **Hide points / lines / error bars**, and under **Samples in this panel** a sample's name, colour, marker, fill and line type in that panel only (a grey dashed control in panel B, say). The legend key then shows each panel's own key, and the legend text describes a sample styled differently in a panel.
+5. **Legends:** *One legend for all panels*, or *A legend in each panel*: every panel becomes a figure of its own, with its own legend, and each one can be set on its own under the panel's name below the menu: title, legend place and title, axis titles, x and y ranges, **Hide points / lines / error bars**, and under **Samples in this panel** one button per sample (drawn as it is in that panel): click one to set its name, colour (picker and swatches), marker, fill and line type in that panel only, or **As the figure** to undo. Clicking a sample's name in one panel's legend on the figure edits it in that panel.
 
 Any number of panels works; with 3, 5 or 7 the last row has a gap. **Panels per row** sets the grid. The Legend text tab adds a sentence naming what each panel holds, the legend key lists every sample once, and the settings file keeps the every-panel samples and each panel's settings.
 
@@ -165,8 +165,8 @@ Metrics that do not apply are reported as NA, never as an invented value.
 
 ## 8. Reproducibility checklist
 
-- [ ] Click **Save project** and keep the `.kcproj` with the figure: it holds the data and everything you did, and opens in the file picker with nothing else to upload (v2.27.0).
-- [ ] Click **Save Settings** and keep the `.json` with the figure. **Load Settings File** restores the style later.
+- [ ] Click **Save project** and keep the `.kcproj` with the figure: it holds the data and everything you did, and opens in the file picker with nothing else to upload (v2.27.0). Type a name in **Project file name** first to choose the file's name (blank = the data's name and the date); a project saved under its own name opens with that name in the box, so saving again keeps it (v2.35.0).
+- [ ] Click **Save Settings** and keep the `.json` with the figure (**Settings file name** names it; blank = `plot_settings_` and the date). **Load Settings File** restores the style later.
 - [ ] Keep the original CSV, the settings file and the report together.
 - [ ] For submission, download the figure bundle and keep its `README.txt`.
 - [ ] Check the report's provenance: blank value, filters, per-sample windows, lysis threshold, reference and error settings.
