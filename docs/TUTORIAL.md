@@ -673,7 +673,11 @@ replicates). It feeds the legend text, the methods text and the reports, and dow
 * **HTML Report (single file)** and **PDF Report (multi-page)**: the figure, the legend text, the statistics, the curve
   metrics, the methods and the data-quality flags.
 * **Download PowerPoint (.pptx)**: editable vector figures, one curve added per slide (for talks).
-* **Download Animated GIF**: the curves drawn over time.
+* **Download Animated GIF**: the samples appear one after another. Click them in **Order the samples appear in** (the
+  rest follow in legend order); **Each line** appears whole or is drawn along time; **Hold the finished figure** pauses
+  at the end. With the figure split into panels (a legend in each), the GIF is that figure as exported, or one panel of
+  it, filled one sample at a time in every panel or panel by panel. Each panel can also be downloaded on its own under
+  **Download Image** (**One panel on its own**, or every panel as its own file in a ZIP).
 
 ---
 
