@@ -33,7 +33,7 @@ The layout is detected automatically. Check the data summary box after every loa
 
 **Fits indicator.** The size bar gives the panel and figure size and says whether the figure fits a single column, two across a double column, or three across. With the legend inside, a 65 mm panel gives a figure of about 75 mm, which fits a single column, and two such figures fit across a 183 mm double column.
 
-**Legend inside or outside.** The preset selects **Inside: emptiest corner (auto)**, which places the key in the corner with the fewest plotted points. It moves to the right, outside the panel, when there are more than four entries or the corner still overlaps data. Other positions are under **Legend position:** in the Quick edit strip under the figure, or drag the legend on the figure (it becomes **Inside: custom**; the x / y boxes then fine-tune it).
+**Legend inside or outside.** The preset selects **Inside: emptiest corner (auto)**, which places the key in the corner with the fewest plotted points. It moves to the right, outside the panel, when there are more than four entries or the corner still overlaps data. Other positions are under **Legend position:** in the Quick edit strip under the figure, or drag the legend on the figure (it becomes **Inside: custom**; the x / y boxes then fine-tune it). **Inside: a clear spot (never over the curves)** (v2.40.0) puts the legend inside the frame where it covers no curve, point or error bar, in more columns if that is what fits. Drag the small square at the legend's bottom-right corner to set its **columns** (the entries fill the space); an inside legend is never drawn wider than its panel. A dashed or dotted sample shows its pattern in the legend key.
 
 **Subscripts.** With **Typeset wavelength as subscript** ticked (the default), `A550` and `OD600` in the y label are drawn as A₅₅₀ and OD₆₀₀. Untick it for plain text.
 
@@ -41,7 +41,9 @@ The layout is detected automatically. Check the data summary box after every loa
 
 **Panel letters** are drawn only when you set a **Panel label:**. Put the MOI, host and phage in the **Figure Legend Text**, not on the panel.
 
-**File names** carry no timestamp. They use the export size and label, for example `lysis_curve_a_89x65mm.svg`, or `lysis_curve_main_89x65mm.svg` with no label.
+**File names** carry no timestamp. They use the export size and label, for example `lysis_curve_a_89x65mm.svg`, or `lysis_curve_main_89x65mm.svg` with no label. Every download first opens a **Save as:** box with that name selected (v2.40.0): type your own and press Enter; the extension is added for you.
+
+**Transparent background** (v2.40.0): **Figure background: Transparent** (Plot Dimensions & Export) saves the figure, each panel on its own and the legend key with nothing behind them (SVG, PNG, PDF, TIFF; JPEG stays white). The legend is see-through with it.
 
 **Editing on the figure.** Click a legend entry in the preview to rename it, recolour it or hide it, and click an axis title, the title or the subtitle to edit its text; press Apply (or Enter) to keep the change, Esc to drop it. Everything else (sizes, fonts, legend position, axis limits) still lives in the Quick edit strip and the sidebar. Untick **Edit labels on the figure** in the strip to get the plain image preview back; the exported file is the same either way.
 

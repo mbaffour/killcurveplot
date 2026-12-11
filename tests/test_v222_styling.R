@@ -830,7 +830,11 @@ testServer(app, {
   check("direct labels: the right plot margin grows to hold the longest label, the others are unchanged",
         as.numeric(m1[2]) > as.numeric(m0[2]) + 20 && as.numeric(m1[1]) == as.numeric(m0[1]) && as.numeric(m1[4]) == as.numeric(m0[4]))
   session$setInputs(legend_position = "right", show_end_labels = TRUE)
-  check("the end-labels checkbox keeps the v2.21 margin (only the direct position adds room)", identical(as.numeric(ggplot2::calc_element("plot.margin", generate_plot()$theme)), as.numeric(m0)))
+  # v2.40.0: the end labels sat between the panel and a right legend (cut off, or over the legend): the legend now moves out by their width
+  pe <- generate_plot()
+  check("the end-labels checkbox (legend right): the plot margin is unchanged, the legend moves out to make room for the labels",
+        identical(as.numeric(ggplot2::calc_element("plot.margin", pe$theme)), as.numeric(m0)) &&
+        grid::convertWidth(ggplot2::calc_element("legend.box.spacing", ggplot2::theme_get() + pe$theme), "pt", valueOnly = TRUE) > 20)
   session$setInputs(show_end_labels = FALSE, y_axis_label = "OD_{600}")
   pms <- quiet(generate_analysis_plot("metric_summary"))
   check("metric-summary facet titles with markup (a y label with a subscript) are parsed strips", real_fig(pms) && is.function(pms$facet$params$labeller) &&

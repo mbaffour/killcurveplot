@@ -1,5 +1,35 @@
 # Changelog
 
+## v2.40.0 — 2026-12-11
+
+**A legend that fits: columns by dragging, inside without covering the curves; names before saving; a transparent figure.**
+- **Legend columns**: drag the small square at the legend's bottom-right corner sideways (a dashed box previews
+  "k columns (r rows)") and the entries fill the new columns; **Legend columns** in the Quick edit strip sets the same.
+  With a legend in each panel, every panel's legend has its own corner and its own **Columns:** box. An inside legend
+  is never drawn wider than its panel (fewer columns are drawn if they would not fit, and the corner says so while
+  you drag it).
+- **Inside: a clear spot (never over the curves)**: a new legend position, for the figure and for each panel. The
+  legend goes inside the frame where it covers no curve, point, error bar or marker line (measured on the figure as
+  drawn), trying 1 to 4 columns; if nothing is clear it says so and puts the legend on the right.
+- **Floating labels**: a name never dragged starts where it covers no curve or marker (a marker counts at its drawn
+  size). With floating labels for the figure, a
+  panel with its own legend place no longer draws its legend box over the names as well.
+- **End-of-line labels** are the sample name only: the legend no longer shows an "a" beside each key, and the figure
+  makes room for the names (with the legend on the right, the legend moves out by their width).
+- **Line types in the legend**: a dashed or dotted sample now shows its pattern in the legend. The error bars drew a
+  thin solid line in every key, under the sample's line, which filled the gaps; and the key is now as long as the
+  pattern needs at the figure's line width (a full dash and gap each side of the marker).
+- **Name every file before it saves**: every download opens a **Save as:** box with the usual name selected; type a
+  name and press Enter (Esc cancels). The extension is added; the name is for that one download.
+- **Figure background: Transparent** (Plot Dimensions & Export): the figure, each panel on its own, composed and batch
+  figures and the legend key are saved with nothing behind them (SVG, PNG, PDF, TIFF; JPEG stays white). The legend is
+  see-through with it. The preview on the page stays on white (readable in night mode).
+- A settings file or project saved before this version opens with one legend column and a white background, not
+  with what the session had.
+- The panel-legend drag box no longer covers a whole panel when the page's text runs wider than R measured it.
+- With nothing changed, figures are drawn as before, except that the error bars no longer add their line to the
+  legend keys when the lines are drawn (it was hidden under solid lines).
+
 ## v2.39.0 — 2026-12-11
 
 **Each panel on its own, and an animated GIF in your order, of the figure as it is exported.**
