@@ -242,15 +242,24 @@ The legend text (section 8) always says which measure the bars show and the n be
 
 * **Outside**: right, top, bottom, left. A long legend wraps into rows or columns instead of being cut off.
   ![The legend outside, on the right](tutorial/13_fig_legend_right.jpg)
-* **Inside**: a chosen corner, **the emptiest corner (auto)** (the default), or **custom**: drag the legend on the
-  figure and drop it where you want it.
-* **Direct labels at line ends**: each curve named at its right end, in its colour.
+* **Inside**: a chosen corner, **the emptiest corner (auto)** (the default), **a clear spot (never over the curves)**,
+  or **custom**: drag the legend on the figure and drop it where you want it. *A clear spot* measures where the curves,
+  points and error bars are and puts the legend where it covers none of them, inside the frame; if one column does not
+  fit anywhere it tries 2, 3 or 4 columns, and if nothing is clear it says so and puts the legend on the right.
+* **Columns**: drag the small square at the legend's **bottom-right corner** sideways: a dashed box shows how wide it
+  will be ("2 columns (3 rows)") and the entries fill the new columns when you let go. **Legend columns** in the Quick
+  edit strip sets the same number. Inside the panel the legend is never wider than the panel: if the columns would
+  not fit, fewer are drawn. With the figure split into panels (a legend in each), each panel's legend has its own
+  corner and its own **Columns:** box under the panel's name.
+* **Direct labels at line ends**: each curve named at its right end, in its colour, with nothing else beside it (the
+  legend shows no extra letter for them). The figure makes room for the names, so none is cut off.
 * **Floating labels (drag each name)**: every sample name becomes its own label in the sample's colour. Drag each one
   next to its curve; click a name (without dragging) to rename it. **Put the labels back** returns them to the starting
   column. Tick **Each name with its line and marker** to move the legend one entry at a time: every entry is drawn as in
   the legend (its line, marker and name) and the three move together. With the figure split into panels and a legend
   in each, every panel has its own names: drag each one within its panel (the same sample can sit in a different place
-  in each panel).
+  in each panel). A name you have not dragged starts where it covers no curve (beside its usual place when that one
+  is on a curve).
 * **Matrix (grid) legend**: rows x columns, e.g. host x phage, set under Figure Layout.
 * **None**.
 
@@ -491,8 +500,14 @@ Open **Plot Dimensions & Export**:
 
 * **Format**: SVG (editable in Inkscape or Illustrator), PDF, PNG, TIFF (LZW) or JPEG. **DPI** applies to PNG, TIFF and
   JPEG (600 by default); the file records it.
+* **Figure background**: *White*, or *Transparent* so the figure (and its legend) can sit on a coloured slide or
+  poster. It applies to SVG, PNG, PDF and TIFF, to each panel on its own and to the legend key; JPEG has no
+  transparency and stays white.
 * **Download Image**: the figure at its true size. The file name carries the size, e.g.
   `lysis_curve_main_77x74mm.svg`.
+* **Name every file before it saves**: every download button opens a small **Save as:** box with the usual name
+  selected. Type a name and press Enter (or Save); Esc or Cancel stops the download. The extension (`.svg`, `.zip`
+  ...) is added for you, and characters a file name cannot hold are replaced. The name is used for that one download.
 * **Copy figure** (or right-click the figure > **Copy Image**): paste straight into PowerPoint, Word or Slack.
 * **Download figure bundle (.zip)**: everything a submission needs: the figure (SVG + PDF), the composed figure,
   the legend key, `settings.json`, the tidy source data, summary statistics, curve metrics, the legend text, the methods
