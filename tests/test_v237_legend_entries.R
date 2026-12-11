@@ -68,7 +68,7 @@ suppressWarnings(testServer(app, {
 
 cat("\n--- a see-through legend ---\n")
 check("White (default): the legend is filled white", identical(r$bg_white, "white") && identical(r$key_bg_white, "white"))
-check("Transparent: no fill behind the legend", is.na(r$bg_none) && identical(r$key_bg_none, "transparent"))
+check("Transparent: no fill behind the legend", identical(r$bg_none, "#FFFFFF00") && identical(r$key_bg_none, "transparent"))
 check("the downloaded key has no white page behind it", length(r$key_svg) > 1 && !any(grepl("fill: *#FFFFFF;? *stroke: *none", r$key_svg[1:6], ignore.case = TRUE)))
 check("the figure exports, with the ordinary and the matrix legend", isTRUE(r$fig_ok) && isTRUE(r$mat_ok))
 

@@ -8857,7 +8857,9 @@ legend_key_grob <- function(plot, margin_mm = 2) {
   key <- gtable::gtable_add_padding(key, grid::unit(rep(margin_mm, 4), "mm"))
   # v2.37.0: a see-through legend gives a see-through key file (PNG / TIFF with no white behind it)
   lbg <- if (inherits(plot, "ggplot")) tryCatch(ggplot2::calc_element("legend.background", ggplot2::theme_get() + plot$theme)$fill, error = function(e) "white") else "white"
-  attr(key, "kc_bg") <- if (is.null(lbg) || (length(lbg) == 1L && (is.na(lbg) || identical(lbg, "transparent")))) "transparent" else "white"
+  see <- is.null(lbg) || (length(lbg) == 1L && (is.na(lbg) || identical(lbg, "transparent") ||
+                                                isTRUE(tryCatch(grDevices::col2rgb(lbg, alpha = TRUE)[4, 1] == 0, error = function(e) FALSE))))
+  attr(key, "kc_bg") <- if (see) "transparent" else "white"
   dims <- kc_with_scratch_device(function()
     c(grid::convertWidth(sum(key$widths), "in", valueOnly = TRUE), grid::convertHeight(sum(key$heights), "in", valueOnly = TRUE)))
   if (length(dims) != 2L || !all(is.finite(dims)) || any(dims <= 0)) return(NULL)
@@ -10853,8 +10855,9 @@ ui <- fluidPage(lang = "en",
            });
            if (!(x1 > x0)) return null;
            var best = null, lim = P ? 0.9 * P.w * P.h : 1e12;
+           var tol = Math.max(0.5, 0.35 * fs);   // v2.37.0: the browser's text can run a little wider than R measured it (Arial metrics)
            kcRects(svg).forEach(function(q) {
-             if (q.x > x0 + 0.5 || q.y > y0 + 0.5 || q.x + q.w < x1 - 0.5 || q.y + q.h < y1 - 0.5) return;
+             if (q.x > x0 + tol || q.y > y0 + tol || q.x + q.w < x1 - tol || q.y + q.h < y1 - tol) return;
              var a = q.w * q.h; if (a >= lim) return;
              if (!best || a < best.w * best.h) best = q;
            });
@@ -16649,7 +16652,8 @@ server <- function(input, output, session) {
       axis.ticks.length = unit(tick_cm, "cm"),
       legend.text       = element_text(size = nin("legend_font_size", 14), face = leg_face),
       legend.title      = element_text(size = nin("legend_font_size", 14), face = leg_face),
-      legend.background = element_rect(fill = if (identical(sel1("legend_background", "white"), "transparent")) NA else "white", color = leg_bord),   # v2.37.0: or see-through
+      # v2.37.0: or see-through: white at 0 % opacity, so the box is still there (invisible) for the legend drag to find
+      legend.background = element_rect(fill = if (identical(sel1("legend_background", "white"), "transparent")) "#FFFFFF00" else "white", color = leg_bord),
       legend.key        = element_rect(fill = NA),
       panel.border      = element_rect(color = "black", fill = NA, linewidth = axis_lw)
     ))
