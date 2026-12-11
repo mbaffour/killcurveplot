@@ -1,5 +1,35 @@
 # Changelog
 
+## v2.41.0 — 2026-12-11
+
+### Canvas and exports
+
+- Added [Quick save and editing instructions](docs/CANVAS_EXPORT.md) and a README shortcut. Bumped APP_VERSION to 2.41.0.
+- Added toolbars to the main curve, analysis, composition, comparison, fit, Q-Q, area summary and residual views. Existing download controls remain available.
+- Added individual image, visual key and UTF-8 legend text downloads. PNG, TIFF with LZW, JPEG, PDF and SVG use the existing export devices, resolution limits and background rules. The quick format selector can override the sidebar. Quick downloads bypass the original name dialog.
+- Added separate clipboard buttons for the exported PNG, PNG key and description. Clipboard writes require browser support. Existing figure-copy shortcuts respect a selected main or composed panel. The browser context menu still copies the visible preview.
+- Added a whole-figure or panel selector on split main figures and compositions. Panel exports use standalone rendering, local styles, sample names and available uncertainty information. A panel without a standalone key does not borrow the full figure's key.
+- Added Figure kit ZIP and Every panel ZIP. Panel folders are numbered to avoid duplicate names. The archive uses the zip package when available and the system ZIP fallback otherwise. Unavailable figures are refused and skipped composition entries are reported.
+- Added a session-only shelf shared between views. Frozen ZIPs, thumbnails and descriptions stay independent of subsequent plot changes. Remove deletes the selected snapshot. Session end clears temporary files. Shelf state, helper actions and comparison guidance are excluded from project and settings serialization.
+- Added a measured size readout, print and slide checks, and main-figure warnings for width and low observation counts. Fit journal target sets the outer page dimensions. Corrected the preset target and font message.
+- Added a 16∶9 slide preset alongside 4∶3, clearing single-figure letters in both, with an action to restore the pre-slide controls. Added shortcuts for persistent sample identities across panels and matching global legend, strip and axis-title sizes to tick text.
+
+### Editable SVG
+
+- Added an Inkscape option to quick SVG exports, including keys and panel archives, when xml2 is installed. Standard SVG remains selectable. The launcher checks for xml2 and zip on startup. The original files from sidebar downloads are unchanged.
+- Kept physical page dimensions and converted the drawing to 96 CSS units per inch. Rebased text positions and rotations, expressed font sizes in points, removed forced text lengths and scaled geometry separately. Prefixed generated clip identifiers to reduce collisions in assembled documents. Font installation, separate math text objects and nonuniform resizing in the editor remain user-controlled.
+- Measured heatmap colour keys using a font-aware SVG device. Skipped unused scales when reading legend entries and limited summary scales to matching names. Removed unused scales from the metric scatter and selected-time views. Inch-based slide pages show their dimensions without a journal width warning.
+
+### Statistics and visual correctness
+
+- Added a question and study-design guide with navigation to the relevant section or figure. The guide explains pairing, technical replication, repeated observations, reference selection and the difference between post-hoc tables and annotation settings. No automatic test selection or new paired test.
+- Added per-time tested, skipped and significant counts, row-level reasons, and adjustment scope. Zero usable tests now has its own message. Highlighted plain model fallback and clarified the interaction. Corrected small-group and missing-reference guidance, the assumption-check wording and statistics archive label.
+- Split ribbons at observed rows with undefined uncertainty and removed singleton empirical bands. Captions distinguish shaded bands from bars. Kept mean points visible. A time absent from the input entirely is not automatically detected.
+- Applied the selected asymmetric limits to fit and per-time overlays, area, threshold, selected-time, dose summary and metric scatter views. These log-axis overlays omit invalid whiskers with a note instead of raising valid positive bounds. The existing main-axis floor option remains separate.
+- Clarified fixed SD bands on the rate-of-change view. The specific-rate view reports an unsupported range or IQR and omits that band instead of substituting SD.
+- Based summary captions on contributing counts and actual bootstrap coverage. Disclosed partial or missing bootstrap results. Added heatmap scale and observation counts, diagnostic descriptions, and relevant figure notes to quick captions.
+- Added synthetic regression coverage in tests/test_v241_canvas.R for rendering, ZIPs, panel isolation, shelf lifetime, interval endpoints, statistical guidance, clipboard sources and native SVG coordinates.
+
 ## v2.40.0 — 2026-12-11
 
 **A legend that fits: columns by dragging, inside without covering the curves; names before saving; a transparent figure.**
