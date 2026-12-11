@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.37.0 — 2026-12-10
+
+**A see-through legend, the legend moved one entry at a time, thinner time markers, and figures on their own.**
+- **Legend background** (Axis Settings > Figure Layout): *White* (as before) or *Transparent*, so the figure shows
+  through the legend. Also the matrix legend's box, and the downloaded legend key (PNG / TIFF / SVG with nothing behind it).
+- **Each name with its line and marker** (Legend position > Floating labels): every legend entry is drawn on its own,
+  its line, marker and name exactly as in the legend (same key width, line width, dash, marker size, stroke and fill),
+  and is dragged as one, so the legend can be placed one entry at a time. One figure (not split into panels).
+- **Time point markers** can be thinner: the width goes down to 0.05 (was 0.1), in steps of 0.05.
+- **Download this figure alone** under the analysis figure (e.g. *AUC per sample*): the download was only in the
+  settings column.
+- **Compose figure > One panel on its own > Download this panel alone**: one panel of the composed figure (e.g. the AUC
+  panel) by itself, at its size there and without its letter.
+- Nothing changes until one of these is used: figures, legend keys and floating labels are byte-identical to v2.36.0.
+
 ## v2.36.0 — 2026-12-10
 
 **A time point marker can go in some panels only.**

@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.36.0"
+APP_VERSION <- "2.37.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -4048,7 +4048,8 @@ APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(84, 65)),   # 
                   list(auc_common_window = FALSE, tcmp_metrics = c("auc", "max_od", "time_max_od", "lysis_time", "lysis_complete_time", "mu_max"),
                        tcmp_method = "welch", tcmp_adjust_across = FALSE),   # v2.30.0: one AUC over a shared time range; the treatment comparison
                   list(lysis_min_drop_pct = 20, tcmp_censor = "logrank", auc_extend_last = FALSE,   # v2.31.0: lysis depth, events never reached,
-                       event_marks = character(0)))                                                 # short curves; event marks on the curves
+                       event_marks = character(0)),                                                 # short curves; event marks on the curves
+                  list(legend_background = "white", float_with_key = FALSE))   # v2.37.0: a see-through legend; each floating name with its line and marker
 # ── Sample groups (v2.18) ─────────────────────────────────────────────────────
 # The group of each sample as a named character vector (names = samples; a blank group is "Other"), or
 # NULL when fewer than `min_groups` distinct non-blank groups exist. attr(, "levels") = the groups in
@@ -8854,6 +8855,9 @@ legend_key_grob <- function(plot, margin_mm = 2) {
   if (!length(bx)) return(NULL)
   key <- if (length(bx) == 1L) bx[[1]] else gtable::gtable_col("legend-key", bx)
   key <- gtable::gtable_add_padding(key, grid::unit(rep(margin_mm, 4), "mm"))
+  # v2.37.0: a see-through legend gives a see-through key file (PNG / TIFF with no white behind it)
+  lbg <- if (inherits(plot, "ggplot")) tryCatch(ggplot2::calc_element("legend.background", ggplot2::theme_get() + plot$theme)$fill, error = function(e) "white") else "white"
+  attr(key, "kc_bg") <- if (is.null(lbg) || (length(lbg) == 1L && (is.na(lbg) || identical(lbg, "transparent")))) "transparent" else "white"
   dims <- kc_with_scratch_device(function()
     c(grid::convertWidth(sum(key$widths), "in", valueOnly = TRUE), grid::convertHeight(sum(key$heights), "in", valueOnly = TRUE)))
   if (length(dims) != 2L || !all(is.finite(dims)) || any(dims <= 0)) return(NULL)
@@ -8879,7 +8883,7 @@ write_legend_key <- function(plot, file, format = "svg", dpi = 300) {
   if (is.null(key)) stop("This figure has no legend to export.")
   sz   <- safe_figure_size_in(attr(key, "width_in"), attr(key, "height_in"))
   args <- list(filename = file, plot = key, device = export_device(format), width = sz[1], height = sz[2],
-               units = "in", bg = "white", limitsize = FALSE)
+               units = "in", bg = if (identical(attr(key, "kc_bg"), "transparent") && !identical(format, "jpeg")) "transparent" else "white", limitsize = FALSE)   # v2.37.0
   if (format %in% c("png", "tiff", "jpeg")) args$dpi <- as.numeric(safe_raster_dpi(sz[1], sz[2], safe_dpi(dpi)))
   if (identical(format, "tiff")) args$compression <- "lzw"
   do.call(ggsave, args)
@@ -10475,6 +10479,7 @@ quick_edit_ui <- div(class = "kc-qe", id = "kc_qe",
       conditionalPanel("input.legend_position == 'floating'",
         p(class = "kc-qe-note", "Every sample name is its own label, in the sample's colour. Drag each one where you want it on the figure; ",
           "the places are kept in Save Settings. ", actionLink("reset_label_positions", "Put the labels back"), "."),
+        div(class = "kc-qe-field", checkboxInput("float_with_key", "Each name with its line and marker (move the legend one entry at a time)", APP_DEFAULTS$float_with_key)),   # v2.37.0
         uiOutput("float_facet_note")),
       conditionalPanel("input.legend_position == 'inside-custom'",
         div(class = "kc-qe-field",
@@ -11109,6 +11114,7 @@ ui <- fluidPage(lang = "en",
              var grp = grab(it); if (!grp) return;
              var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
              grp.forEach(function(g) { x0 = Math.min(x0, g.b.x); y0 = Math.min(y0, g.b.y); x1 = Math.max(x1, g.b.x + g.b.width); y1 = Math.max(y1, g.b.y + g.b.height); });
+             if (+it.kmm > 0) x0 -= +it.kmm * 72 / 25.4;                  // v2.37.0: the entry's line and marker, left of its name (SVG units are pt)
              var ov = document.createElement('div'); ov.className = 'kc-lab-drag'; ov.title = kind === 'sample' ? 'Drag to move this label (click to rename)' : 'Drag to move this label';
              var l0 = offX + (x0 - vb.x) / k - 3, t0 = offY + (y0 - vb.y) / k - 2, w0 = (x1 - x0) / k + 6, h0 = (y1 - y0) / k + 4;
              ov.style.left = l0 + 'px'; ov.style.top = t0 + 'px'; ov.style.width = w0 + 'px'; ov.style.height = h0 + 'px';
@@ -11870,6 +11876,8 @@ ui <- fluidPage(lang = "en",
                        p(style = "font-size:.8em;color:#777;margin-top:-4px;",
                          "The legend position is in the Quick edit strip under the figure."),
                        checkboxInput("legend_box_border", "Legend box border", APP_DEFAULTS$legend_box_border),
+                       selectInput("legend_background", "Legend background:", choices = c("White" = "white", "Transparent (the figure shows through)" = "transparent"),
+                                   selected = APP_DEFAULTS$legend_background),   # v2.37.0
                        selectInput("legend_order", "Sample order (legend, panels, facets):",
                                    choices = c("Alphabetical (legacy)" = "alpha",
                                                "As selected / as in the file" = "selected"),
@@ -13039,6 +13047,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
             )
           ),
           uiOutput("analysis_container"),
+          uiOutput("analysis_dl_under"),   # v2.37.0: the download, named, right under the figure
           conditionalPanel("input.analysis_type == 'metric_explorer'",
             h5("Correlation and straight-line fit", style = "margin-top:10px;"),
             uiOutput("explorer_stats_note"),
@@ -13089,7 +13098,8 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 kc_copy_button("compose", style = "width:100%;margin-bottom:6px;"),
                 downloadButton("downloadComposedFigure", "Download composed figure",
                                style = "background:#2C3E50;color:white;border:none;width:100%;"),
-                br(), br(),
+                uiOutput("compose_one_ui"),   # v2.37.0: one panel of the composed figure on its own
+                br(),
                 downloadButton("downloadComposeLegendKey", "Download legend key", style = "width:100%;"),
                 figure_key_tools_ui("compose"))),
             uiOutput("compose_note"),
@@ -13829,16 +13839,43 @@ server <- function(input, output, session) {
   # one, else the default column. Panel fractions.
   # A label is kept whole inside the frame: its centre cannot come closer to the left / right edge than half its own
   # (estimated) width. One rule for the drawing, for the page and for the next drag, so they never disagree.
-  float_fit_x <- function(x, label) {
+  float_fit_x <- function(x, label, key_mm = 0) {
     pw <- tryCatch(if (fixed_mode()) panel_dims_mm("main")[1] / 25.4 * 72 else export_size_in()[1] * 72 * 0.8, error = function(e) 184)
     if (!is.numeric(pw) || length(pw) != 1L || !is.finite(pw) || pw <= 0) pw <- 184
     hw <- min(0.48, 0.27 * nchar(float_label_plain(label)) * nin("legend_font_size") / pw)
-    min(max(x, 0.01 + hw), 0.99 - hw)
+    kw <- min(0.4, key_mm * 72 / 25.4 / pw)   # v2.37.0: the line and marker drawn left of the name
+    min(max(x, 0.01 + hw + kw), 0.99 - hw)
   }
-  float_positions <- function(samples) {
+  float_positions <- function(samples, key_mm = NULL) {
     out <- float_default_pos(samples); st <- rv$float_pos
-    for (vn in samples) { if (!is.null(st[[vn]])) out[[vn]] <- st[[vn]]; out[[vn]][1] <- float_fit_x(out[[vn]][1], dname(vn)) }
+    # v2.37.0: a name drawn with its line and marker needs the key's width (and 1 mm) more room on its left
+    km <- if (!isTRUE(input$float_with_key)) 0 else (key_mm %||% float_kw_last %||% float_key_mm_est(samples)) + 1
+    for (vn in samples) {
+      if (!is.null(st[[vn]])) out[[vn]] <- st[[vn]]
+      out[[vn]][1] <- float_fit_x(out[[vn]][1], dname(vn), km)
+    }
     out
+  }
+  # v2.37.0: the width (mm) of the legend key of a built figure: what its theme gives the key (the same number the
+  # ordinary legend uses); and, for the page (no figure at hand), the same rule from the inputs
+  # Measured on the ordinary legend of the same figure (the key column of its gtable), so theme, key size and marker size
+  # all count; kept for the page (label_layout_now), which then uses the very width the figure was drawn with.
+  float_kw_last <- NULL
+  float_key_mm_of <- function(p) {
+    v <- tryCatch(kc_with_scratch_device(function() {
+      gt <- ggplot2::ggplotGrob(p + ggplot2::theme(legend.position = "right"))
+      gb <- gt$grobs[[which(grepl("^guide-box", gt$layout$name))[1]]]
+      lg <- if (inherits(gb, "gtable") && any(grepl("^guides$", gb$layout$name))) gb$grobs[[which(gb$layout$name == "guides")[1]]] else gb
+      k <- lg$layout[grepl("^key-", lg$layout$name), , drop = FALSE]
+      grid::convertWidth(lg$widths[k$l[1]], "mm", valueOnly = TRUE)
+    }), error = function(e) NA_real_)
+    v <- if (length(v) == 1L && is.finite(v) && v > 0) v else float_key_mm_est(NULL)
+    float_kw_last <<- v; v
+  }
+  float_key_mm_est <- function(samples) {
+    lt <- tryCatch(as.character(resolve_aesthetics(samples)$line_types), error = function(e) character(0))
+    if (!isTRUE(input$hide_lines) && any(!(lt %in% c("solid", "blank")))) return(9)
+    k <- num_or(input$legend_key_mm, 0, 0, 20); if (k > 0) k else 1.2 * nin("legend_font_size", 14) * 25.4 / 72
   }
   figure_labels_now <- function() {   # v2.31.0: the text of each label (an "-> ..." arrow part is not text)
     l <- parse_figure_labels(input$figure_labels %||% ""); if (!length(l)) return(l)
@@ -13912,7 +13949,8 @@ server <- function(input, output, session) {
     out <- list(samples = list(), notes = list())
     if (floating_mode()) {
       fp <- float_positions(samps)
-      out$samples <- lapply(samps, function(vn) list(id = safe_id(vn), fx = fp[[vn]][1], fy = fp[[vn]][2], text = float_label_plain(dname(vn))))
+      kmm <- if (isTRUE(input$float_with_key)) (float_kw_last %||% float_key_mm_est(samps)) + 1 else 0   # v2.37.0: the line and marker left of the name
+      out$samples <- lapply(samps, function(vn) list(id = safe_id(vn), fx = fp[[vn]][1], fy = fp[[vn]][2], text = float_label_plain(dname(vn)), kmm = kmm))
     }
     labs <- figure_labels_now()
     if (length(labs)) { np <- note_positions(labs)
@@ -15959,7 +15997,7 @@ server <- function(input, output, session) {
             condition = paste0("input['marker_color_", i, "'] == 'custom'"),
             textInput(paste0("marker_color_custom_", i), "HEX:", iv(paste0("marker_color_custom_", i), "#000000"))
           ),
-          sliderInput(paste0("marker_size_", i), "Width:", 0.1, 3, iv(paste0("marker_size_", i), 0.5), 0.1),   # v2.28.3: 0.5 (1 was heavier than the data lines)
+          sliderInput(paste0("marker_size_", i), "Width:", 0.05, 3, iv(paste0("marker_size_", i), 0.5), 0.05),   # v2.37.0: down to 0.05 (was 0.1), finer steps   # v2.28.3: 0.5 (1 was heavier than the data lines)
           checkboxInput(paste0("marker_label_", i), "Add Label", iv(paste0("marker_label_", i), FALSE)),
           conditionalPanel(
             condition = paste0("input['marker_label_", i, "'] == true"),
@@ -16608,7 +16646,7 @@ server <- function(input, output, session) {
       axis.ticks.length = unit(tick_cm, "cm"),
       legend.text       = element_text(size = nin("legend_font_size", 14), face = leg_face),
       legend.title      = element_text(size = nin("legend_font_size", 14), face = leg_face),
-      legend.background = element_rect(fill = "white", color = leg_bord),
+      legend.background = element_rect(fill = if (identical(sel1("legend_background", "white"), "transparent")) NA else "white", color = leg_bord),   # v2.37.0: or see-through
       legend.key        = element_rect(fill = NA),
       panel.border      = element_rect(color = "black", fill = NA, linewidth = axis_lw)
     ))
@@ -17178,7 +17216,8 @@ server <- function(input, output, session) {
                  point_lwd = num(nin("point_stroke"), 0.5) * MATRIX_STROKE / 2, swatch_len = num(input$matrix_swatch_len, 34),
                  col_gap = num(input$matrix_col_gap, 10), row_gap = num(input$matrix_row_gap, 8), fontsize = fs,
                  fontfamily = if (sel1("font_family", APP_DEFAULTS$font_family) %in% c("sans", "serif", "mono")) "" else as.character(sel1("font_family", ""))[1],
-                 fontface = as.character(sel1("legend_text_face", "plain"))[1], box = isTRUE(input$matrix_legend_box))
+                 fontface = as.character(sel1("legend_text_face", "plain"))[1], box = isTRUE(input$matrix_legend_box),
+                 box_fill = if (identical(sel1("legend_background", "white"), "transparent")) NA else "white")   # v2.37.0
     leg <- tryCatch(matrix_legend_grob(list(rows = rows, cols = cols, cells = cells), opts), error = function(e) NULL)
     if (is.null(leg)) return(NULL)
     list(grob = leg, placement = as.character(input$matrix_legend_placement %||% "right")[1])
@@ -17594,6 +17633,7 @@ server <- function(input, output, session) {
         gp = grid::gpar(col = col, fontsize = f_pt, fontfamily = f_fam, fontface = face)))
       if (floating_mode() && n_vars > 0) {
         fpos <- float_positions(samples); f_face <- { f <- sel1("legend_text_face", "plain"); if (f %in% c("bold", "italic", "bold.italic")) f else "plain" }
+        if (!isTRUE(input$float_with_key))   # v2.37.0: with its line and marker, drawn below once the key width is known
         for (i in seq_len(n_vars)) p <- p + f_one(leg_labels[[i]], fpos[[samples[i]]], display_colors[i], f_face, paste0("float_label_", i))
       }
       f_notes <- if (isTRUE(facets)) figure_labels_now() else character(0)   # v2.26.0: not repeated on each composed sub-figure
@@ -17828,6 +17868,33 @@ server <- function(input, output, session) {
     # marker covers it, so a dashed and a solid sample looked the same in the legend). Only when such a line is drawn.
     if (!isTRUE(input$hide_lines) && any(!(as.character(line_types) %in% c("solid", "blank"))))
       p <- p + theme(legend.key.width = grid::unit(9, "mm"))
+    # v2.37.0: floating labels "with its line and marker": each legend entry on its own, moved one at a time. The line and
+    # the marker are drawn as the legend key draws them (same width of key, line width, dash, marker size, stroke and fill),
+    # left of the name, and the three move together.
+    if (is.null(grp_map) && floating_mode() && isTRUE(input$float_with_key) && n_vars > 0) {
+      kw_mm <- float_key_mm_of(p)
+      fpos <- float_positions(samples, kw_mm); f_fam <- sel1("font_family", APP_DEFAULTS$font_family); f_pt <- nin("legend_font_size")
+      f_face <- { f <- sel1("legend_text_face", "plain"); if (f %in% c("bold", "italic", "bold.italic")) f else "plain" }
+      for (i in seq_len(n_vars)) {
+        xy <- fpos[[samples[i]]]; col <- display_colors[i]
+        tg <- grid::textGrob(label = markup_label(leg_labels[[i]]), x = grid::unit(xy[1], "npc"), y = grid::unit(xy[2], "npc"), name = paste0("float_label_", i),
+                             gp = grid::gpar(col = col, fontsize = f_pt, fontfamily = f_fam, fontface = f_face))
+        lt <- as.character(line_types[[i]] %||% "solid")[1]; if (is.na(lt) || !nzchar(lt)) lt <- "solid"
+        kw <- grid::unit(kw_mm, "mm"); yy <- grid::unit(xy[2], "npc")
+        right <- grid::unit(xy[1], "npc") - 0.5 * grid::grobWidth(tg) - grid::unit(1, "mm")
+        kids <- list()
+        if (!isTRUE(input$hide_lines) && !identical(lt, "blank"))
+          kids <- c(kids, list(grid::segmentsGrob(x0 = right - kw, x1 = right, y0 = yy, y1 = yy, name = paste0("float_line_", i),
+                                                  gp = grid::gpar(col = col, lwd = nin("line_thickness") * ggplot2::.pt, lty = lt, lineend = "butt"))))
+        if (isTRUE(input$show_points)) {
+          rs <- resolve_point_shape(shapes[[i]], filled_map[[i]], col); st <- nin("point_stroke")
+          kids <- c(kids, list(grid::pointsGrob(x = right - 0.5 * kw, y = yy, pch = rs$shape, name = paste0("float_point_", i),
+                                                gp = grid::gpar(col = col, fill = rs$fill, fontsize = nin("shape_size") * ggplot2::.pt + st * ggplot2::.stroke / 2,
+                                                                lwd = st * ggplot2::.stroke / 2))))
+        }
+        p <- p + annotation_npc(grid::gTree(children = do.call(grid::gList, c(kids, list(tg))), name = paste0("float_entry_", i)))
+      }
+    }
     ml_now <- matrix_legend_now(samples, aes_vals)          # v2.22: the matrix (grid) legend, attached in the grob pipeline
     if (identical(sel1("legend_position"), "matrix") && is.null(ml_now)) p <- p + theme(legend.position = "right")   # nothing assigned yet: the ordinary key
     if (direct_w_pt > 0) {                                  # v2.22: room outside the panel for the direct labels (the figure grows in the fixed panel size)
@@ -20342,7 +20409,7 @@ server <- function(input, output, session) {
   output$analysis_container <- renderUI(preview_container("analysis_plot", "analysis_img", analysis_size_in))
   register_preview("analysis_plot", "analysis_img", analysis_plot_obj, analysis_size_in)
   
-  output$downloadAnalysisPlot <- downloadHandler(
+  output$downloadAnalysisPlot <- output$downloadAnalysisPlotUnder <- downloadHandler(   # v2.37.0: also the button under the figure
     filename = function() analysis_download_name(),
     content  = function(file) {
       refuse_if_empty()
@@ -20515,6 +20582,60 @@ server <- function(input, output, session) {
       do.call(ggsave, args)
     }
   )
+
+  # v2.37.0: one panel of the composed figure on its own (e.g. the AUC panel), at the size it has in the composed figure,
+  # without its panel letter. Chosen by its place in the composed figure (a, b, c ...).
+  compose_one_labels <- function(i) {
+    nm <- names(i$panels); if (!length(nm)) return(character(0))
+    up <- identical(input$compose_tag_case %||% "a", "A")
+    fig <- vapply(nm, function(x) { k <- match(sub(":.*$", "", x), COMPOSE_PANEL_CHOICES)
+      if (!is.na(k)) names(COMPOSE_PANEL_CHOICES)[k] else paste0("Lysis curve: ", x) }, "", USE.NAMES = FALSE)
+    paste0(if (up) LETTERS[seq_along(nm)] else letters[seq_along(nm)], ". ", fig)
+  }
+  compose_one_index <- function(i) {
+    k <- suppressWarnings(as.integer(sel1("compose_one_panel", "1"))); n <- length(i$panels)
+    if (length(k) != 1L || is.na(k) || k < 1L || k > n) 1L else k
+  }
+  output$compose_one_ui <- renderUI({
+    i <- tryCatch(compose_info(), error = function(e) NULL); lab <- if (is.null(i)) character(0) else compose_one_labels(i)
+    if (!length(lab)) return(NULL)
+    cur <- isolate(sel1("compose_one_panel", "1")); ch <- setNames(as.character(seq_along(lab)), lab)
+    div(style = "margin-top:8px;",
+        selectInput("compose_one_panel", "One panel on its own:", choices = ch, selected = if (cur %in% ch) cur else "1", width = "100%"),
+        downloadButton("downloadComposedPanel", "Download this panel alone", style = "width:100%;"))
+  })
+  compose_one_size_mm <- function(i, g = NULL) {
+    if (!is.null(g) && length(attr(g, "size_mm")) == 2L) return(safe_figure_size_mm(attr(g, "size_mm")[1], attr(g, "size_mm")[2]))
+    safe_figure_size_mm(i$width_mm / max(i$ncol, 1L), num_or(input$compose_panel_height_mm, 60, 20, 250))
+  }
+  compose_one_figure <- function(i) {
+    k <- compose_one_index(i); nm <- names(i$panels)[k]; p0 <- i$panels[[k]]; ml <- attr(p0, "matrix_legend")
+    p0 <- p0 + labs(tag = NULL); if (!is.null(ml)) attr(p0, "matrix_legend") <- ml
+    if (fixed_mode()) fixed_figure(p0, sub(":.*$", "", nm), dims = panel_dims_mm("main"))   # as in the composed figure: the main figure's panel size
+    else if (!is.null(ml)) drawable_figure(p0) else p0
+  }
+  output$downloadComposedPanel <- downloadHandler(
+    filename = function() {
+      i <- compose_info(); lab <- compose_one_labels(i)[compose_one_index(i)]
+      stem <- gsub("^_+|_+$", "", gsub("[^A-Za-z0-9]+", "_", tolower(sub("^[A-Za-z]\\. ", "", lab %||% "panel"))))
+      paste0("panel_", substr(lab %||% "a", 1, 1), "_", substr(stem, 1, 40), ".", sel1("export_format", "svg"))
+    },
+    content = function(file) {
+      i <- compose_info(); if (!length(i$panels)) stop("No panel to download: tick at least one available figure.")
+      g <- compose_one_figure(i); sz <- compose_one_size_mm(i, if (fixed_mode()) g else NULL)
+      fmt <- sel1("export_format", "svg")
+      args <- list(filename = file, plot = g, device = export_device(fmt), width = sz[1], height = sz[2], units = "mm",
+                   dpi = export_dpi_for(fmt, sz[1] / 25.4, sz[2] / 25.4), bg = "white", limitsize = FALSE)
+      if (identical(fmt, "tiff")) args$compression <- "lzw"
+      do.call(ggsave, args)
+    })
+  # v2.37.0: the analysis figure's download, named, right under the figure (the button in the settings was easy to miss)
+  output$analysis_dl_under <- renderUI({
+    req(rv$data, sel_samples()); ty <- sel1("analysis_type", "metric_summary")
+    nm <- names(ANALYSIS_FIGURE_CHOICES)[match(ty, ANALYSIS_FIGURE_CHOICES)] %||% "this figure"
+    div(style = "margin:6px 0 10px;", downloadButton("downloadAnalysisPlotUnder", paste0("Download this figure alone: ", sub(" \\(.*$", "", nm)),
+                                                      style = "background:#2C3E50;color:white;border:none;"))
+  })
 
   # ── Statistics tables ───────────────────────────────────────────────────────
   fmt_stats_table <- fmt_stats_df   # same formatting in the app and the reports
