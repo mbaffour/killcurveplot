@@ -193,8 +193,8 @@ Open **Axis Settings**:
   every metric label. `A550` and `OD600` are typeset with subscripts automatically.
 * **Y scale**: log10 (the default for OD) or linear. **Custom axis limits** and **tick intervals** for both axes.
 * **Advanced ticks**: log decades and minor ticks. (The **axis frame**, box or L-shaped, is at the end of the **Panels** section.)
-* **Figure Layout** (same section): legend box border, the sample order (legend, panels), the legend key size, the legend
-  title and text style, and label wrapping.
+* **Figure Layout** (same section): legend box border, **Legend background** (white, or transparent so the figure shows
+  through), the sample order (legend, panels), the legend key size, the legend title and text style, and label wrapping.
 
 **Transforms** (left column, top). For example *0-100 % of each sample's own maximum* puts every curve on the same
 scale, on a linear axis with the title "A550 (% of maximum)":
@@ -247,7 +247,8 @@ The legend text (section 8) always says which measure the bars show and the n be
 * **Direct labels at line ends**: each curve named at its right end, in its colour.
 * **Floating labels (drag each name)**: every sample name becomes its own label in the sample's colour. Drag each one
   next to its curve; click a name (without dragging) to rename it. **Put the labels back** returns them to the starting
-  column.
+  column. Tick **Each name with its line and marker** to move the legend one entry at a time: every entry is drawn as in
+  the legend (its line, marker and name) and the three move together.
 * **Matrix (grid) legend**: rows x columns, e.g. host x phage, set under Figure Layout.
 * **None**.
 
@@ -557,7 +558,8 @@ the panel width* scales it to the screen.
 **Figure** chooses one of about twenty figures from the same data: the metric summary (replicates and mean per
 sample), the specific growth rate, normalised OD, the separation from a reference, replicate overlays, curve landmarks
 and phases, the MOI dose-response, heatmaps, the metric explorer, OD at chosen times, time to an OD threshold, the
-fraction lysed, per-time comparisons, AUC and the rate of OD change.
+fraction lysed, per-time comparisons, AUC and the rate of OD change. **Download this figure alone** under the figure
+saves the one shown (e.g. *AUC per sample*) on its own.
 
 They share the main figure's fonts, colours and size, so panels from here line up with the main figure. Each has
 **Copy figure**, **Download figure**, **Download legend key** and **Download statistics (CSV)**. For the metric summary:
@@ -572,7 +574,8 @@ reference sample, the style (dot plot, bars, box, violin) and optional significa
 
 Tick the panels in the order you want them (the main curve, *one panel per group*, any analysis figure, the fitted
 curves, the compare figure), pick 1 or 2 **Columns**, and **Download composed figure**. Text stays at 6 to 8 pt, and
-the panels are lettered a, b, c (or A, B, C) automatically.
+the panels are lettered a, b, c (or A, B, C) automatically. **One panel on its own** picks one of them (e.g. "c. AUC per
+sample") and **Download this panel alone** saves it at its size in the composed figure, without its letter.
 
 Every composed panel is the size of the main figure's panel (65 x 65 mm in the journal standard) and the panels line
 up: rows by their top edge, columns by their left edge, whatever kind of figure each one is (v2.29.3). Each key sits
