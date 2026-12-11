@@ -117,7 +117,8 @@ testServer(app, {
   ingest_data(env$make_demo_data("lysis"), "Demo"); do.call(S, env$APP_DEFAULTS); S(selected_samples = rv$od_vars, legend_position = "floating", figure_labels = "*mltG*")
   txt <- function(o) { v <- tryCatch(o, error = function(e) NULL); if (is.null(v)) "" else paste(as.character(v$html %||% v), collapse = " ") }
   fn$one_a <<- txt(output$float_facet_note); fn$one_b <<- txt(output$labels_facet_note)
-  ids <- vapply(rv$od_vars, env$safe_id, ""); a <- list(facet_source = "manual", facet_by_group = TRUE); pn <- c("host", "phage", "phage")
+  # v2.38.0: the note (and the ordinary legend) is for one legend for all panels; with a legend in each panel the names float per panel
+  ids <- vapply(rv$od_vars, env$safe_id, ""); a <- list(facet_source = "manual", facet_by_group = TRUE, facet_legends = "shared"); pn <- c("host", "phage", "phage")
   for (i in seq_along(ids)) a[[paste0("facet_of_", ids[i])]] <- pn[i]
   do.call(S, a); fn$fac_a <<- txt(output$float_facet_note); fn$fac_b <<- txt(output$labels_facet_note); fn$layout <<- is.null(label_layout_now())
   S(figure_labels = "", legend_position = "right"); fn$off_a <<- txt(output$float_facet_note); fn$off_b <<- txt(output$labels_facet_note)

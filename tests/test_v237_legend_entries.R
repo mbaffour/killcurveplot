@@ -81,7 +81,8 @@ check("its line is drawn as the legend key draws it (width, end)", any(vapply(r$
 check("its marker is the legend key's marker (shape, size, stroke)", any(vapply(r$key$points, function(k) identical(as.integer(k$pch[1]), as.integer(pt$pch)) &&
       isTRUE(all.equal(k$gp$fontsize[1], pt$gp$fontsize)) && isTRUE(all.equal(k$gp$lwd[1], pt$gp$lwd)), NA)))
 check("the key is as wide as the ordinary legend's key; the page uses the same width", is.finite(r$kw_theme) && abs(r$kw_theme - r$kw_real) < 0.01 && abs(r$kw_theme - r$kw_est) < 0.01)
-check("a dashed sample: 9 mm key, the entry's line dashed", abs(r$kw_dash - 9) < 0.01 && abs(r$kw_dash_est - 9) < 0.01 && "dashed" %in% r$lt_dash)
+# v2.40.0: the key is as long as the dash pattern needs at the line width (9 mm at least); the page uses the same width
+check("a dashed sample: a key of 9 mm or more, the same on the page, the entry's line dashed", r$kw_dash >= 9 - 0.01 && abs(r$kw_dash - r$kw_dash_est) < 0.01 && "dashed" %in% r$lt_dash)
 check("the page is told how far left the line and marker reach (to drag the whole entry)", length(r$lay$samples) == r$n_vars && all(vapply(r$lay$samples, function(s) s$kmm > 0, NA)))
 check("the figure exports", isTRUE(r$fig_float))
 check("both switches saved in settings", identical(unlist(r$saved$legend_background), "transparent") && isTRUE(unlist(r$saved$float_with_key)))

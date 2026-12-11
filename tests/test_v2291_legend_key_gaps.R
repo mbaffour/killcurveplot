@@ -79,10 +79,12 @@ testServer(app, {
   G$stacked_key <- klabs(main_legend_key())
   rv$panel_cfg <- list(); S(facet_by_group = FALSE)
 })
-check("lines shown: the error bars keep their key glyph (unchanged)", !isFALSE(G$default))
+# v2.40.0: with the lines drawn the bars' key line sat under the sample's line and filled a dashed line's gaps; the
+# sample's line is the key, so the bars give no glyph there either
+check("lines shown: the error bars add no glyph of their own (the sample's line is the key)", isFALSE(G$default))
 check("lines hidden with markers drawn: the error bars give no glyph (no disc under each marker in the key)", identical(G$hidden, FALSE) && G$key_circles == 1L && G$key_polys == 3L)
 check("bars alone (no markers, no lines): the key still has a glyph for each sample", !isFALSE(G$bars_only$leg) && G$bars_only_key == 4L)
-check("a panel that hides its lines: that panel's bars give no line glyph; the figure's own layer is not changed", identical(G$panel_bar_leg, FALSE) && isTRUE(G$shared_untouched))
+check("a panel that hides its lines: that panel's bars give no line glyph (as in the figure, v2.40.0)", identical(G$panel_bar_leg, FALSE) && identical(G$shared_untouched, FALSE))
 check("a panel that hides its points: the key is the panels' own keys, each under its panel", !any(G$plain_key %in% c("one", "two")) && all(c("one", "two") %in% G$stacked_key))
 
 cat("\n--- gap 7: a wrapped legend and its key ---\n")
