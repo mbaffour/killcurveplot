@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.37.0"
+APP_VERSION <- "2.38.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -10835,6 +10835,30 @@ ui <- fluidPage(lang = "en",
            });
            return out;
          }
+         // v2.38.0: the plotting area of each panel of a figure split into panels, in reading order: the panels' cells are the
+         // rectangles of (nearly) the size of the largest one that is not the whole canvas (as kcPanelLegDrag finds them), and
+         // each cell's plotting area the largest rectangle inside it
+         function kcPanelAreas(svg, vb) {
+           var all = kcRects(svg), A = vb.width * vb.height, big = null;
+           all.forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && (!big || a > big.w * big.h)) big = q; });
+           if (!big) return null;
+           var a0 = big.w * big.h, cells = [];
+           all.forEach(function(q) {
+             var a = q.w * q.h; if (a < 0.9 * a0 || a > 1.1 * a0) return;
+             if (cells.some(function(c) { return Math.abs(c.x - q.x) < 1 && Math.abs(c.y - q.y) < 1; })) return;
+             cells.push(q);
+           });
+           cells.sort(function(a, b) { return Math.abs(a.y - b.y) > 0.5 * a.h ? a.y - b.y : a.x - b.x; });
+           return cells.map(function(c) {
+             var best = null;
+             all.forEach(function(q) {
+               var a = q.w * q.h; if (a >= 0.9 * c.w * c.h || a < 0.2 * c.w * c.h) return;
+               if (q.x < c.x - 0.5 || q.y < c.y - 0.5 || q.x + q.w > c.x + c.w + 0.5 || q.y + q.h > c.y + c.h + 0.5) return;
+               if (!best || a > best.w * best.h) best = q;
+             });
+             return best;
+           }).filter(function(b) { return !!b; });
+         }
          function kcPanelBox(svg, vb) {
            var best = null, all = kcRects(svg), A = vb.width * vb.height;
            all.forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && a > 0.12 * A && (!best || a > best.w * best.h)) best = q; });
@@ -10924,8 +10948,9 @@ ui <- fluidPage(lang = "en",
            });
            panels.forEach(function(P, i) {
              var texts = groups[i], it = list[i]; if (!texts.length || !it) return;
-             var L = kcLegendBox(svg, texts, P); if (!L) return;
              var pos = String(it.pos || '');
+             if (pos === 'floating') return;                              // v2.38.0: names dragged one by one, no legend box to move
+             var L = kcLegendBox(svg, texts, P); if (!L) return;
              var ov = document.createElement('div'); ov.className = 'kc-leg-drag'; ov.title = 'Drag to move this panel’s legend (click a name to rename it)';
              var l0 = offX + px(L.x - vb.x), t0 = offY + px(L.y - vb.y), lw = px(L.w), lh = px(L.h);
              ov.style.left = l0 + 'px'; ov.style.top = t0 + 'px'; ov.style.width = lw + 'px'; ov.style.height = lh + 'px';
@@ -11092,10 +11117,14 @@ ui <- fluidPage(lang = "en",
            var data; try { data = JSON.parse(dj.textContent || '{}'); } catch (e) { return; }
            var vbb = svg.viewBox && svg.viewBox.baseVal, r = svg.getBoundingClientRect(); if (!(r.width > 0) || !vbb || !vbb.width) return;
            var vb = {x: vbb.x, y: vbb.y, width: vbb.width, height: vbb.height}, k = vb.width / r.width;
-           var P = kcPanelBox(svg, vb) || kcPanelRect(svg, vb); if (!P) return;
+           // v2.38.0: a figure split into panels (a legend in each) sends its names per panel: each is placed and dragged in
+           // the plotting area of its own panel (the panels in reading order, as the server lists them)
+           var PS = null, P = null;
+           if (data.panels && data.panels.length) { PS = kcPanelAreas(svg, vb); if (!PS || PS.length !== data.panels.length) return; }
+           else { P = kcPanelBox(svg, vb) || kcPanelRect(svg, vb); if (!P) return; }
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
            var texts = []; svg.querySelectorAll('text').forEach(function(t) { var b; try { b = t.getBBox(); } catch (e) { return; } if (b.width > 0 && !t.getAttribute('transform')) texts.push({el: t, b: b, s: (t.textContent || '').trim(), used: false}); });
-           function grab(it) {                                            // the text element(s) drawn at this label's place
+           function grab(it, P) {                                         // the text element(s) drawn at this label's place
              var cx = P.x + it.fx * P.w, cy = P.y + (1 - it.fy) * P.h, plain = String(it.text || ''), best = null, bd = 1e9;
              texts.forEach(function(q) {
                if (q.used || !q.s || plain.indexOf(q.s) < 0) return;
@@ -11115,8 +11144,8 @@ ui <- fluidPage(lang = "en",
              });
              return grp;
            }
-           function handle(kind, it) {
-             var grp = grab(it); if (!grp) return;
+           function handle(kind, it, P, pname) {
+             var grp = grab(it, P); if (!grp) return;
              var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
              grp.forEach(function(g) { x0 = Math.min(x0, g.b.x); y0 = Math.min(y0, g.b.y); x1 = Math.max(x1, g.b.x + g.b.width); y1 = Math.max(y1, g.b.y + g.b.height); });
              if (+it.kmm > 0) x0 -= +it.kmm * 72 / 25.4;                  // v2.37.0: the entry's line and marker, left of its name (SVG units are pt)
@@ -11144,13 +11173,16 @@ ui <- fluidPage(lang = "en",
                  if (!moved) { if (kind === 'sample' && grp[0].el.classList.contains('kc-ed')) kcOpen(grp[0].el); return; }
                  if (Math.abs(dxp) < 0.5 && Math.abs(dyp) < 0.5) return;
                  if (window.Shiny && Shiny.setInputValue)
-                   Shiny.setInputValue('kc_label_drop', {kind: kind, id: it.id, dfx: dxp / pw, dfy: -dyp / ph, n: Date.now()}, {priority: 'event'});
+                   Shiny.setInputValue('kc_label_drop', {kind: kind, id: it.id, panel: pname || '', dfx: dxp / pw, dfy: -dyp / ph, n: Date.now()}, {priority: 'event'});
                }
                document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
              });
            }
-           (data.samples || []).forEach(function(it) { handle('sample', it); });
-           (data.notes || []).forEach(function(it) { handle('note', it); });
+           if (PS) (data.panels || []).forEach(function(pn, i) { (pn.samples || []).forEach(function(it) { handle('sample', it, PS[i], pn.name); }); });
+           else {
+             (data.samples || []).forEach(function(it) { handle('sample', it, P); });
+             (data.notes || []).forEach(function(it) { handle('note', it, P); });
+           }
          }
          // after the SVG is replaced: tag its labels again; the popover stays only while its label still exists
          function kcAfterRender() {
@@ -13852,12 +13884,16 @@ server <- function(input, output, session) {
     kw <- min(0.4, key_mm * 72 / 25.4 / pw)   # v2.37.0: the line and marker drawn left of the name
     min(max(x, 0.01 + hw + kw), 0.99 - hw)
   }
-  float_positions <- function(samples, key_mm = NULL) {
+  # v2.38.0: `panel` = the panel of a figure split into panels with a legend in each: every name has its own place in
+  # each panel (stored under float_pkey(panel, sample)), so one sample can sit in a different place in each panel
+  float_pkey <- function(panel, vn) paste0(pkey(panel), "\u001f", vn)
+  float_positions <- function(samples, key_mm = NULL, panel = NULL) {
     out <- float_default_pos(samples); st <- rv$float_pos
     # v2.37.0: a name drawn with its line and marker needs the key's width (and 1 mm) more room on its left
-    km <- if (!isTRUE(input$float_with_key)) 0 else (key_mm %||% float_kw_last %||% float_key_mm_est(samples)) + 1
+    km <- if (!isTRUE(input$float_with_key)) 0 else (key_mm %||% float_kw_seen[[float_kw_slot(panel)]] %||% float_key_mm_est(samples)) + 1
     for (vn in samples) {
-      if (!is.null(st[[vn]])) out[[vn]] <- st[[vn]]
+      k <- if (is.null(panel)) vn else float_pkey(panel, vn)
+      if (!is.null(st[[k]])) out[[vn]] <- st[[k]]
       out[[vn]][1] <- float_fit_x(out[[vn]][1], dname(vn), km)
     }
     out
@@ -13866,8 +13902,9 @@ server <- function(input, output, session) {
   # ordinary legend uses); and, for the page (no figure at hand), the same rule from the inputs
   # Measured on the ordinary legend of the same figure (the key column of its gtable), so theme, key size and marker size
   # all count; kept for the page (label_layout_now), which then uses the very width the figure was drawn with.
-  float_kw_last <- NULL
-  float_key_mm_of <- function(p) {
+  float_kw_seen <- new.env()   # v2.38.0: per figure ("main") and per panel, the key width it was drawn with
+  float_kw_slot <- function(panel) if (is.null(panel)) ".main" else paste0("p:", pkey(panel))
+  float_key_mm_of <- function(p, panel = NULL) {
     v <- tryCatch(kc_with_scratch_device(function() {
       gt <- ggplot2::ggplotGrob(p + ggplot2::theme(legend.position = "right"))
       gb <- gt$grobs[[which(grepl("^guide-box", gt$layout$name))[1]]]
@@ -13876,7 +13913,7 @@ server <- function(input, output, session) {
       grid::convertWidth(lg$widths[k$l[1]], "mm", valueOnly = TRUE)
     }), error = function(e) NA_real_)
     v <- if (length(v) == 1L && is.finite(v) && v > 0) v else float_key_mm_est(NULL)
-    float_kw_last <<- v; v
+    assign(float_kw_slot(panel), v, envir = float_kw_seen); v
   }
   float_key_mm_est <- function(samples) {
     lt <- tryCatch(as.character(resolve_aesthetics(samples)$line_types), error = function(e) character(0))
@@ -13921,7 +13958,7 @@ server <- function(input, output, session) {
     if (is.null(rv$data) || !length(samps) || !isTRUE(input$facet_by_group)) return(FALSE)
     !is.null(tryCatch(panel_membership_now(samps, resolve_aesthetics(samps)), error = function(e) NULL))
   }
-  output$float_facet_note <- renderUI(if (floating_mode() && labels_off_for_facets())
+  output$float_facet_note <- renderUI(if (floating_mode() && labels_off_for_facets() && !panel_legend_mode())   # v2.38.0: with a legend in each panel the names are dragged in each
     p(class = "kc-qe-note", style = "color:#856404;", strong("One panel per group is on:"),
       " the figure shows the ordinary legend and the names cannot be dragged. Untick it under Figure Layout to place the names by hand."))
   output$labels_facet_note <- renderUI(if (length(figure_labels_now()) && labels_off_for_facets())
@@ -13951,17 +13988,40 @@ server <- function(input, output, session) {
   label_layout_now <- function() {
     samps <- sel_samples()
     if (is.null(rv$data) || !length(samps)) return(NULL)
+    if (floating_mode() && isTRUE(input$facet_by_group) && panel_legend_mode()) return(float_panel_layout(samps))   # v2.38.0
     if (isTRUE(input$facet_by_group) && !is.null(panel_membership_now(samps, resolve_aesthetics(samps)))) return(NULL)   # one panel only
     out <- list(samples = list(), notes = list())
     if (floating_mode()) {
       fp <- float_positions(samps)
-      kmm <- if (isTRUE(input$float_with_key)) (float_kw_last %||% float_key_mm_est(samps)) + 1 else 0   # v2.37.0: the line and marker left of the name
+      kmm <- if (isTRUE(input$float_with_key)) (float_kw_seen[[".main"]] %||% float_key_mm_est(samps)) + 1 else 0   # v2.37.0: the line and marker left of the name
       out$samples <- lapply(samps, function(vn) list(id = safe_id(vn), fx = fp[[vn]][1], fy = fp[[vn]][2], text = float_label_plain(dname(vn)), kmm = kmm))
     }
     labs <- figure_labels_now()
     if (length(labs)) { np <- note_positions(labs)
       out$notes <- lapply(seq_along(labs), function(i) list(id = i, fx = np[[labs[i]]][1], fy = np[[labs[i]]][2], text = float_label_plain(labs[i]))) }
     if (!length(out$samples) && !length(out$notes)) NULL else out
+  }
+  # v2.38.0: the samples of each panel, in the order build_plot gets them (main_group_plots), and their names as drawn there
+  float_panel_samples <- function(samps) {
+    aes_v <- resolve_aesthetics_drawn(samps); gm <- panel_membership_now(samps, aes_v, min_panels = 2L)
+    if (is.null(gm)) return(NULL)
+    lapply(setNames(gm$levels, gm$levels), function(g) {
+      gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
+      aes_g <- apply_panel_samples(list(shapes = aes_v$shapes[gs], colors = aes_v$colors[gs], line_types = aes_v$line_types[gs],
+                                        leg_labels = aes_v$leg_labels[gs], filled_map = aes_v$filled_map[gs]), panel_smp_get(g, gs))
+      list(samples = gs, labels = aes_g$leg_labels)
+    })
+  }
+  # What the page needs to drag the names of a figure split into panels (a legend in each): per panel, in reading order,
+  # each name's place in that panel.
+  float_panel_layout <- function(samps) {
+    ps <- float_panel_samples(samps); if (!length(ps)) return(NULL)
+    list(samples = list(), notes = list(), panels = unname(lapply(names(ps), function(g) {
+      gs <- ps[[g]]$samples; fp <- float_positions(gs, panel = g)
+      kmm <- if (isTRUE(input$float_with_key)) (float_kw_seen[[float_kw_slot(g)]] %||% float_key_mm_est(gs)) + 1 else 0
+      list(name = g, samples = lapply(gs, function(vn) list(id = safe_id(vn), fx = fp[[vn]][1], fy = fp[[vn]][2], kmm = kmm,
+                                                          text = float_label_plain(as.character(ps[[g]]$labels[[vn]] %||% dname(vn))[1]))))
+    })))
   }
   # A label was dragged on the figure: the page sends which one and how far (fractions of the panel), the new place is the
   # old one plus that, kept inside the frame.
@@ -13971,7 +14031,16 @@ server <- function(input, output, session) {
     num1 <- function(v) { v <- suppressWarnings(as.numeric(unlist(v))); if (length(v) == 1L && is.finite(v)) v else NA_real_ }
     dx <- num1(d$dfx); dy <- num1(d$dfy); kind <- as.character(unlist(d$kind) %||% "")[1]
     if (is.na(dx) || is.na(dy) || abs(dx) > 2 || abs(dy) > 2) return(invisible(NULL))
-    if (identical(kind, "sample")) {
+    pnl <- as.character(unlist(d$panel) %||% "")[1]
+    if (identical(kind, "sample") && !is.na(pnl) && nzchar(pnl)) {   # v2.38.0: a name in one panel of a figure split into panels
+      samps <- sel_samples(); id <- as.character(unlist(d$id) %||% "")[1]
+      ps <- tryCatch(float_panel_samples(samps), error = function(e) NULL); gs <- ps[[pnl]]$samples
+      if (is.null(gs)) return(invisible(NULL))
+      vn <- gs[vapply(gs, safe_id, "") == id]
+      if (length(vn) != 1L) return(invisible(NULL))
+      cur <- float_positions(gs, panel = pnl)[[vn]]; fp <- rv$float_pos
+      fp[[float_pkey(pnl, vn)]] <- c(FLOAT_CLAMP(cur[1] + dx), FLOAT_CLAMP(cur[2] + dy)); rv$float_pos <- fp
+    } else if (identical(kind, "sample")) {
       samps <- sel_samples(); id <- as.character(unlist(d$id) %||% "")[1]
       vn <- samps[vapply(samps, safe_id, "") == id]
       if (length(vn) != 1L) return(invisible(NULL))
@@ -17639,7 +17708,7 @@ server <- function(input, output, session) {
         label = markup_label(lab), x = grid::unit(xy[1], "npc"), y = grid::unit(xy[2], "npc"), name = nm,
         gp = grid::gpar(col = col, fontsize = f_pt, fontfamily = f_fam, fontface = face)))
       if (floating_mode() && n_vars > 0) {
-        fpos <- float_positions(samples); f_face <- { f <- sel1("legend_text_face", "plain"); if (f %in% c("bold", "italic", "bold.italic")) f else "plain" }
+        fpos <- float_positions(samples, panel = panel); f_face <- { f <- sel1("legend_text_face", "plain"); if (f %in% c("bold", "italic", "bold.italic")) f else "plain" }
         if (!isTRUE(input$float_with_key))   # v2.37.0: with its line and marker, drawn below once the key width is known
         for (i in seq_len(n_vars)) p <- p + f_one(leg_labels[[i]], fpos[[samples[i]]], display_colors[i], f_face, paste0("float_label_", i))
       }
@@ -17879,8 +17948,8 @@ server <- function(input, output, session) {
     # the marker are drawn as the legend key draws them (same width of key, line width, dash, marker size, stroke and fill),
     # left of the name, and the three move together.
     if (is.null(grp_map) && floating_mode() && isTRUE(input$float_with_key) && n_vars > 0) {
-      kw_mm <- float_key_mm_of(p)
-      fpos <- float_positions(samples, kw_mm); f_fam <- sel1("font_family", APP_DEFAULTS$font_family); f_pt <- nin("legend_font_size")
+      kw_mm <- float_key_mm_of(p, panel)
+      fpos <- float_positions(samples, kw_mm, panel); f_fam <- sel1("font_family", APP_DEFAULTS$font_family); f_pt <- nin("legend_font_size")
       f_face <- { f <- sel1("legend_text_face", "plain"); if (f %in% c("bold", "italic", "bold.italic")) f else "plain" }
       for (i in seq_len(n_vars)) {
         xy <- fpos[[samples[i]]]; col <- display_colors[i]
