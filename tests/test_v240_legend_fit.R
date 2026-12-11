@@ -29,6 +29,12 @@ check("two names whose usual place is on the curve: each moves to a clear place,
       inbox(fp$A, c(0.15, 0.1, 0.02)) == 0L && inbox(fp$B, c(0.15, 0.1, 0.02)) == 0L && abs(fp$A[2] - fp$B[2]) >= 0.04)
 fk <- env$float_clear_places(diag, list(A = c(0.1, 0.1, 0.02)), list(A = c(0.2, 0.9)))
 check("a name whose usual place is clear stays there", isTRUE(all.equal(fk$A, c(0.2, 0.9))))
+gp <- ggplot2::ggplot(data.frame(x = c(0, 1, 0.5), y = c(0, 1, 0.5)), ggplot2::aes(x, y)) + ggplot2::geom_point(size = 4) +
+  ggplot2::scale_x_continuous(expand = c(0, 0)) + ggplot2::scale_y_continuous(expand = c(0, 0))
+gb <- env$kc_with_scratch_device(function() ggplot2::ggplot_build(gp))
+o0 <- env$legend_obstacles(gb); o1 <- env$legend_obstacles(gb, c(50, 50))
+near <- function(o) sum(abs(o$v - 0.5) < 1e-9 & o$u > 0.5 + 0.01 & o$u < 0.5 + 0.05)
+check("a marker counts at its drawn size (size 4: about 4.7 mm across), not only its centre", near(o0) == 0L && near(o1) >= 1L)
 
 r <- new.env()
 suppressWarnings(testServer(app, {
@@ -81,7 +87,7 @@ suppressWarnings(testServer(app, {
   session$setInputs(kc_dl_name = list(id = "downloadPlot", name = "fig2.svg", n = 2)); r$typed_ext <- basename(output$downloadPlot)
   session$setInputs(kc_dl_name = list(id = "downloadPlot", name = "a/b:c?", n = 3)); r$typed_bad <- basename(output$downloadPlot)
   # a transparent figure
-  has_alpha <- function(f) any(grepl("hasAlpha: yes", system2("sips", c("-g", "hasAlpha", shQuote(f)), stdout = TRUE)))
+  has_alpha <- function(f) identical(readBin(f, "raw", 26L)[26], as.raw(6L))   # PNG colour type 6: RGBA
   S(export_format = "png"); f <- output$downloadPlot; r$png_white_alpha <- has_alpha(f)
   S(figure_background = "transparent"); f <- output$downloadPlot; r$png_clear_alpha <- has_alpha(f)
   S(export_format = "svg"); r$svg_clear <- readLines(output$downloadPlot, warn = FALSE)
@@ -113,6 +119,13 @@ suppressWarnings(testServer(app, {
   xs <- as.numeric(regmatches(dl, gregexpr("(?<=x[12]=')[0-9.]+", dl, perl = TRUE))[[1]]); r$dash_line <- abs(diff(xs))
   do.call(S, setNames(as.list(rep("solid", 3)), paste0("line_type_", vapply(v, env$safe_id, ""))))
   S(line_thickness = env$APP_DEFAULTS$line_thickness, legend_position = "inside-auto")
+  # each panel: an inside legend never wider than its panel; a transparent figure makes every panel's legend see-through
+  S(facet_by_group = TRUE, legend_ncol = 3, panel_width_mm = 30, panel_height_mm = 30, figure_background = "transparent")
+  pp <- main_group_plots(min_panels = 2L)
+  r$pp_cols <- vapply(pp, function(p) keys(p)[["cols"]], 1L)
+  r$pp_inside <- vapply(pp, function(p) as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], "")
+  r$pp_fill <- vapply(pp, function(p) grDevices::col2rgb(ggplot2::calc_element("legend.background", ggplot2::theme_get() + p$theme)$fill, alpha = TRUE)[4, 1], 1)
+  S(facet_by_group = FALSE, legend_ncol = 1, panel_width_mm = 65, panel_height_mm = 65, figure_background = "white")
 }))
 
 cat("\n--- end-of-line labels ---\n")
@@ -160,6 +173,9 @@ check("... and so is the legend key file", identical(r$key_bg, "transparent"))
 cat("\n--- an inside legend never wider than its panel ---\n")
 check("3 columns asked in a 30 mm panel: fewer columns, the legend fits across the panel", r$narrow_cols < 3L && r$narrow_w <= 0.96 * 30)
 check("in a 150 mm wide panel the 3 columns are all shown again", r$wide_cols == 3L)
+
+check("each panel (30 mm, 3 columns asked): its inside legend drops columns to fit", all(r$pp_inside == "inside") && all(r$pp_cols < 3L))
+check("a transparent figure: every panel's legend is see-through", all(r$pp_fill == 0))
 
 cat("\n--- a dashed or dotted line shows in the legend ---\n")
 check("with the lines drawn, the error bars add no solid line under the sample's line in the key", !isTRUE(r$eb_in_key) && r$solid_under_dash == 0L)

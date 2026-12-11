@@ -3138,7 +3138,7 @@ float_clear_places <- function(obs, boxes, defaults, step = 0.02, pad = 0.01) {
 # v2.40.0: the plotted things of a built ggplot (ggplot_build) as panel fractions, for legend_clear_spot: points, lines
 # (followed between their points), error bars and ribbons (their whole height), and time markers; text and shaded
 # regions are not obstacles.
-legend_obstacles <- function(b) {
+legend_obstacles <- function(b, pmm = NULL) {   # pmm: the panel's size (mm), so a marker counts at its drawn size
   pp <- b$layout$panel_params[[1]]; xr <- pp$x.range; yr <- pp$y.range
   if (length(xr) != 2L || length(yr) != 2L || !all(is.finite(c(xr, yr))) || diff(xr) <= 0 || diff(yr) <= 0) return(data.frame(u = numeric(0), v = numeric(0)))
   nx <- function(x) (x - xr[1]) / diff(xr); ny <- function(y) (y - yr[1]) / diff(yr)
@@ -3153,6 +3153,13 @@ legend_obstacles <- function(b) {
     if (inherits(geom, "GeomHline") && !is.null(yi <- num(d, "yintercept"))) {
       for (yy in yi[is.finite(yi)]) out[[length(out) + 1L]] <- data.frame(u = seq(0, 1, by = 0.02), v = ny(yy)); next }
     if (!is.null(x) && !is.null(y)) out[[length(out) + 1L]] <- data.frame(u = nx(x), v = ny(y))
+    # a marker covers its whole size, not only its centre (large markers reached into a name placed just below them)
+    if (inherits(geom, "GeomPoint") && !is.null(x) && !is.null(y) && length(pmm) == 2L && all(is.finite(pmm)) && all(pmm > 0)) {
+      sz <- num(d, "size"); st <- num(d, "stroke"); if (is.null(sz)) sz <- rep(1.5, nrow(d)); if (is.null(st)) st <- rep(0.5, nrow(d))
+      r_mm <- (ifelse(is.finite(sz), sz, 1.5) * ggplot2::.pt + ifelse(is.finite(st), st, 0.5) * ggplot2::.stroke / 2) / 2 / 72 * 25.4
+      for (a in seq(0, 2 * pi, length.out = 9)[-9])
+        out[[length(out) + 1L]] <- data.frame(u = nx(x) + cos(a) * r_mm / pmm[1], v = ny(y) + sin(a) * r_mm / pmm[2])
+    }
     if (!is.null(x) && !is.null(ymin) && !is.null(ymax))
       for (t in seq(0, 1, by = 0.25)) out[[length(out) + 1L]] <- data.frame(u = nx(x), v = ny(ymin + t * (ymax - ymin)))
     if (inherits(geom, c("GeomLine", "GeomPath", "GeomStep", "GeomSmooth")) && !is.null(x) && !is.null(y)) {
@@ -11027,23 +11034,26 @@ ui <- fluidPage(lang = "en",
            ov.appendChild(gr);
            gr.addEventListener('mousedown', function(ev) {
              if (ev.button !== 0) return; ev.preventDefault(); ev.stopPropagation(); document.body.classList.add('kc-nosel');
-             var sx = ev.clientX, w0 = ov.offsetWidth, h0 = ov.offsetHeight, colw = w0 / Math.max(1, ncur), rows0 = Math.ceil(n / Math.max(1, ncur)), k = ncur;
+             var sx = ev.clientX, w0 = ov.offsetWidth, h0 = ov.offsetHeight, colw = w0 / Math.max(1, ncur), rows0 = Math.ceil(n / Math.max(1, ncur)), k = ncur, want = ncur;
              var box = document.createElement('div'); box.className = 'kc-leg-size';
              box.style.left = ov.style.left; box.style.top = ov.style.top; box.style.width = w0 + 'px'; box.style.height = h0 + 'px';
              var tip = document.createElement('div'); tip.className = 'kc-leg-hint'; box.appendChild(tip);
              host.appendChild(box);
              function mv(e) {
                var w = Math.max(colw * 0.6, w0 + e.clientX - sx);
-               k = Math.max(1, Math.min(n, Math.round(w / colw)));
-               if (maxW > 0) k = Math.max(1, Math.min(k, Math.floor(maxW / colw)));
+               want = Math.max(1, Math.min(n, Math.round(w / colw)));
+               k = want; if (maxW > 0) k = Math.max(1, Math.min(k, Math.floor(maxW / colw)));
                var rows = Math.ceil(n / k);
                box.style.width = (k * colw) + 'px'; box.style.height = Math.max(12, h0 * rows / rows0) + 'px';
-               tip.textContent = k + (k === 1 ? ' column' : ' columns') + ' (' + rows + (rows === 1 ? ' row' : ' rows') + ')';
+               tip.textContent = k + (k === 1 ? ' column' : ' columns') + ' (' + rows + (rows === 1 ? ' row' : ' rows') + ')' +
+                 (want > k ? ': no room for more inside the panel (shorter names, or the legend outside)' : '');   // v2.40.0: say why it stops
              }
              function up() {
                document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up);
                document.body.classList.remove('kc-nosel');
-               if (k !== ncur) { onSet(k); setTimeout(function() { box.remove(); }, 6000); } else box.remove();
+               if (k !== ncur) { onSet(k); setTimeout(function() { box.remove(); }, 6000); }
+               else if (want > k) setTimeout(function() { box.remove(); }, 3500);   // the no-room note stays a moment
+               else box.remove();
              }
              mv(ev); document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
            });
@@ -14180,7 +14190,7 @@ server <- function(input, output, session) {
       error = function(e) nchar(labels) * f_pt * 0.19)
     th <- f_pt * 0.3528 * 1.25 / pmm[2]; kw <- km_mm / pmm[1]
     b <- tryCatch(kc_with_scratch_device(function() ggplot2::ggplot_build(panel_as_drawn(p, panel))), error = function(e) NULL); if (is.null(b)) return(drop())
-    obs <- legend_obstacles(b)
+    obs <- legend_obstacles(b, pmm)
     dflt <- float_default_pos(samples)
     for (vn in samples[stored]) dflt[[vn]] <- st[[if (is.null(panel)) vn else float_pkey(panel, vn)]]
     boxes <- setNames(lapply(seq_len(n), function(i) c(wmm[i] / 2 / pmm[1] + kw, wmm[i] / 2 / pmm[1], th / 2)), samples)
@@ -14204,7 +14214,7 @@ server <- function(input, output, session) {
     pmm <- panel_mm_for(panel)
     b <- tryCatch(kc_with_scratch_device(function() ggplot2::ggplot_build(panel_as_drawn(p, panel))), error = function(e) NULL)
     if (is.null(b)) return(p)
-    obs <- legend_obstacles(b); own <- legend_ncol_now(panel)
+    obs <- legend_obstacles(b, pmm); own <- legend_ncol_now(panel)
     ks <- if (!is.null(own)) own else seq_len(max(1L, min(as.integer(n_entries), 4L)))
     best <- NULL
     for (k in ks) {
@@ -15833,6 +15843,11 @@ server <- function(input, output, session) {
         n_global <- n_global + 1L
       }, error = function(e) invisible(NULL))
     }
+    # v2.40.0: a file saved before the legend's columns and the figure background existed opens with their defaults (one
+    # column, white), not with what this session had (the columns dragged on another figure stayed on the opened one)
+    for (nm in setdiff(c("legend_ncol", "figure_background"), names(global))) tryCatch({
+      if (identical(nm, "figure_background")) updateRadioButtons(session, nm, selected = APP_DEFAULTS[[nm]])
+      else updateNumericInput(session, nm, value = APP_DEFAULTS[[nm]]) }, error = function(e) invisible(NULL))
     
     # ── Apply per-sample aesthetics for any matching names ────────────────────
     apply_imported_sample_aesthetics()
@@ -18933,7 +18948,7 @@ server <- function(input, output, session) {
       dpi <- raster_dpi(sz[1], sz[2], 96 * z * pr)
       tryCatch(
         ggsave(f, plot = plot_fun(), device = export_device("png"),
-               width = sz[1], height = sz[2], units = "in", dpi = dpi, bg = export_bg(), limitsize = FALSE),
+               width = sz[1], height = sz[2], units = "in", dpi = dpi, bg = "white", limitsize = FALSE),
         error = function(e) {
           if (inherits(e, "shiny.silent.error")) stop(e)
           msg <- friendly_error_message(e)
@@ -19097,7 +19112,7 @@ server <- function(input, output, session) {
     f  <- tempfile(fileext = ".svg"); on.exit(unlink(f), add = TRUE)
     tryCatch(
       ggsave(f, plot = main_plot_obj(), device = export_device("svg"),
-             width = sz[1], height = sz[2], units = "in", bg = export_bg(), limitsize = FALSE),
+             width = sz[1], height = sz[2], units = "in", bg = "white", limitsize = FALSE),
       error = function(e) {
         if (inherits(e, "shiny.silent.error")) stop(e)
         msg <- friendly_error_message(e)
@@ -19140,7 +19155,7 @@ server <- function(input, output, session) {
     W  <- round(sz[1] * 96 * z); H <- round(sz[2] * 96 * z)
     f  <- tempfile(fileext = ".svg"); on.exit(unlink(f), add = TRUE)
     obj <- analysis_plot_obj()
-    tryCatch(ggsave(f, plot = obj, device = export_device("svg"), width = sz[1], height = sz[2], units = "in", bg = export_bg(), limitsize = FALSE),
+    tryCatch(ggsave(f, plot = obj, device = export_device("svg"), width = sz[1], height = sz[2], units = "in", bg = "white", limitsize = FALSE),
       error = function(e) {
         if (inherits(e, "shiny.silent.error")) stop(e)
         msg <- friendly_error_message(e)
@@ -19166,7 +19181,7 @@ server <- function(input, output, session) {
       fmt <- sel1("export_format", "svg")
       args <- list(filename = file, plot = main_plot_obj(), device = export_device(fmt),
                    width = sz[1], height = sz[2],
-                   units = "in", dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(), limitsize = FALSE)
+                   units = "in", dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
       # Journals require lossless compression for TIFF; the arg is only valid
       # for the tiff device so it must be added conditionally.
       if (identical(fmt, "tiff")) args$compression <- "lzw"
@@ -20966,7 +20981,7 @@ server <- function(input, output, session) {
       refuse_if_empty()
       sz   <- analysis_size_in(); fmt <- sel1("export_format", "svg")
       args <- list(filename = file, plot = analysis_plot_obj(), device = export_device(fmt),
-                   width = sz[1], height = sz[2], units = "in", dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(), limitsize = FALSE)
+                   width = sz[1], height = sz[2], units = "in", dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
       if (identical(fmt, "tiff")) args$compression <- "lzw"
       do.call(ggsave, args)
     }
@@ -21128,7 +21143,7 @@ server <- function(input, output, session) {
       fmt <- sel1("export_format", "svg")
       args <- list(filename = file, plot = i$plot, device = export_device(fmt),
                    width = i$width_mm, height = i$height_mm, units = "mm",
-                   dpi = export_dpi_for(fmt, i$width_mm / 25.4, i$height_mm / 25.4), bg = export_bg(), limitsize = FALSE)
+                   dpi = export_dpi_for(fmt, i$width_mm / 25.4, i$height_mm / 25.4), bg = export_bg(fmt), limitsize = FALSE)
       if (identical(fmt, "tiff")) args$compression <- "lzw"
       do.call(ggsave, args)
     }
@@ -21176,7 +21191,7 @@ server <- function(input, output, session) {
       g <- compose_one_figure(i); sz <- compose_one_size_mm(i, if (fixed_mode()) g else NULL)
       fmt <- sel1("export_format", "svg")
       args <- list(filename = file, plot = g, device = export_device(fmt), width = sz[1], height = sz[2], units = "mm",
-                   dpi = export_dpi_for(fmt, sz[1] / 25.4, sz[2] / 25.4), bg = export_bg(), limitsize = FALSE)
+                   dpi = export_dpi_for(fmt, sz[1] / 25.4, sz[2] / 25.4), bg = export_bg(fmt), limitsize = FALSE)
       if (identical(fmt, "tiff")) args$compression <- "lzw"
       do.call(ggsave, args)
     })
@@ -21189,7 +21204,7 @@ server <- function(input, output, session) {
       content  = function(file) {
         refuse_if_empty(); g <- obj(); sz <- size(g); fmt <- sel1("export_format", "svg")
         args <- list(filename = file, plot = g, device = export_device(fmt), width = sz[1], height = sz[2], units = "in",
-                     dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(), limitsize = FALSE)
+                     dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
         if (identical(fmt, "tiff")) args$compression <- "lzw"
         do.call(ggsave, args)
       })
@@ -21561,7 +21576,7 @@ server <- function(input, output, session) {
       refuse_if_empty()          # round 2 (EMP01): like downloadPlot, an empty state is refused, never written as a placeholder
       sz   <- fit_size_in(); fmt <- sel1("export_format", "svg")
       args <- list(filename = file, plot = fit_plot_obj(), device = export_device(fmt),
-                   width = sz[1], height = sz[2], units = "in", dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(), limitsize = FALSE)
+                   width = sz[1], height = sz[2], units = "in", dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
       if (identical(fmt, "tiff")) args$compression <- "lzw"
       do.call(ggsave, args)
     }
@@ -22053,7 +22068,7 @@ server <- function(input, output, session) {
         refuse_if_empty()        # round 2 (EMP01)
         sz <- size(); fmt <- sel1("export_format", "svg")
         args <- list(filename = file, plot = obj(), device = export_device(fmt), width = sz[1], height = sz[2], units = "in",
-                     dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(), limitsize = FALSE)
+                     dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
         if (identical(fmt, "tiff")) args$compression <- "lzw"
         do.call(ggsave, args)
       })
@@ -23096,7 +23111,7 @@ server <- function(input, output, session) {
       for (fmt in c("svg", "pdf")) {
         fn <- paste0("figure_main.", fmt)
         ggsave(file.path(dir, fn), plot = main_obj, device = export_device(fmt), width = sz[1], height = sz[2],
-               units = "in", bg = export_bg(), limitsize = FALSE)
+               units = "in", bg = export_bg(fmt), limitsize = FALSE)
         made <- c(made, fn)
         if (!is.null(main_key)) tryCatch({
           kn <- paste0("legend_key.", fmt); write_legend_key(main_key, file.path(dir, kn), fmt); made <- c(made, kn)
@@ -23105,7 +23120,7 @@ server <- function(input, output, session) {
       comp <- if (has_patchwork) tryCatch(compose_info(), error = function(e) NULL) else NULL
       if (!is.null(comp) && !is.null(comp$plot) && comp$n >= 2) {
         ggsave(file.path(dir, "figure_composed.svg"), plot = comp$plot, device = export_device("svg"),
-               width = comp$width_mm, height = comp$height_mm, units = "mm", bg = export_bg(), limitsize = FALSE)
+               width = comp$width_mm, height = comp$height_mm, units = "mm", bg = export_bg("svg"), limitsize = FALSE)
         made <- c(made, "figure_composed.svg")
         ck <- tryCatch(compose_legend_key(), error = function(e) NULL)   # v2.29.0 (audit gap 2): the composed figure's own key
         if (!is.null(ck)) { write_legend_key(ck, file.path(dir, "legend_key_figure_composed.svg"), "svg"); made <- c(made, "legend_key_figure_composed.svg") }
@@ -23189,7 +23204,7 @@ server <- function(input, output, session) {
       write_pair <- function(obj, stem, w_in, h_in) {
         for (fmt in c("svg", "png")) {
           args <- list(filename = file.path(dir, paste0(stem, ".", fmt)), plot = obj, device = export_device(fmt),
-                       width = w_in, height = h_in, units = "in", bg = export_bg(), limitsize = FALSE)
+                       width = w_in, height = h_in, units = "in", bg = export_bg(fmt), limitsize = FALSE)
           if (identical(fmt, "png")) args$dpi <- export_dpi_for("png", w_in, h_in)
           do.call(ggsave, args)
         }
@@ -23358,7 +23373,7 @@ server <- function(input, output, session) {
     sz <- size_in %||% export_size_in()
     ggsave(tmp_png, plot = p, device = export_device("png"),
            width = sz[1], height = sz[2],
-           units = "in", dpi = raster_dpi(sz[1], sz[2], if (sz[1] < 6) 300 else 150), bg = export_bg(), limitsize = FALSE)
+           units = "in", dpi = raster_dpi(sz[1], sz[2], if (sz[1] < 6) 300 else 150), bg = export_bg("png"), limitsize = FALSE)
     base64enc::base64encode(tmp_png)
   }
 
@@ -23697,7 +23712,7 @@ server <- function(input, output, session) {
   write_panel_alone <- function(pa, file, fmt) {
     sz <- pa$size_in
     args <- list(filename = file, plot = pa$fig, device = export_device(fmt), width = sz[1], height = sz[2], units = "in",
-                 dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(), limitsize = FALSE)
+                 dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
     if (identical(fmt, "tiff")) args$compression <- "lzw"
     do.call(ggsave, args)
   }
@@ -24354,7 +24369,7 @@ server <- function(input, output, session) {
   # One figure file in format `fmt` (ggplot or fixed-panel gtable); raster formats are capped by raster_dpi().
   save_figure <- function(obj, file, w_in, h_in, fmt, dpi = NULL) {
     args <- list(filename = file, plot = obj, device = export_device(fmt), width = w_in, height = h_in,
-                 units = "in", bg = export_bg(), limitsize = FALSE)
+                 units = "in", bg = export_bg(fmt), limitsize = FALSE)
     if (fmt %in% c("png", "tiff", "jpeg")) args$dpi <- raster_dpi(w_in, h_in, dpi %||% input$export_dpi %||% 300)
     if (identical(fmt, "tiff")) args$compression <- "lzw"
     do.call(ggsave, args)
