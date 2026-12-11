@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.38.0"
+APP_VERSION <- "2.39.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -8972,6 +8972,33 @@ legend_sample_text <- function(label, colour, shape = NA, filled = TRUE, line_ty
 # plots: ggplots, frame 1 .. n (n = all samples). Returns list(grobs, w_in, h_in, w_mm, h_mm, panel_w_mm, panel_h_mm, fitted, fallback):
 # every grob is a gtable with the same panel and the same size. fit_w_in / fit_h_in (optional): a box the figure must fit
 # (a slide); the panel is shrunk, identically in every frame, until it does.
+# v2.39.0: the frames of an animated GIF. `order` = the samples in the order they appear; `panels` = named list panel ->
+# its samples (NULL = one figure, ".all"); mode "together" = each sample appears at once in every panel it is in,
+# "panels" = panel by panel (a panel fills, in `order`, then the next); draw "whole" = a line appears whole, "time" = it
+# is drawn along time in up to `steps` frames (`times` = sample -> its reading times). Each frame:
+# list(vis = panel -> samples shown, grow = NULL or list(sample, panel (NULL = every panel), tmax)).
+gif_frame_spec <- function(order, panels = NULL, mode = "together", draw = "whole", times = NULL, steps = 8L) {
+  if (is.null(panels)) panels <- list(.all = order)
+  vis <- lapply(panels, function(x) character(0)); frames <- list()
+  add <- function(smp, pn) {
+    for (g in pn) vis[[g]] <<- c(vis[[g]], smp)
+    tt <- sort(unique(suppressWarnings(as.numeric(times[[smp]])))); tt <- tt[is.finite(tt)]
+    if (identical(draw, "time") && length(tt) > 2L) {
+      cuts <- tt[unique(round(seq(2, length(tt), length.out = min(max(as.integer(steps), 2L), length(tt) - 1L))))]
+      for (t in utils::head(cuts, -1L))
+        frames[[length(frames) + 1L]] <<- list(vis = vis, grow = list(sample = smp, panel = if (identical(mode, "panels")) pn else NULL, tmax = t))
+    }
+    frames[[length(frames) + 1L]] <<- list(vis = vis, grow = NULL)
+  }
+  if (identical(mode, "panels")) {
+    for (g in names(panels)) for (smp in order[order %in% panels[[g]]]) add(smp, g)
+  } else for (smp in order) {
+    pn <- names(panels)[vapply(panels, function(x) smp %in% x, NA)]
+    if (length(pn)) add(smp, pn)
+  }
+  frames
+}
+
 build_parity_frames <- function(plots, panel_w_mm, panel_h_mm, fit_w_in = NULL, fit_h_in = NULL, max_iter = 4L, tol_mm = 0.2) {
   once <- function(pw, ph) {
     gs  <- lapply(plots, function(p) fixed_panel_grob(p, pw, ph))
@@ -12552,6 +12579,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                        numericInput("export_dpi", "DPI (raster formats):", APP_DEFAULTS$export_dpi, 72, 1200),
                        downloadButton("downloadPlot", "Download Image"),
                        kc_copy_button("main"),
+                       uiOutput("panel_one_ui"),   # v2.39.0: one panel of a figure split into panels on its own
                        br(), br(),
                        downloadButton("downloadFigureBundle", "Download figure bundle (.zip)", style = "width:100%;"),
                        p(style = "font-size:.78em;color:#777;margin-top:4px;",
@@ -12595,6 +12623,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                        numericInput("gif_fps",    "Frames per second:", 1,   0.2, 10,   0.2),
                        numericInput("gif_width",  "GIF Width (px):",    800, 300, 2000, 50),
                        numericInput("gif_height", "GIF Height (px):",   600, 200, 1500, 50),
+                       uiOutput("gif_controls_ui"),   # v2.39.0: the order the samples appear in, how they appear, one panel
                        gif_ui
                    )
                  ),
@@ -15028,7 +15057,7 @@ server <- function(input, output, session) {
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
                            "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
-                           "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "batch_select_all", "batch_select_none",
+                           "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "panel_one_pick", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
                            "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22: one-click style buttons
@@ -15386,7 +15415,7 @@ server <- function(input, output, session) {
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
                          "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
-                         "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "batch_select_all", "batch_select_none",
+                         "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "panel_one_pick", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
                          "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22
@@ -17167,8 +17196,7 @@ server <- function(input, output, session) {
     }
     rv$panel_cfg[[k]] <- cfg
   })
-  panel_composite <- function() {
-    plots <- main_group_plots(min_panels = 2L)
+  panel_composite <- function(plots = main_group_plots(min_panels = 2L)) {   # v2.39.0: or the panels of one GIF frame
     n <- length(plots); if (n < 2L) return(NULL)
     let <- sel1("facet_letters", "none"); tags_on <- let %in% FACET_LETTER_STYLES; tag_case <- if (identical(let, "upper")) "A" else "a"
     tag_labels <- if (tags_on) panel_letter(seq_len(n), let, input$panel_label) else NULL
@@ -17194,7 +17222,55 @@ server <- function(input, output, session) {
     out <- compose_fixed_figure(items, ncol = nc, tag_size = tsz, font = fnt, tag_case = tag_case, tags_on = tags_on,
                                 tag_labels = tag_labels, whole_tag = whole, whole_size = nin("panel_label_size", 8))
     attr(out, "panel_mm") <- attr(items[[1]], "panel_mm"); attr(out, "n_panels") <- n
+    attr(out, "items") <- items   # v2.39.0: each panel as it is drawn in the figure (one panel downloaded on its own)
     out
+  }
+  # v2.39.0: one panel of the figure split into panels (a legend in each), on its own, as it is in the figure: the drawable
+  # (a gtable with its size, or a ggplot in "fit the export size") and its size in inches. `plots` = main_group_plots(2).
+  panel_alone <- function(g, plots = main_group_plots(min_panels = 2L)) {
+    k <- match(paste0("main_by_group:", g), names(plots)); if (is.na(k)) return(NULL)
+    if (fixed_mode()) {
+      cmp <- panel_composite(plots); it <- attr(cmp, "items")[[k]]
+      if (is.null(it)) return(NULL)
+      sz <- attr(it, "size_mm"); return(list(fig = it, size_in = c(safe_figure_size_in(sz[1] / 25.4, sz[2] / 25.4))))
+    }
+    n <- length(plots); fnc <- suppressWarnings(as.numeric(input$facet_ncol))
+    nc <- if (length(fnc) == 1L && is.finite(fnc) && fnc >= 1) min(as.integer(fnc), n) else ggplot2::wrap_dims(n)[2]
+    es <- export_size_in(); list(fig = plots[[k]] + labs(tag = NULL), size_in = c(safe_figure_size_in(es[1] / nc, es[2] / ceiling(n / nc))))
+  }
+  panel_names_now <- function() {
+    if (!isTRUE(input$facet_by_group) || !panel_legend_mode()) return(character(0))
+    sm <- sel_samples(); pm <- tryCatch(panel_membership_now(sm, resolve_aesthetics(sm), min_panels = 2L), error = function(e) NULL)
+    if (is.null(pm)) character(0) else pm$levels
+  }
+  # v2.39.0: the y range a finished figure needs (curves and their error bars), so a GIF frame keeps the finished axes
+  frame_y_range <- function(pd_all) {
+    ecol <- switch(sel1("error_type", "sem"), sd = "sd_value", ci95 = "ci95_value", none = NULL, "sem_value")
+    err  <- if (is.null(ecol) || is.null(pd_all[[ecol]])) 0 else pd_all[[ecol]] * (nin("error_multiplier", 1))
+    yv <- c(pd_all$mean_value, pd_all$mean_value + err, pd_all$mean_value - err)
+    yv <- yv[is.finite(yv)]; if (identical(sel1("y_scale_type"), "log")) yv <- yv[yv > 0]
+    if (length(yv)) range(yv) else NULL
+  }
+  # The samples a frame shows of `gs`, in `gs` order, and their data (the line being drawn cut at tmax)
+  frame_cut <- function(pd, gs, frame, panel = NULL) {
+    vis <- if (is.null(panel)) frame$vis[[".all"]] else frame$vis[[panel]]
+    vis <- gs[gs %in% (vis %||% character(0))]
+    d <- pd[pd$variable %in% vis, , drop = FALSE]
+    gr <- frame$grow
+    if (!is.null(gr) && gr$sample %in% vis && (is.null(gr$panel) || identical(gr$panel, panel)))
+      d <- d[!(as.character(d$variable) == gr$sample & d$time > gr$tmax), , drop = FALSE]
+    list(vis = vis, data = d)
+  }
+  frame_panel_plot <- function(pd, g, gs, aes_g, frame) {
+    full <- pd[pd$variable %in% gs, , drop = FALSE]; ct <- frame_cut(pd, gs, frame, g)
+    ff <- list(pd = full, samples = gs, leg_labels = aes_g$leg_labels, line_types = aes_g$line_types)
+    lim <- ggplot2::expand_limits(x = range(full$time, na.rm = TRUE), y = frame_y_range(full))
+    if (!length(ct$vis)) {   # nothing in this panel yet: its axes (and title) only
+      pg <- build_plot(full, gs, aes_g, facets = FALSE, panel_inside = TRUE, panel = g) + labs(tag = NULL)
+      pg$layers <- list(); return(pg + lim + ggplot2::theme(legend.position = "none"))
+    }
+    sub <- lapply(aes_g, function(x) if (length(names(x))) x[ct$vis] else x)
+    build_plot(ct$data, ct$vis, sub, facets = FALSE, panel_inside = TRUE, panel = g, frame_full = ff) + labs(tag = NULL) + lim
   }
   # The panels of the main figure (NULL = one panel): panel_membership() of the panel source, with the every-panel samples.
   # v2.26.0: "Pick the samples for each panel": a name and the samples of each panel (rv$panel_picks holds what a settings
@@ -17376,7 +17452,8 @@ server <- function(input, output, session) {
 
   # ── Core plot builder ────────────────────────────────────────────────────────
   # highlight_samples: if non-NULL, all other samples are greyed out (not removed)
-  build_plot <- function(plot_data, samples, aes_vals, highlight_samples = NULL, facets = TRUE, rep_fn = NULL, panel_inside = FALSE, panel = NULL) {
+  build_plot <- function(plot_data, samples, aes_vals, highlight_samples = NULL, facets = TRUE, rep_fn = NULL, panel_inside = FALSE, panel = NULL,
+                         frame_full = NULL) {   # v2.39.0: a GIF frame: list(pd, samples, leg_labels, line_types) of the finished figure
     # v2.26.1: the replicate frame comes from rep_fn when given (Compare: each file's own replicates), else the main data
     rep_data <- function(samples, which = "kept") if (is.null(rep_fn)) prepare_replicate_data(samples = samples, which = which) else rep_fn(samples, which)
     shapes     <- aes_vals$shapes;     colors     <- aes_vals$colors
@@ -17708,7 +17785,7 @@ server <- function(input, output, session) {
         label = markup_label(lab), x = grid::unit(xy[1], "npc"), y = grid::unit(xy[2], "npc"), name = nm,
         gp = grid::gpar(col = col, fontsize = f_pt, fontfamily = f_fam, fontface = face)))
       if (floating_mode() && n_vars > 0) {
-        fpos <- float_positions(samples, panel = panel); f_face <- { f <- sel1("legend_text_face", "plain"); if (f %in% c("bold", "italic", "bold.italic")) f else "plain" }
+        fpos <- float_positions(frame_full$samples %||% samples, panel = panel); f_face <- { f <- sel1("legend_text_face", "plain"); if (f %in% c("bold", "italic", "bold.italic")) f else "plain" }
         if (!isTRUE(input$float_with_key))   # v2.37.0: with its line and marker, drawn below once the key width is known
         for (i in seq_len(n_vars)) p <- p + f_one(leg_labels[[i]], fpos[[samples[i]]], display_colors[i], f_face, paste0("float_label_", i))
       }
@@ -17767,9 +17844,10 @@ server <- function(input, output, session) {
       guides(shape = guide_legend(),
              color = guide_legend(override.aes = list(alpha = 1)))
     
+    ax_pd  <- frame_full$pd %||% plot_data   # v2.39.0: a GIF frame has the finished figure's axes (limits and ticks)
     x_exp  <- expansion(mult = c(nin("x_expand_left"),   nin("x_expand_right")))
     y_exp  <- expansion(mult = c(nin("y_expand_bottom"), nin("y_expand_top")))
-    x_lims <- eff_limits("x", plot_data)
+    x_lims <- eff_limits("x", ax_pd)
     if (identical(sel1("x_scale_type", "linear"), "log") && any(is.finite(plot_data$time) & plot_data$time <= 0))   # v2.28.3: not silently
       guard_notify("x_log_zero", "Readings at time 0 (or earlier) cannot be placed on a log x axis and are left out of the figure.", "message")
     # v2.27.4: with a typed x range that ends at a time point (0 to 120 with a reading at 120), the error bar's cap reaches
@@ -17786,7 +17864,7 @@ server <- function(input, output, session) {
         scales::censor(y, range)
       }
     }
-    y_lims <- eff_limits("y", plot_data)
+    y_lims <- eff_limits("y", ax_pd)
     
     if (sel1("x_scale_type", APP_DEFAULTS$x_scale_type) == "log") {
       p <- p + scale_x_log10(limits = x_lims, expand = x_exp)
@@ -17795,10 +17873,10 @@ server <- function(input, output, session) {
     } else if (sel1("x_scale_type", APP_DEFAULTS$x_scale_type) == "reverse") {
       p <- p + scale_x_reverse(limits = x_lims, expand = x_exp)
     } else if (isTRUE(input$use_advanced_ticks) &&
-               !(is.null(x_lims) && length(unique(plot_data$time[is.finite(plot_data$time)])) < 2L)) {   # hardening: one time point has no ticks to guide
+               !(is.null(x_lims) && length(unique(ax_pd$time[is.finite(ax_pd$time)])) < 2L)) {   # hardening: one time point has no ticks to guide
       # Determine the upper bound for tick generation
       mt2 <- if (!is.null(x_lims)) x_lims[2]
-      else max(plot_data$time, na.rm = TRUE)
+      else max(ax_pd$time, na.rm = TRUE)
       x0  <- if (!is.null(x_lims)) x_lims[1] else 0
       
       # Parse any user-specified extra tick positions
@@ -17894,12 +17972,12 @@ server <- function(input, output, session) {
         p <- p + scale_y_log10(limits = y_lims, expand = y_exp, labels = y_labs, oob = y_oob)
       }
     } else if (sel1("y_scale_type", APP_DEFAULTS$y_scale_type) == "sqrt") {
-      yb <- y_interval_scale_args(plot_data, y_lims)     # v2.22: a typed major / minor interval (blank = ggplot's own breaks)
+      yb <- y_interval_scale_args(ax_pd, y_lims)     # v2.22: a typed major / minor interval (blank = ggplot's own breaks)
       p <- p + do.call(scale_y_sqrt, c(list(limits = y_lims, expand = y_exp, oob = y_oob), yb))
     } else if (sel1("y_scale_type", APP_DEFAULTS$y_scale_type) == "reverse") {
       p <- p + scale_y_reverse(limits = y_lims, expand = y_exp, oob = y_oob)
     } else {
-      yb <- y_interval_scale_args(plot_data, y_lims)
+      yb <- y_interval_scale_args(ax_pd, y_lims)
       p <- p + do.call(scale_y_continuous, c(list(limits = y_lims, expand = y_exp, oob = y_oob), yb))
     }
     # v2.28.1: "drop readings outside the axis" drops READINGS. An error bar whose mean is on the axis but one end runs past
@@ -17936,20 +18014,21 @@ server <- function(input, output, session) {
 
     bs     <- num_or(input$theme_base_pt, 0, 0, 30)
     pl_lab <- trimws(input$panel_label %||% "")
-    p <- p + figure_theme_layers(xy = list(x = plot_data$time, y = plot_data$mean_value, g = plot_data$variable),
-                                 n_entries = n_vars, log_y = identical(sel1("y_scale_type"), "log"),
-                                 label_chars = max(nchar(unname(leg_labels)), 1), special_legend = TRUE,
+    ff_pd <- if (is.null(frame_full)) plot_data else frame_full$pd   # v2.39.0: a GIF frame places its legend as the finished figure does
+    p <- p + figure_theme_layers(xy = list(x = ff_pd$time, y = ff_pd$mean_value, g = ff_pd$variable),
+                                 n_entries = if (is.null(frame_full)) n_vars else length(frame_full$samples), log_y = identical(sel1("y_scale_type"), "log"),
+                                 label_chars = max(nchar(unname(if (is.null(frame_full)) leg_labels else frame_full$leg_labels)), 1), special_legend = TRUE,
                                  force_inside = panel_inside, yrange = y_lims, xrange = x_lims)   # v2.27.2: a panel's key stays inside
     # v2.24.1: a dashed / dotted / dot-dashed line needs a longer key to show its pattern (in the standard 4 mm key the
     # marker covers it, so a dashed and a solid sample looked the same in the legend). Only when such a line is drawn.
-    if (!isTRUE(input$hide_lines) && any(!(as.character(line_types) %in% c("solid", "blank"))))
+    if (!isTRUE(input$hide_lines) && any(!(as.character(if (is.null(frame_full)) line_types else frame_full$line_types) %in% c("solid", "blank"))))
       p <- p + theme(legend.key.width = grid::unit(9, "mm"))
     # v2.37.0: floating labels "with its line and marker": each legend entry on its own, moved one at a time. The line and
     # the marker are drawn as the legend key draws them (same width of key, line width, dash, marker size, stroke and fill),
     # left of the name, and the three move together.
     if (is.null(grp_map) && floating_mode() && isTRUE(input$float_with_key) && n_vars > 0) {
       kw_mm <- float_key_mm_of(p, panel)
-      fpos <- float_positions(samples, kw_mm, panel); f_fam <- sel1("font_family", APP_DEFAULTS$font_family); f_pt <- nin("legend_font_size")
+      fpos <- float_positions(frame_full$samples %||% samples, kw_mm, panel); f_fam <- sel1("font_family", APP_DEFAULTS$font_family); f_pt <- nin("legend_font_size")
       f_face <- { f <- sel1("legend_text_face", "plain"); if (f %in% c("bold", "italic", "bold.italic")) f else "plain" }
       for (i in seq_len(n_vars)) {
         xy <- fpos[[samples[i]]]; col <- display_colors[i]
@@ -18066,7 +18145,10 @@ server <- function(input, output, session) {
   # named "main_by_group:<group>". An empty list when no sample has a group.
   # v2.26.0: the panels of the Panels section (its source, the every-panel samples, "A; B"); the title is the panel name
   # unless Panel names is "None". The composer's own letters (a, b, c) mark the panels.
-  main_group_plots <- function(min_panels = 1L) {
+  # v2.39.0: `frame` = one GIF frame: frame$vis[[panel]] = the samples that panel shows so far, frame$grow = list(sample, panel
+  # (NULL = every panel), tmax) the line being drawn, shown up to tmax. Each panel keeps the axes, legend place and key
+  # width of the finished panel, so nothing moves between frames.
+  main_group_plots <- function(min_panels = 1L, frame = NULL) {
     samps <- sel_samples()
     aes_v <- resolve_aesthetics_drawn(samps)   # v2.28.0: the styles across panels
     gm    <- panel_membership_now(samps, aes_v, min_panels = min_panels)
@@ -18079,7 +18161,8 @@ server <- function(input, output, session) {
       aes_g <- list(shapes = aes_v$shapes[gs], colors = aes_v$colors[gs], line_types = aes_v$line_types[gs],
                     leg_labels = aes_v$leg_labels[gs], filled_map = aes_v$filled_map[gs])   # no groups: a plain panel
       aes_g <- apply_panel_samples(aes_g, panel_smp_get(g, gs))            # v2.26.0: the samples' styles in this panel
-      tryCatch({ pg <- build_plot(pd[pd$variable %in% gs, , drop = FALSE], gs, aes_g, facets = FALSE, panel_inside = TRUE, panel = g) + labs(tag = NULL)   # (the set's letter goes on the set)
+      tryCatch({ pg <- if (is.null(frame)) build_plot(pd[pd$variable %in% gs, , drop = FALSE], gs, aes_g, facets = FALSE, panel_inside = TRUE, panel = g) + labs(tag = NULL)   # (the set's letter goes on the set)
+                       else frame_panel_plot(pd, g, gs, aes_g, frame)
                  if (show_names) pg <- pg + labs(title = text_label(g))
                  pg <- apply_panel_cfg(pg, panel_cfg_get(g), isTRUE(input$axis_subscripts))   # v2.26.0: the panel's own settings
                  if (!is.null(ax <- attr(pg, "kc_cfg_note")))
@@ -23172,6 +23255,82 @@ server <- function(input, output, session) {
     )
   }
 
+  # ── v2.39.0: the GIF's order and form; one panel of a figure split into panels on its own ─────────────────────────
+  # The samples in the order they appear: those clicked in "Order", then the rest in legend order
+  gif_order_now <- function(samps) { o <- as.character(unlist(input$gif_order)); o <- o[o %in% samps]; c(unique(o), setdiff(samps, o)) }
+  # What the GIF is made of: spec = its frames (NULL = the cumulative build as before), panels = the panels' samples when
+  # the figure is split into panels with a legend in each (NULL = one figure), what = ".figure" or one panel's name
+  gif_plan <- function(samps) {
+    order <- gif_order_now(samps); draw <- sel1("gif_draw", "whole"); if (!draw %in% c("whole", "time")) draw <- "whole"
+    pn <- panel_names_now(); times <- NULL
+    if (identical(draw, "time")) { pd0 <- prepare_plot_data(samples = samps); times <- split(pd0$time, as.character(pd0$variable)) }
+    if (length(pn)) {
+      ps <- lapply(float_panel_samples(samps), `[[`, "samples")
+      what <- sel1("gif_what", ".figure"); if (!what %in% c(".figure", names(ps))) what <- ".figure"
+      if (!identical(what, ".figure")) ps <- ps[what]
+      mode <- sel1("gif_panel_mode", "together"); if (!mode %in% c("together", "panels")) mode <- "together"
+      return(list(panels = ps, what = what, spec = gif_frame_spec(order, ps, mode, draw, times)))
+    }
+    list(panels = NULL, what = ".figure",
+         spec = if (identical(order, samps) && identical(draw, "whole")) NULL else gif_frame_spec(order, NULL, "together", draw, times))
+  }
+  output$gif_controls_ui <- renderUI({
+    req(rv$data); samps <- sel_samples(); if (!length(samps)) return(NULL)
+    pn <- panel_names_now(); keep <- function(id, ch, def) { v <- isolate(input[[id]]); if (!is.null(v) && all(v %in% ch)) v else def }
+    tagList(
+      selectizeInput("gif_order", "Order the samples appear in (click them in order; the rest follow in legend order):",
+                     choices = setNames(samps, vapply(samps, function(v) float_label_plain(dname(v)), "")),
+                     selected = keep("gif_order", samps, character(0)), multiple = TRUE,
+                     options = list(placeholder = "Legend order", plugins = list("remove_button"))),
+      if (length(pn)) selectInput("gif_what", "What the GIF shows:", choices = c("The whole figure (every panel)" = ".figure", setNames(pn, paste0("Panel: ", pn))),
+                                  selected = keep("gif_what", c(".figure", pn), ".figure")),
+      if (length(pn)) radioButtons("gif_panel_mode", "How the panels fill:",
+                                   choices = c("One sample at a time, in every panel it is in" = "together", "Panel by panel: one panel fills, then the next" = "panels"),
+                                   selected = keep("gif_panel_mode", c("together", "panels"), "together")),
+      radioButtons("gif_draw", "Each line:", choices = c("Appears whole" = "whole", "Is drawn along time" = "time"),
+                   selected = keep("gif_draw", c("whole", "time"), "whole"), inline = TRUE),
+      numericInput("gif_hold", "Hold the finished figure (seconds):", keep("gif_hold", NULL, 0) %||% 0, 0, 30, 0.5),
+      if (length(pn)) p(style = "font-size:.78em;color:#777;margin-top:-4px;",
+                        "Split into panels: every frame is the figure (or the panel) as it is exported; the GIF is the width above and its height follows the figure."))
+  })
+  output$panel_one_ui <- renderUI({
+    pn <- panel_names_now(); if (!length(pn)) return(NULL)
+    cur <- isolate(input$panel_one_pick)
+    div(style = "margin-top:8px;",
+        selectInput("panel_one_pick", "One panel on its own:", choices = pn, selected = if (!is.null(cur) && cur %in% pn) cur else pn[1]),
+        downloadButton("downloadPanelOne", "Download this panel alone", style = "width:100%;margin-bottom:4px;"),
+        downloadButton("downloadPanelsZip", "Every panel as its own file (ZIP)", style = "width:100%;"))
+  })
+  panel_file_stem <- function(g) { st <- gsub("^_+|_+$", "", gsub("[^A-Za-z0-9]+", "_", markup_to_plain(g))); paste0("panel_", if (nzchar(st)) substr(st, 1, 40) else "x") }
+  write_panel_alone <- function(pa, file, fmt) {
+    sz <- pa$size_in
+    args <- list(filename = file, plot = pa$fig, device = export_device(fmt), width = sz[1], height = sz[2], units = "in",
+                 dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = "white", limitsize = FALSE)
+    if (identical(fmt, "tiff")) args$compression <- "lzw"
+    do.call(ggsave, args)
+  }
+  output$downloadPanelOne <- downloadHandler(
+    filename = function() paste0(panel_file_stem(sel1("panel_one_pick", "")), ".", sel1("export_format", "svg")),
+    content  = function(file) {
+      refuse_if_empty(); pn <- panel_names_now(); g <- sel1("panel_one_pick", pn[1] %||% "")
+      pa <- if (g %in% pn) panel_alone(g) else NULL
+      if (is.null(pa)) stop("No such panel: split the figure into panels with a legend in each.")
+      write_panel_alone(pa, file, sel1("export_format", "svg"))
+    })
+  output$downloadPanelsZip <- downloadHandler(
+    filename = function() paste0("panels_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".zip"),
+    content  = function(file) {
+      refuse_if_empty(); pn <- panel_names_now(); if (!length(pn)) stop("The figure is not split into panels.")
+      fmt <- sel1("export_format", "svg"); dir <- tempfile("panels_"); dir.create(dir); on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+      pls <- main_group_plots(min_panels = 2L); made <- character(0)
+      for (g in pn) { pa <- panel_alone(g, pls); if (is.null(pa)) next
+        f <- paste0(panel_file_stem(g), ".", fmt); if (f %in% made) f <- paste0(panel_file_stem(g), "_", length(made) + 1L, ".", fmt)
+        write_panel_alone(pa, file.path(dir, f), fmt); made <- c(made, f) }
+      if (!length(made)) stop("No panel to export.")
+      old <- setwd(dir); on.exit(setwd(old), add = TRUE)
+      utils::zip(file, made, flags = "-q")
+    })
+
   # ── GIF Export ───────────────────────────────────────────────────────────────
   # Cumulative build: frame k shows samples 1..k in full colour (no grey mask).
   # Axes stay consistent because pd_all establishes the full data range — only
@@ -23189,18 +23348,40 @@ server <- function(input, output, session) {
         w_px   <- px_in(input$gif_width,  200L, 800L)       # v2.14.1: bounded, NA-safe
         h_px   <- px_in(input$gif_height, 150L, 600L)
         fps    <- max(suppressWarnings(as.numeric(input$gif_fps %||% 1)), 0.2, na.rm = TRUE)
-        # v2.22: parity frames: the same pinned panel, legend column and figure size in every frame, centred in a w x h pixel frame
-        fr <- presentation_frames(samps, canvas_w_in = w_px / 96, canvas_h_in = h_px / 96,
-                                  fit_w_in = w_px / 96 - 0.1, fit_h_in = h_px / 96 - 0.1)
         tmp_dir <- tempfile(); dir.create(tmp_dir)
         on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
-        frame_files <- character(length(fr$grobs))
-        for (k in seq_along(fr$grobs)) {
-          fpath <- file.path(tmp_dir, sprintf("frame_%03d.png", k))
-          if (has_ragg) ragg::agg_png(fpath, width = w_px, height = h_px, res = 96) else grDevices::png(fpath, width = w_px, height = h_px, res = 96)
-          tryCatch({ grid::grid.newpage(); grid::grid.draw(fr$grobs[[k]]) }, finally = grDevices::dev.off())
-          frame_files[k] <- fpath
+        g <- gif_plan(samps)
+        dev_png <- function(fpath, w, h, res) if (has_ragg) ragg::agg_png(fpath, width = w, height = h, res = res) else grDevices::png(fpath, width = w, height = h, res = res)
+        if (!is.null(g$panels)) {
+          # v2.39.0: a figure split into panels (a legend in each): every frame is that figure (or one of its panels) as it is
+          # exported, at its own proportions: gif_width px wide, the height follows
+          pd <- prepare_plot_data(); frame_files <- character(0); w0 <- NULL
+          for (k in seq_along(g$spec)) {
+            pls <- main_group_plots(min_panels = 2L, frame = g$spec[[k]])
+            fs <- if (identical(g$what, ".figure")) {
+              fig <- panel_composite(pls); sz <- attr(fig, "size_mm")
+              list(fig = fig, size_in = if (length(sz) == 2L) sz / 25.4 else export_size_in())
+            } else panel_alone(g$what, pls)
+            if (is.null(fs)) next
+            if (is.null(w0)) { w0 <- fs$size_in; res <- w_px / w0[1]; h_px <- max(50L, as.integer(round(w0[2] * res))) }
+            fpath <- file.path(tmp_dir, sprintf("frame_%03d.png", k)); dev_png(fpath, w_px, h_px, res)
+            tryCatch({ grid::grid.newpage(); if (inherits(fs$fig, "ggplot")) print(fs$fig, newpage = FALSE) else grid::grid.draw(fs$fig) }, finally = grDevices::dev.off())
+            frame_files <- c(frame_files, fpath)
+          }
+        } else {
+          # v2.22: parity frames: the same pinned panel, legend column and figure size in every frame, centred in a w x h pixel frame
+          fr <- presentation_frames(samps, canvas_w_in = w_px / 96, canvas_h_in = h_px / 96,
+                                    fit_w_in = w_px / 96 - 0.1, fit_h_in = h_px / 96 - 0.1, spec = g$spec)
+          frame_files <- character(length(fr$grobs))
+          for (k in seq_along(fr$grobs)) {
+            fpath <- file.path(tmp_dir, sprintf("frame_%03d.png", k)); dev_png(fpath, w_px, h_px, 96)
+            tryCatch({ grid::grid.newpage(); grid::grid.draw(fr$grobs[[k]]) }, finally = grDevices::dev.off())
+            frame_files[k] <- fpath
+          }
         }
+        if (!length(frame_files)) stop("No frame to animate.")
+        hold <- max(0, min(num_or(input$gif_hold, 0, 0, 30), 30))   # v2.39.0: the finished figure held for a while
+        if (hold > 0) frame_files <- c(frame_files, rep(utils::tail(frame_files, 1L), max(1L, as.integer(round(hold * fps)))))
         gifski(frame_files, gif_file = file, width = w_px, height = h_px, delay = 1 / fps, loop = TRUE)
       }
     )
@@ -23959,7 +24140,7 @@ server <- function(input, output, session) {
   # Every frame is the full-axes figure with the samples added so far, built by build_plot() and pinned by
   # build_parity_frames(): the same panel, legend column and figure size in all of them. The axes are the whole data's
   # (expand_limits), so a curve that is only drawn later does not rescale the axes either.
-  presentation_frames <- function(samps, canvas_w_in = NULL, canvas_h_in = NULL, fit_w_in = NULL, fit_h_in = NULL) {
+  presentation_frames <- function(samps, canvas_w_in = NULL, canvas_h_in = NULL, fit_w_in = NULL, fit_h_in = NULL, spec = NULL) {   # v2.39.0: spec = the GIF's frames
     aes_v  <- resolve_aesthetics(samps)
     pd_all <- prepare_plot_data(samples = samps)
     rt <- range(pd_all$time, na.rm = TRUE)
@@ -23968,12 +24149,20 @@ server <- function(input, output, session) {
     yv <- c(pd_all$mean_value, pd_all$mean_value + err, pd_all$mean_value - err)
     yv <- yv[is.finite(yv)]; if (identical(sel1("y_scale_type"), "log")) yv <- yv[yv > 0]
     ry <- if (length(yv)) range(yv) else NULL
-    plots <- lapply(seq_along(samps), function(k) {
+    plots <- if (is.null(spec)) lapply(seq_along(samps), function(k) {
       vs <- samps[seq_len(k)]
       aes_k <- list(shapes = aes_v$shapes[vs], colors = aes_v$colors[vs], line_types = aes_v$line_types[vs],
                     leg_labels = aes_v$leg_labels[vs], filled_map = aes_v$filled_map[vs])
       p <- build_plot(pd_all[pd_all$variable %in% vs, , drop = FALSE], vs, aes_k, highlight_samples = NULL)
       p + expand_limits(x = rt, y = ry)
+    }) else lapply(spec, function(fr) {   # v2.39.0: the samples in the chosen order, a line drawn along time; legend kept in place
+      ct <- frame_cut(pd_all, samps, fr); vs <- ct$vis
+      ff <- list(pd = pd_all, samples = samps, leg_labels = aes_v$leg_labels, line_types = aes_v$line_types)
+      if (!length(vs)) { p <- build_plot(pd_all, samps, aes_v, highlight_samples = NULL); p$layers <- list()
+                         return(p + expand_limits(x = rt, y = ry) + theme(legend.position = "none")) }
+      aes_k <- list(shapes = aes_v$shapes[vs], colors = aes_v$colors[vs], line_types = aes_v$line_types[vs],
+                    leg_labels = aes_v$leg_labels[vs], filled_map = aes_v$filled_map[vs])
+      build_plot(ct$data, vs, aes_k, highlight_samples = NULL, frame_full = ff) + expand_limits(x = rt, y = ry)
     })
     pm <- if (fixed_mode()) panel_dims_mm("main")
           else c(0.62 * (canvas_w_in %||% 8) * 25.4, 0.7 * (canvas_h_in %||% 6) * 25.4)

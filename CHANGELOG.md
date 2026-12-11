@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.39.0 — 2026-12-11
+
+**Each panel on its own, and an animated GIF in your order, of the figure as it is exported.**
+- **One panel on its own** (Plot Dimensions & Export, under Download Image; with the figure split into panels and a legend
+  in each): pick a panel and *Download this panel alone*, at its size in the figure, or *Every panel as its own file
+  (ZIP)*.
+- **Animated GIF** (Stats & Reports > Animated GIF Export):
+  - *Order the samples appear in*: click the samples in the order they should appear; the rest follow in legend order.
+  - *Each line*: *appears whole*, or *is drawn along time* (in up to 8 steps).
+  - *Hold the finished figure* for a few seconds at the end.
+  - Split into panels (a legend in each), every frame is that figure as it is exported, the whole figure or *one panel*,
+    and *How the panels fill*: *one sample at a time, in every panel it is in*, or *panel by panel* (a panel fills, then
+    the next). The GIF is the chosen width; its height follows the figure.
+  - Every frame keeps the finished figure's axes, legend place and key width, so nothing moves as samples appear.
+- With nothing changed the GIF is made as before; figures and downloads are unchanged.
+
 ## v2.38.0 — 2026-12-10
 
 **Floating labels, and the legend moved one entry at a time, in a figure split into panels.**
