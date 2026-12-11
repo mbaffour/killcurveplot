@@ -248,7 +248,9 @@ The legend text (section 8) always says which measure the bars show and the n be
 * **Floating labels (drag each name)**: every sample name becomes its own label in the sample's colour. Drag each one
   next to its curve; click a name (without dragging) to rename it. **Put the labels back** returns them to the starting
   column. Tick **Each name with its line and marker** to move the legend one entry at a time: every entry is drawn as in
-  the legend (its line, marker and name) and the three move together.
+  the legend (its line, marker and name) and the three move together. With the figure split into panels and a legend
+  in each, every panel has its own names: drag each one within its panel (the same sample can sit in a different place
+  in each panel).
 * **Matrix (grid) legend**: rows x columns, e.g. host x phage, set under Figure Layout.
 * **None**.
 
@@ -725,7 +727,7 @@ Download figure bundle (.zip): figure, legend key, legend text, methods, statist
 | The figure is wider than the journal column | The size bar says so. Move the legend inside, shorten names, or for panels use *Panel size: Fit a double column*. |
 | Text looks huge on screen | The preview shows the true print size scaled to the screen; the exported file is correct. Use *True export size* to check. |
 | Two samples share a colour | Since v2.26.1 the palettes no longer repeat: samples past the eighth (twelfth for the default colours) get further distinct colours (purple, maroon, grey, olive, navy, magenta ...). Two samples that still look alike were most likely given the same colour by hand or by a colour map: set the colour in Variable Styling. Only Okabe-Ito's first eight colours are colour-blind safe, so with more samples give them different markers or line types too. |
-| Floating labels or extra labels are not drawn | With *Split the lysis curve into panels* on, the ordinary legend is used; a note under the menu says so. |
+| Floating labels or extra labels are not drawn | With *Split the lysis curve into panels* and *One legend for all panels*, the ordinary legend is used; a note under the menu says so. With a legend in each panel the names are dragged in each panel; extra labels are not drawn on panels. |
 | A settings file reports "wrong type" settings | Those values could not apply to a control (e.g. from a much older version); everything else was applied. |
 | The app does not start | Run it once from RStudio to see the message; usually a package is missing: `install.packages("name")`. |
 

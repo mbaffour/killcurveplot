@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.38.0 — 2026-12-10
+
+**Floating labels, and the legend moved one entry at a time, in a figure split into panels.**
+- With *Split the lysis curve into panels* and a legend in each panel, Legend position > *Floating labels* now gives
+  every panel its own names (with *Each name with its line and marker*, its own entries): drag each one within its
+  panel. A sample shown in two panels has a place in each, so it can sit differently in each one.
+- Before, the names were drawn in each panel but could not be dragged, and a note wrongly said the ordinary legend was
+  used. That note is now shown only with one legend for all panels (where floating labels still give the ordinary
+  legend).
+- No panel-legend drag box is drawn while the names float (it could take several names at once). A click on a name
+  still opens that sample's editor for its panel.
+- The places are kept in settings files and projects. Nothing changes for a single figure.
+
 ## v2.37.0 — 2026-12-10
 
 **A see-through legend, the legend moved one entry at a time, thinner time markers, and figures on their own.**

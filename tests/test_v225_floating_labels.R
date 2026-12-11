@@ -72,8 +72,8 @@ testServer(app, {
   # a long name is kept whole inside the frame
   rv$display_names <- setNames(c("A very long strain name that would not fit at the default place", v[2], v[3]), v); session$flushReact()
   r$long_x <<- float_positions(v)[[v[1]]][1]; rv$display_names <- NULL; session$flushReact()
-  # facets: no floating labels, the ordinary key instead
-  a <- list(); a[[paste0("group_", ids[[1]])]] <- "g1"; a[[paste0("group_", ids[[2]])]] <- "g2"; a[[paste0("group_", ids[[3]])]] <- "g2"; do.call(S, c(a, list(facet_by_group = TRUE)))
+  # facets with one legend for all panels: no floating labels, the ordinary key instead (v2.38.0: a legend in each panel drags them per panel, test_v238)
+  a <- list(); a[[paste0("group_", ids[[1]])]] <- "g1"; a[[paste0("group_", ids[[2]])]] <- "g2"; a[[paste0("group_", ids[[3]])]] <- "g2"; do.call(S, c(a, list(facet_by_group = TRUE, facet_legends = "shared")))
   p4 <- generate_plot(); r$facet <<- c(length(grobs_named(p4, "^float_")), has_legend(p4), is.null(label_layout_now()))
   S(facet_by_group = FALSE)
   # settings: save, reset, load
