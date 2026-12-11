@@ -90,6 +90,7 @@ cat("\n--- time point markers ---\n")
 check("the marker width goes down to 0.05", grepl('data-min="0.05"', r$mk_ui, fixed = TRUE) && grepl('data-step="0.05"', r$mk_ui, fixed = TRUE))
 check("a 0.05 marker is drawn at 0.05", isTRUE(all.equal(r$mk_lw, 0.05)))
 
+has_alpha <- function(f) !is.na(f) && file.exists(f) && any(grepl("hasAlpha: yes", system2("sips", c("-g", "hasAlpha", shQuote(f)), stdout = TRUE)))
 r3 <- new.env()
 suppressWarnings(testServer(app, {
   S <- session$setInputs
@@ -105,6 +106,21 @@ suppressWarnings(testServer(app, {
   r3$one_txt <- if (!is.na(r3$one)) readLines(r3$one, warn = FALSE) else ""
   r3$auc_alone <- tryCatch(readLines(output$downloadAnalysisPlot, warn = FALSE), error = function(e) "")
   r3$comp <- tryCatch(readLines(output$downloadComposedFigure, warn = FALSE), error = function(e) "")
+  # the AUC figure from the Statistics tab, whatever the Analysis tab shows
+  S(analysis_type = "metric_summary"); r3$auc_stats <- tryCatch(output$downloadAUCFigure, error = function(e) NA)
+  r3$auc_stats_txt <- if (!is.na(r3$auc_stats)) readLines(r3$auc_stats, warn = FALSE) else ""
+  # the panel alone in the other size mode (fit the export size)
+  S(panel_size_mode = "fit"); r3$one_fit <- tryCatch(output$downloadComposedPanel, error = function(e) NA)
+  r3$one_fit_ok <- !is.na(r3$one_fit) && any(grepl("AUC", readLines(r3$one_fit, warn = FALSE)))
+  S(panel_size_mode = "fixed")
+  # a see-through legend: the stacked keys (a legend in each panel, the composed figure) are see-through too
+  S(legend_background = "transparent", facet_by_group = TRUE, facet_source = "pick", facet_legends = "each", facet_n_panels = 2,
+    panelpick_1_name = "Panel 1", panelpick_1_samples = v[1:2], panelpick_2_name = "Panel 2", panelpick_2_samples = v[c(1, 3)])
+  r3$panel_key_bg <- attr(main_legend_key(), "kc_bg")
+  S(compose_panels = c("main", "auc")); r3$comp_key_bg <- attr(compose_legend_key(), "kc_bg")
+  S(export_format = "png"); r3$key_png <- has_alpha(tryCatch(output$downloadLegendKey, error = function(e) NA))   # checked here: the files go with the session
+  r3$comp_png <- has_alpha(tryCatch(output$downloadComposeLegendKey, error = function(e) NA))
+  r3$saved_pick <- "compose_one_panel" %in% names(settings_json_list()$global_settings)
 }))
 cat("\n--- a figure on its own ---\n")
 check("under the analysis figure: a button naming it", grepl("Download this figure alone: AUC per sample", r3$under_ui, fixed = TRUE))
@@ -113,6 +129,14 @@ check("the composer lists its panels by letter", grepl("c. AUC per sample", r3$o
 check("one panel downloads alone: the AUC panel, named for it", grepl("panel_c_auc_per_sample\\.svg$", r3$one) && any(grepl("AUC", r3$one_txt)))
 check("the panel alone is smaller than the composed figure and has no panel letter",
       length(r3$one_txt) < length(r3$comp) && !any(grepl(">c<", r3$one_txt, fixed = TRUE)))
+
+check("the Statistics tab downloads the AUC figure while the Analysis tab shows another", grepl("^auc", basename(r3$auc_stats)) && any(grepl("AUC", r3$auc_stats_txt)))
+check("the panel alone also with 'Fit the export size'", isTRUE(r3$one_fit_ok))
+check("the panel pick is not saved in settings (a passing choice)", !isTRUE(r3$saved_pick))
+cat("\n--- see-through keys everywhere ---\n")
+check("a legend in each panel: the stacked key is see-through", identical(r3$panel_key_bg, "transparent"))
+check("the composed figure's key is see-through", identical(r3$comp_key_bg, "transparent"))
+check("the PNG keys really have no white behind them (alpha)", isTRUE(r3$key_png) && isTRUE(r3$comp_png))
 
 cat(sprintf("\n============ SUMMARY: %d passed / %d failed / 0 skipped ============\n", pass, fail))
 if (fail > 0) quit(status = 1)

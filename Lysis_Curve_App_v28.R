@@ -9942,6 +9942,8 @@ stack_legend_keys <- function(keys, titles, font = "sans", size = 7, margin_mm =
   for (i in seq_along(parts)) key <- gtable::gtable_add_grob(key, parts[[i]], t = i, l = 1, name = paste0("part-", i), clip = "off")
   dims <- kc_with_scratch_device(function() c(grid::convertWidth(sum(key$widths), "in", valueOnly = TRUE), grid::convertHeight(sum(key$heights), "in", valueOnly = TRUE)))
   attr(key, "width_in") <- dims[1]; attr(key, "height_in") <- dims[2]
+  kb <- vapply(Filter(Negate(is.null), keys), function(k) as.character(attr(k, "kc_bg") %||% "white")[1], "")   # v2.37.0: see-through when they all are
+  attr(key, "kc_bg") <- if (length(kb) && all(kb == "transparent")) "transparent" else "white"
   key
 }
 FACET_LETTER_CHOICES <- c("None" = "none", "A, B, C" = "upper", "a, b, c" = "lower", "1, 2, 3" = "number", "i, ii, iii" = "roman",
@@ -13435,6 +13437,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               checkboxInput("auc_extend_last", "Carry a curve whose readings stop early at its last reading to the end of the run (only curves that had already fallen to half their peak: a lysed well no longer read)",
                             APP_DEFAULTS$auc_extend_last),
               uiOutput("s22_auc_note"),
+              downloadButton("downloadAUCFigure", "Download the AUC figure (AUC per sample)", style = "margin:4px 0 8px;"),   # v2.37.0
               h5("AUC per sample"),
               div(style = "overflow-x:auto;", tableOutput("s22_auc_table")),
               h5("Pairwise comparison of the AUCs"),
@@ -14953,7 +14956,7 @@ server <- function(input, output, session) {
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
                            "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
-                           "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "batch_select_all", "batch_select_none",
+                           "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
                            "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22: one-click style buttons
@@ -15311,7 +15314,7 @@ server <- function(input, output, session) {
                            "data_edit_reset", "data_cell_set", "data_cell_row", "data_cell_col", "data_cell_value",
                            "data_entry_text", "data_entry_sep", "data_entry_apply", "data_entry_clear", "rep_qc_flag",
                          "apply_n4_look", "compare_file", "compare_paste_text", "compare_paste_apply", "compare_paste_clear", "compare_samples_b", "save_theme", "apply_theme", "delete_theme",
-                         "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "batch_select_all", "batch_select_none",
+                         "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
                          "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22
@@ -20629,6 +20632,21 @@ server <- function(input, output, session) {
       if (identical(fmt, "tiff")) args$compression <- "lzw"
       do.call(ggsave, args)
     })
+  # v2.37.0: one analysis figure by its type, whatever the Analysis tab shows (the AUC figure from the Statistics tab)
+  analysis_type_download <- function(ty) {
+    obj <- function() { p <- generate_analysis_plot(ty); if (fixed_mode()) fixed_figure(p, ty) else drawable_figure(p) }
+    size <- function(g) if (fixed_mode()) size_from_grob(g, ty) else analysis_fit_size_in(ty)
+    downloadHandler(
+      filename = function() paste0(analysis_file_stem(ty, if (fixed_mode()) size(obj())), ".", sel1("export_format", "svg")),
+      content  = function(file) {
+        refuse_if_empty(); g <- obj(); sz <- size(g); fmt <- sel1("export_format", "svg")
+        args <- list(filename = file, plot = g, device = export_device(fmt), width = sz[1], height = sz[2], units = "in",
+                     dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = "white", limitsize = FALSE)
+        if (identical(fmt, "tiff")) args$compression <- "lzw"
+        do.call(ggsave, args)
+      })
+  }
+  output$downloadAUCFigure <- analysis_type_download("auc")
   # v2.37.0: the analysis figure's download, named, right under the figure (the button in the settings was easy to miss)
   output$analysis_dl_under <- renderUI({
     req(rv$data, sel_samples()); ty <- sel1("analysis_type", "metric_summary")
