@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.36.0 — 2026-12-10
+
+**A time point marker can go in some panels only.**
+- With the figure split into panels, each marker under Time Point Markers has a *Show in panels* box listing the panels.
+  Pick the ones the marker belongs in (e.g. "phage added" only in the infected panels); its label goes with it. Blank
+  draws it in every panel, as before, so figures with markers are unchanged until a panel is picked.
+- Works with a legend in each panel (each panel its own figure) and with one legend for all panels (one figure of
+  facets). With "Each sample its own panel" the choice follows the sample, so renaming it keeps the marker in place.
+- Saved in settings files and projects. With the panels turned off the marker is drawn on the whole figure as before,
+  and a note says the panel choice comes back when the figure is split again.
+
 ## v2.35.0 — 2026-12-10
 
 **Easier sample styles under each panel, the app's own text size and font, and names for saved files.**

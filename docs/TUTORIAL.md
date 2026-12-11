@@ -202,7 +202,9 @@ scale, on a linear axis with the title "A550 (% of maximum)":
 ![The demo data as % of each sample's maximum](tutorial/12_fig_transform_pct.jpg)
 
 **Time Point Filtering**, **Region Highlighting** (a shaded time window) and **Time Point Markers** (a labelled vertical
-line, e.g. "phage added") are their own sections.
+line, e.g. "phage added") are their own sections. When the figure is split into panels, each marker has a **Show in
+panels** box: pick the panels it belongs in (e.g. "phage added" only in the infected panels); blank draws it in every
+panel. It works with a legend in each panel and with one legend for all panels, and the label goes with its line.
 
 ---
 
