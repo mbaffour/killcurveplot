@@ -1,5 +1,7 @@
 # Lysis Curve OD Visualization App — User Guide
 
+**Figure review in v2.42** — [Journal layouts, AUC, legends and checks by figure type](docs/figure-review-2.42.md).
+
 **Quick save in v2.41** — [Copy a figure or one panel, save the matching legend, check statistics and edit SVG text in Inkscape](docs/CANVAS_EXPORT.md).
 
 > **Docs:** [How to label a figure (tutorial)](docs/LABELLING_HOWTO.md) · [Metrics reference (formulas + sources)](docs/METRICS_REFERENCE.md) · [Changelog](CHANGELOG.md) · [Audit (2026-09)](AUDIT-2026-09.md) · Tests: `Rscript tests/test_v28.R` (101 checks), `Rscript tests/test_metrics_parity.R` (reference-free checks always run; reference-comparison checks need a compatible sibling clone of [lysis-curve-app](https://github.com/mbaffour/lysis-curve-app) — see [docs/METRICS_REFERENCE.md](docs/METRICS_REFERENCE.md#tests))
@@ -662,4 +664,4 @@ published work, please cite it using that file's metadata (GitHub and Zenodo bot
 
 ---
 
-*Lysis Curve OD Visualization App v2.40.0 (2026-12-11) — Michael Baffour Awuah / Ramsey Lab*
+*Lysis Curve OD Visualization App v2.42.0 (2026-12-11) — Michael Baffour Awuah / Ramsey Lab*

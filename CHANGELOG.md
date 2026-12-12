@@ -1,5 +1,27 @@
 # Changelog
 
+## v2.42.1 — 2026-12-11
+
+- Make the square plotting box control visible in both size modes. Apply it to analysis figures, heatmaps, diagnostics and main panels. Shared fixed grids use the smaller available dimension. Custom aspect ratios in fit mode and explicit analysis heights remain available.
+- Keep the locked AUC plotting square within the selected page, reserving space for labels and a warning. Report pages too small to accommodate it. Check measured sides across sample counts and shared grids.
+- Separate AUC replicate circles with deterministic offsets, keep them transparent, preserve top-to-bottom legend order, allow extra label clearance and put a clipped-window notice directly on affected plots.
+
+## v2.42.0 — 2026-12-11
+
+### Layout and project opening
+
+- Measure outside legend space in fit-mode main and Compose grids and single-panel exports. When less than 24 × 18 mm would remain for plotting, move the key to a separate export, notify the user and thin overlapping time ticks in narrow main panels. Continuous heatmaps and matrix legends keep their scales. Cache the main grid, flag separate keys on its toolbar and label stacked panel keys.
+- Restore journal selectors, size mode and units through their own control bindings. Count project style matches against the incoming file. Only show a named size match for the selected journal.
+- Keep standalone AUC pages at journal width and height in fixed mode unless an AUC panel override or the unlock control is used. Fit mode retains export dimensions. Compose retains its own sizing.
+
+### Analysis and legends
+
+- Start new AUC figures with individual observations, mean marks and the configured interval. Retain saved bars. Offer automatic, left and lower labels. Scale the default dot-summary marks and jitter for sparse groups and adapt star placement for horizontal plots.
+- Explain positive-area integration and omitted values. Flag clipped windows and suppress AUC figure stars for them. Clarify the distinction between shared sample windows and individual replicate coverage. Numeric calculations, tables and existing test selection remain unchanged.
+- Check key availability on the Analysis tab, hide unsupported quick actions, reuse the active plot, describe direct labels, and include figure notes and plot-specific descriptions. Explain phenotype heatmap colour scaling separately from raw values.
+- Drop the unused dose-response line scale and use explicit segments for standalone line keys.
+- Add a cited guide and synthetic SVG, caption, hidden-key, unavailable-state, AUC and panel regression checks. Exercise legacy bar dimensions explicitly and batch the project test’s simulated browser restore messages.
+
 ## v2.41.0 — 2026-12-11
 
 ### Canvas and exports

@@ -36,7 +36,7 @@ r <- new.env()   # (an environment: the test server writes into it)
 suppressWarnings(testServer(app, {
   S <- session$setInputs; priv <- environment(S)$private
   ingest_data(env$make_demo_data("lysis"), "Demo"); do.call(S, env$APP_DEFAULTS)
-  S(selected_samples = rv$od_vars, metrics_ref_sample = rv$od_vars[1], export_format = "svg")
+  S(selected_samples = rv$od_vars, metrics_ref_sample = rv$od_vars[1], export_format = "svg", auc_style="bar", auc_lock_size=FALSE, auc_orientation="below")
   priv$.input$set("analysis_type", "auc")
   p0 <- generate_analysis_plot("auc")
   r$auc_levels0 <- levels(ggplot2::layer_data(p0, 1)$x %>% factor())
@@ -102,7 +102,7 @@ suppressWarnings(testServer(app, {
   S(afig_reset = 1)
   r$after_reset <- rv$afig_cfg$auc
 }))
-check("blank settings: the AUC figure as before (startup size from the golden table, 77.9 x 75.6 mm)", length(r$auc_size0) == 2L && all(abs(r$auc_size0 - c(77.9, 75.6)) < 0.2))
+check("Legacy bar and unlocked panel: the AUC figure as before (startup size from the golden table, 77.9 x 75.6 mm)", length(r$auc_size0) == 2L && all(abs(r$auc_size0 - c(77.9, 75.6)) < 0.2))
 check("title on the figure", identical(as.character(r$title), "Area under the curve"))
 check("its own y-axis title (with the subscript markup)", !is.null(r$ylab) && grepl("AUC", paste(deparse(r$ylab), collapse = "")))
 check("its own y range (0 to 120)", isTRUE(all.equal(r$ylim, c(0, 120))))

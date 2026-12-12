@@ -91,7 +91,11 @@ testServer(app, {
   B$imp <- rv$imported_settings; B$pending_excl <- rv$pending_excl; B$pending_tr <- rv$pending_trange; B$panel_cfg <- rv$panel_cfg
   # play the browser: every update the server sent becomes the input's value, and the lists drawn from the project
   # (sidebar rows, quick-edit names, exclusions, the slider) take the values they are drawn with
-  for (c0 in calls) { v <- c0$args$value %||% c0$args$selected; if (!is.null(v)) do.call(S, setNames(list(v), c0$id)) }
+  # Replay one browser batch. Rendering all hidden tabs after each individual
+  # input message makes this test take hundreds of full Shiny flushes.
+  batch <- list()
+  for (c0 in calls) { v <- c0$args$value %||% c0$args$selected; if (!is.null(v)) batch[[c0$id]] <- v }
+  do.call(S,batch)
   invisible(output$excluded_reps_ui); invisible(output$time_range_slider_ui)
   for (vn in rv$od_vars) { im <- rv$imported_settings$samples[[vn]]; vid <- env$safe_id(vn)
     a <- list(im$legend_label %||% vn, im$line_type %||% "solid", as.character(im$shape %||% 16), "custom", im$color %||% "#000000", isTRUE(im$shape_filled %||% TRUE))
