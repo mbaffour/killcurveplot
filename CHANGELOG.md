@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.43.2 — 2026-12-12
+
+- Keep the label editor attached to its original canvas, panel and axis or key entry after a redraw. Identify the enclosing cell of each measured plot separately when legend widths differ. Use measured axes for floating labels where available.
+- Ignore delayed analysis legend drops for a different figure type. Discard malformed panel coordinates and invalid sides instead of moving the legend to a default position.
+- Hide analysis copy and download actions for unavailable figures. Refuse placeholder exports in the analysis download handlers and standalone Statistics AUC download.
+- Use per-figure export dimensions in analysis filenames when fit mode overrides the global page size. Clarify the difference between plot size and page size in the analysis controls.
+- Added simulated editor and unequal-panel pointer checks plus regression checks for stale drops, file dimensions and placeholder refusal. No changes to statistical calculations.
+
 ## v2.43.1 — 2026-12-12
 
 - Default new legends to transparent, keep white available and honour saved choices. Added Transparent legend to Quick save on the main and analysis tabs. The command affects all figures in the session. The page background remains independent.

@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.43.1"
+APP_VERSION <- "2.43.2"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -11025,7 +11025,9 @@ ui <- fluidPage(lang = "en",
            if (!kcPop) {
              kcPop = kcMk('div', {id: 'kc_canvas_pop'}); kcPop.setAttribute('role', 'dialog'); host.appendChild(kcPop);
            } else if (kcPop.parentNode !== host) host.appendChild(kcPop);
-           kcCur = {kind: kind, id: id, sample: null};
+           kcCur = {kind: kind, id: id, sample: null,
+                    host: t.closest('#analysis_plot_svg') ? 'analysis_plot_svg' : 'od_plot_svg',
+                    panel: t.getAttribute('data-kc-panel'), axis: t.getAttribute('data-kc-axis')};
            while (kcPop.firstChild) kcPop.removeChild(kcPop.firstChild);
            var txt = kcMk('input', {type: 'text', className: 'kc-pop-text'}), cur = '';
            if (kind === 'sample') {
@@ -11315,7 +11317,22 @@ ui <- fluidPage(lang = "en",
            var list = data.panels || [], measured = kcMeasuredBoxes(svg,vb,list.length);
            // Assign entries using the outer cells but compute the drop inside the axes.
            var bounds = measured.length ? measured : panels;
-           if (panels.length !== list.length) panels = bounds;
+           // Side keys of different widths produce unequal cells. Find each enclosing
+           // cell independently so a long label cannot migrate into a neighbouring key.
+           if (measured.length) panels = measured.map(function(box) {
+             var best = null;
+             all.forEach(function(q) {
+               if (q.w*q.h <= box.w*box.h+1 || q.w*q.h >= 0.98*A ||
+                   q.x > box.x+0.1 || q.y > box.y+0.1 ||
+                   q.x+q.w < box.x+box.w-0.1 || q.y+q.h < box.y+box.h-0.1) return;
+               if (measured.some(function(other) {
+                 return other!==box && other.x+other.w/2>q.x && other.x+other.w/2<q.x+q.w &&
+                        other.y+other.h/2>q.y && other.y+other.h/2<q.y+q.h;
+               })) return;
+               if (!best || q.w*q.h < best.w*best.h) best=q;
+             });
+             return best || box;
+           });
            if (panels.length !== list.length) return true;
            // each legend entry belongs to the panel it sits in; one outside every panel to the panel on its left (a legend on
            // the right), above it (below), below it (above) or on its right (left)
@@ -11516,8 +11533,8 @@ ui <- fluidPage(lang = "en",
            // v2.38.0: a figure split into panels (a legend in each) sends its names per panel: each is placed and dragged in
            // the plotting area of its own panel (the panels in reading order, as the server lists them)
            var PS = null, P = null;
-           if (data.panels && data.panels.length) { PS = kcPanelAreas(svg, vb); if (!PS || PS.length !== data.panels.length) return; }
-           else { P = kcPanelBox(svg, vb) || kcPanelRect(svg, vb); if (!P) return; }
+           if (data.panels && data.panels.length) { PS = kcMeasuredBoxes(svg,vb,data.panels.length); if (!PS.length) PS = kcPanelAreas(svg, vb); if (!PS || PS.length !== data.panels.length) return; }
+           else { P = kcMeasuredBoxes(svg,vb,1)[0] || kcPanelBox(svg, vb) || kcPanelRect(svg, vb); if (!P) return; }
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
            var texts = []; svg.querySelectorAll('text').forEach(function(t) { var b; try { b = t.getBBox(); } catch (e) { return; } if (b.width > 0 && !t.getAttribute('transform')) texts.push({el: t, b: b, s: (t.textContent || '').trim(), used: false}); });
            function grab(it, P) {                                         // the text element(s) drawn at this label's place
@@ -11581,20 +11598,22 @@ ui <- fluidPage(lang = "en",
            }
          }
          // after the SVG is replaced: tag its labels again; the popover stays only while its label still exists
-         function kcAfterRender() {
-           kcMark(); kcLegDrag(); kcLabDrag();
-           if (!kcCur || !kcPop) return;
+         function kcRestoreEditor(hostId) {
+           if (!kcCur || !kcPop || kcCur.host !== hostId) return;
            var hit = null;
-           document.querySelectorAll('#od_plot_svg text.kc-ed').forEach(function(t) {
-             if (!hit && t.getAttribute('data-kc') === kcCur.kind && (kcCur.kind !== 'sample' || t.getAttribute('data-kc-id') === kcCur.id)) hit = t;
+           document.querySelectorAll('#' + hostId + ' svg text.kc-ed').forEach(function(t) {
+             if (!hit && t.getAttribute('data-kc') === kcCur.kind &&
+                 t.getAttribute('data-kc-id') === kcCur.id &&
+                 t.getAttribute('data-kc-panel') === kcCur.panel &&
+                 t.getAttribute('data-kc-axis') === kcCur.axis) hit = t;
            });
-           if (hit) kcPlace(hit); else kcClose();
+           if (hit && hit.getBoundingClientRect().width > 0) kcPlace(hit); else kcClose();
+         }
+         function kcAfterRender() {
+           kcMark(); kcLegDrag(); kcLabDrag(); kcRestoreEditor('od_plot_svg');
          }
          function kcAfterRenderAfig() {
-           kcMarkAfig(); kcPanelLegDrag('analysis_plot_svg');
-           if (!kcCur || !kcPop || kcCur.kind.indexOf('afig_') !== 0) return;
-           var hit = document.querySelector('#analysis_plot_svg text.kc-ed[data-kc=' + kcCur.kind + ']');
-           if (hit) kcPlace(hit); else kcClose();
+           kcMarkAfig(); kcPanelLegDrag('analysis_plot_svg'); kcRestoreEditor('analysis_plot_svg');
          }
          if (window.jQuery) {
            jQuery(document).on('shiny:value', function(ev) {
@@ -13527,10 +13546,10 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               ),
               column(3,
                 p(style = "font-size:.82em;color:#555;",
-                  "Same fonts, line weights, legend, colours and export size as the main figure ",
-                  "(journal preset included), so panels assemble without rescaling."),
-                kc_copy_button("analysis", style = "width:100%;margin-bottom:6px;"),
-                downloadButton("downloadAnalysisPlot", "Download figure", style = "width:100%;"),
+                  "Check the full page dimensions in Quick save. In fixed mode, Match main plot box copies the axes area. Titles and keys can change the page size."),
+                conditionalPanel("output.analysis_key_state === 'key' || output.analysis_key_state === 'labels'",
+                  kc_copy_button("analysis", style = "width:100%;margin-bottom:6px;"),
+                  downloadButton("downloadAnalysisPlot", "Download figure", style = "width:100%;")),
                 br(), br(),
                 conditionalPanel("output.analysis_key_state === 'key'",
                   downloadButton("downloadAnalysisLegendKey", "Download legend key", style = "width:100%;")),
@@ -17605,6 +17624,7 @@ server <- function(input, output, session) {
   # dropped outside = that side
   observeEvent(input$kc_afig_legend_drop, {
     d <- input$kc_afig_legend_drop; ty <- sel1("analysis_type", "metric_summary"); if (!is.list(d)) return()
+    if (!is.null(d$panel) && !identical(d$panel,ty)) return()
     cfg <- rv$afig_cfg[[ty]] %||% list()
     if (isTRUE(d$inside)) {
       fx <- min(max(afig_num(d$fx), 0), 1); fy <- min(max(afig_num(d$fy), 0), 1); if (!is.finite(fx) || !is.finite(fy)) return()
@@ -17812,13 +17832,14 @@ server <- function(input, output, session) {
       rv$panel_cfg[[k]] <- cfg; return()
     }
     if (isTRUE(as.logical(unlist(d$inside))[1])) {
-      cl <- function(v) { v <- suppressWarnings(as.numeric(unlist(v))[1]); if (is.finite(v)) round(min(max(v, 0), 1), 3) else 0.98 }
+      cl <- function(v) { v <- suppressWarnings(as.numeric(unlist(v))[1]); if (is.finite(v)) round(min(max(v, 0), 1), 3) else NA_real_ }
       fx <- cl(d$fx); fy <- cl(d$fy)
+      if (!is.finite(fx) || !is.finite(fy)) return()
       cfg$legend <- "inside-custom"; cfg$legend_x <- fx; cfg$legend_y <- fy
       updateNumericInput(session, panel_cfg_id(g, "legend_x"), value = fx); updateNumericInput(session, panel_cfg_id(g, "legend_y"), value = fy)
       updateSelectInput(session, panel_cfg_id(g, "legend"), selected = "inside-custom")
     } else {
-      side <- as.character(unlist(d$side))[1]; if (is.na(side) || !side %in% c("right", "bottom", "top", "left")) side <- "right"
+      side <- as.character(unlist(d$side))[1]; if (is.na(side) || !side %in% c("right", "bottom", "top", "left")) return()
       cfg$legend <- side
       updateSelectInput(session, panel_cfg_id(g, "legend"), selected = side)
     }
@@ -19285,6 +19306,10 @@ server <- function(input, output, session) {
   # v2.18: the names without the extension, so the "Download all figures" archive uses the same ones
   main_file_stem <- function() paste0("lysis_curve_", file_label(input$panel_label, "main"), "_", export_size_tag())
   analysis_file_stem <- function(ty, sz_in = NULL) {     # v2.24.0: the panel label only when one was typed ("auc_auc_76x73mm" said the name twice)
+    if (is.null(sz_in) && !fixed_mode() && isTRUE(ty %in% ANALYSIS_FIGURE_CHOICES)) {
+      cf <- afig_cfg_get(ty)
+      if (any(is.finite(c(afig_num(cf$export_w),afig_num(cf$export_h))))) sz_in <- analysis_fit_size_in(ty)
+    }
     lab <- file_label(input$analysis_panel_label, "")
     paste0(ty, if (nzchar(lab)) paste0("_", lab), "_", export_size_tag(sz_in))
   }
@@ -21431,10 +21456,19 @@ server <- function(input, output, session) {
   output$analysis_container <- renderUI(preview_container("analysis_plot", "analysis_img", analysis_size_in))
   register_preview("analysis_plot", "analysis_img", analysis_plot_obj, analysis_size_in)
   
+  require_analysis_figure <- function(pg) {
+    if (is_placeholder_plot(pg)) {
+      msg <- paste("Cannot export this figure.",placeholder_reason(pg))
+      guard_notify("analysis_unavailable",msg,"warning")
+      stop(structure(list(message=msg,call=NULL),class=c("kc_refused","error","condition")))
+    }
+    invisible(pg)
+  }
   output$downloadAnalysisPlot <- output$downloadAnalysisPlotUnder <- downloadHandler(   # v2.37.0: also the button under the figure
     filename = function() analysis_download_name(),
     content  = function(file) {
       refuse_if_empty()
+      require_analysis_figure(active_analysis())
       sz   <- analysis_size_in(); fmt <- sel1("export_format", "svg")
       args <- list(filename = file, plot = analysis_plot_obj(), device = export_device(fmt),
                    width = sz[1], height = sz[2], units = "in", dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
@@ -21653,12 +21687,12 @@ server <- function(input, output, session) {
     })
   # v2.37.0: one analysis figure by its type, whatever the Analysis tab shows (the AUC figure from the Statistics tab)
   analysis_type_download <- function(ty) {
-    obj <- function() { p <- generate_analysis_plot(ty); if (fixed_mode()) fixed_figure(p, ty) else drawable_figure(p) }
+    obj <- function(p=generate_analysis_plot(ty)) if (fixed_mode()) fixed_figure(p, ty) else drawable_figure(p)
     size <- function(g) if (fixed_mode()) size_from_grob(g, ty) else analysis_fit_size_in(ty)
     downloadHandler(
       filename = function() paste0(analysis_file_stem(ty, if (fixed_mode()) size(obj())), ".", sel1("export_format", "svg")),
       content  = function(file) {
-        refuse_if_empty(); g <- obj(); sz <- size(g); fmt <- sel1("export_format", "svg")
+        refuse_if_empty(); g <- obj(require_analysis_figure(generate_analysis_plot(ty))); sz <- size(g); fmt <- sel1("export_format", "svg")
         args <- list(filename = file, plot = g, device = export_device(fmt), width = sz[1], height = sz[2], units = "in",
                      dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
         if (identical(fmt, "tiff")) args$compression <- "lzw"
@@ -21668,6 +21702,7 @@ server <- function(input, output, session) {
   output$downloadAUCFigure <- analysis_type_download("auc")
   # v2.37.0: the analysis figure's download, named, right under the figure (the button in the settings was easy to miss)
   output$analysis_dl_under <- renderUI({
+    req(!is_placeholder_plot(active_analysis()))
     req(rv$data, sel_samples()); ty <- sel1("analysis_type", "metric_summary")
     nm <- names(ANALYSIS_FIGURE_CHOICES)[match(ty, ANALYSIS_FIGURE_CHOICES)] %||% "this figure"
     div(style = "margin:6px 0 10px;", downloadButton("downloadAnalysisPlotUnder", paste0("Download this figure alone: ", sub(" \\(.*$", "", nm)),
