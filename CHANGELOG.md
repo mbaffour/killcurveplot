@@ -1,5 +1,33 @@
 # Changelog
 
+## v2.44.1 — 2026-12-12
+
+**Review fixes for v2.41–v2.44.**
+- **Quick save**: the legend key (Legend key, Copy key, Figure kit, saved snapshots) is laid out as the legend on the
+  figure, as the sidebar key is (a wrapped top/bottom legend was one long row). A panel that is no longer there (the
+  picks changed) saves the whole figure instead of refusing every Quick save.
+- **Fit-mode cells**: the outside key leaves a cell only when taking it away frees the side that is short of room (a key
+  on the right stayed off stacked cells that were only short of height). A narrow cell keeps its minor ticks.
+- **AUC**: one replicate that stops before the end of the run is noted and no longer hides every star; the stars are
+  hidden only when a time window you set runs past some replicate's readings.
+- **Legend text starter**: leaves out where a setting is in the app ("(Statistics > Area under the curve)") and
+  sentences telling you what to do in the app. A sample that never crosses the threshold no longer makes the caption
+  say "n = 0–3 replicates".
+- **Older files and presets keep their look**: a settings file or project saved before v2.37 opens with a white legend,
+  one saved before v2.42 keeps its AUC layout (labels below, page not locked), and a fit-mode file from before v2.42
+  keeps filling its page (square boxes off). The Legacy look, the N4 paper look, the Presentation slide and the PDF
+  vector looks fill their page. New sessions keep square boxes and the transparent legend.
+- **Edit text**: on a flipped analysis figure (the AUC with names on the left) the axis fields write the right title
+  even with "Edit labels on the figure" off. The curve-fit download's file name gives the size it is saved at.
+- **On the figure**: a long legend name in a panel's own legend belongs to the panel it starts in (it was given to the
+  next panel); the drag handles are not redrawn while a dropped legend waits for its redraw; the drag preview reads the
+  figure background's radio buttons (a transparent figure showed white behind a dragged legend).
+- The comparison guide names the test the metric brackets use (Welch for "Welch + Wilcoxon side by side"); the size
+  readout counts "sample-time points with n < 2"; the fit-mode main figure falls back to the plain figure if its panel
+  grid fails.
+- Tests: `tests/test_v2441_polish.R` (19 checks); the AUC and phenotype heatmap reference sizes in
+  `tests/test_v222_hardening.R` follow the v2.42 page lock and square box.
+
 ## v2.44.0 — 2026-12-12
 
 - Added Edit text beside Quick save for main and analysis figures, including blank labels, panel overrides and shared sample display names.

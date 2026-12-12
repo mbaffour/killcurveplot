@@ -135,7 +135,8 @@ testServer(app, {
   check("main key SVG: every display label is in the file", all(vapply(unname(aes_v$leg_labels[samples]), function(l) grepl(xml_esc(l), sv, fixed = TRUE), NA)))
   check("main key SVG: every sample colour (hex, any case) is in the file", all(toupper(aes_v$colors[samples]) %in% hexes_in(sv)))
   check("main key SVG: it is cut to the key (width / height of the key, a white background), not the figure",
-        grepl(sprintf("width='%.2fpt'", attr(key, "width_in") * 72), sv, fixed = TRUE) && grepl("fill: #FFFFFF", sv, fixed = TRUE))
+        grepl(sprintf("width='%.2fpt'", attr(key, "width_in") * 72), sv, fixed = TRUE) &&
+          (grepl("fill: #FFFFFF", sv, fixed = TRUE) || identical(env$APP_DEFAULTS$legend_background, "transparent")))   # v2.43.1: transparent by default
   check("main key SVG: a marker, a line and no leftover axis text", grepl("<line ", sv, fixed = TRUE) && !grepl(">Time<", sv, fixed = TRUE))
 
   cat("\n--- the figure itself is untouched ---\n")

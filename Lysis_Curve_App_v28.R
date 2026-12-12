@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.44.0"
+APP_VERSION <- "2.44.1"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -4031,7 +4031,7 @@ LEGACY_BASE <- list(
   export_units = "in", preview_mode = "canvas", preview_zoom = 2,
   axis_line_pt = 1.07, tick_length_mm = 1.5, legend_position = "right",
   legend_box_border = TRUE, legend_key_mm = 0, panel_label = "", panel_label_size = 8,
-  panel_size_mode = "fit", panel_width_mm = 65, panel_height_mm = 65, panel_square = TRUE,   # v2.15
+  panel_size_mode = "fit", panel_width_mm = 65, panel_height_mm = 65, panel_square = FALSE,   # v2.15; v2.44.1: the Legacy page is filled (square boxes act in fit mode since v2.42.1)
   theme_base_pt = 0, y_tick_label_style = "legacy",
   axis_subscripts = FALSE,            # v2.16: journal preset TRUE; plain "A550" in the Legacy look
   methods_text = "", methods_replace = FALSE,   # v2.16 Statistics tab: editable methods paragraph
@@ -10269,14 +10269,14 @@ band_style_settings <- function(current_error_type = NULL) {
 # Presentation slide: 10 x 7.5 in PNG, large text, thick lines, a canvas preview (not the journal's fixed panel).
 slide_style_settings <- function()
   list(export_units = "in", export_width = 10, export_height = 7.5, export_format = "png", export_dpi = 300,
-       preview_mode = "canvas", panel_size_mode = "fit", font_family = "sans",
+       preview_mode = "canvas", panel_size_mode = "fit", panel_square = FALSE, font_family = "sans",   # v2.44.1: the slide is filled
        title_font_size = 22, axis_label_font_size = 20, axis_text_font_size = 18, legend_font_size = 18, label_font_size = 16,
        line_thickness = 1.6, shape_size = 3.5, point_stroke = 0.5, error_bar_thickness = 0.8, axis_line_pt = 1.5, tick_length_mm = 2,
        theme_base_pt = 0, bold_title = TRUE, legend_position = "right", legend_box_border = TRUE, legend_key_mm = 0, show_error_caption = TRUE)
 # PDF vector: 7 x 5 in PDF (fonts embedded), journal-weight text, canvas preview.
 pdf_vector_style_settings <- function()
   list(export_units = "in", export_width = 7, export_height = 5, export_format = "pdf", export_dpi = 300,
-       preview_mode = "canvas", panel_size_mode = "fit", font_family = "sans",
+       preview_mode = "canvas", panel_size_mode = "fit", panel_square = FALSE, font_family = "sans",   # v2.44.1: the page is filled
        title_font_size = 14, axis_label_font_size = 12, axis_text_font_size = 11, legend_font_size = 11, label_font_size = 10,
        line_thickness = 1, shape_size = 2.5, point_stroke = 0.5, error_bar_thickness = 0.8, axis_line_pt = 1.07, tick_length_mm = 1.5,
        theme_base_pt = 0, bold_title = FALSE, legend_position = "right", legend_box_border = TRUE, legend_key_mm = 0)
@@ -10895,7 +10895,11 @@ ui <- fluidPage(lang = "en",
          // quick-edit / sidebar inputs, so the v2.21 pipeline does the rest. Event-delegated; nothing is kept
          // across re-renders except the popover itself.
          var kcCur = null, kcPop = null;
-         function kcVal(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+         function kcVal(id) {   // v2.44.1: a radio group (figure_background) has no value of its own: read its checked button
+           var e = document.getElementById(id); if (!e) return '';
+           if (e.value === undefined || e.classList.contains('shiny-input-radiogroup')) { var c = e.querySelector('input:checked'); return c ? c.value : ''; }
+           return e.value;
+         }
          function kcSamples() {
            var out = [];
            document.querySelectorAll('.kc-qe-row').forEach(function(row) {
@@ -11031,6 +11035,7 @@ ui <- fluidPage(lang = "en",
            });
            return bar;
          }
+         if (window.Shiny && Shiny.addCustomMessageHandler) Shiny.addCustomMessageHandler('kcAfigFlip', function(m) { window.kcAfigFlipNow = m; });
          window.kcEditText = function(kind) {
            kcClose();
            var dlg = kcMk('dialog',{className:'kc-editor'}), rows = [], active, group;
@@ -11059,7 +11064,7 @@ ui <- fluidPage(lang = "en",
            }
            if (analysis) {
              var prefix = 'afig_' + type + '__', data = kcAfigData();
-             var flip = data && data.type === type && data.flipped;
+             var fl = window.kcAfigFlipNow, flip = (data && data.type === type) ? !!data.flipped : !!(fl && fl.type === type && fl.flipped);
              [['title','Title'],[flip?'ylab':'xlab','Horizontal axis'],[flip?'xlab':'ylab','Vertical axis'],['legend_title','Legend title']].forEach(function(a){
                add('Analysis figure',prefix+a[0],a[1],kcAfigCur(prefix+a[0]));
              });
@@ -11425,7 +11430,8 @@ ui <- fluidPage(lang = "en",
            var groups = panels.map(function() { return []; });
            host.querySelectorAll('svg text.kc-ed[data-kc=sample]:not([data-kc-axis])').forEach(function(t) {
              var b; try { b = t.getBBox(); } catch (e) { return; } if (!(b.width > 0)) return;
-             var cx = b.x + b.width / 2, cy = b.y + b.height / 2, hit = -1, bd = 1e12;
+             // v2.44.1: a legend name starts at its left edge and a long one runs on past its panel: it belongs where it starts
+             var cx = b.x + Math.min(b.width / 2, 2 * b.height), cy = b.y + b.height / 2, hit = -1, bd = 1e12;
              panels.forEach(function(P, i) { if (hit < 0 && cx >= P.x && cx <= P.x + P.w && cy >= P.y && cy <= P.y + P.h) hit = i; });
              if (hit < 0) panels.forEach(function(P, i) {
                var rowv = cy >= P.y && cy <= P.y + P.h, colv = cx >= P.x && cx <= P.x + P.w, d = 1e12;
@@ -11707,7 +11713,7 @@ ui <- fluidPage(lang = "en",
              if (ev.name === 'analysis_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRenderAfig);
            });
            function refreshLegendHandles() {
-             if (document.body.classList.contains('kc-nosel')) return;
+             if (document.body.classList.contains('kc-nosel') || kcGhostSvg) return;   // v2.44.1: not while a dropped legend waits for its redraw
              kcAfterRender(); kcAfterRenderAfig();
            }
            jQuery(document).on('shiny:idle shown.bs.tab', function() { window.requestAnimationFrame(refreshLegendHandles); });
@@ -16205,8 +16211,21 @@ server <- function(input, output, session) {
     }
     # v2.40.0: a file saved before the legend's columns and the figure background existed opens with their defaults (one
     # column, white), not with what this session had (the columns dragged on another figure stayed on the opened one)
-    for (nm in setdiff(c("legend_ncol", "figure_background"), names(global))) tryCatch({
-      if (identical(nm, "figure_background")) updateRadioButtons(session, nm, selected = APP_DEFAULTS[[nm]])
+    # v2.44.1: a file saved before the legend background existed (v2.37) had a white legend: it opens white, not with the
+    # transparent default of new sessions
+    # v2.44.1: and one saved before the AUC page lock and label side existed (v2.42) keeps its AUC layout: labels below,
+    # the page not locked to the journal size
+    # v2.44.1: before v2.42 (no auc_lock_size in the file) the square switch did nothing in fit mode: a fit-mode file from
+    # then fills its page as it did
+    pre242_fit <- !("auc_lock_size" %in% names(global)) &&
+      identical(as.character(unlist(global[["panel_size_mode"]]))[1], "fit")
+    for (nm in c(setdiff(c("legend_ncol", "figure_background", "legend_background", "auc_orientation", "auc_lock_size"), names(global)),
+                 if (pre242_fit) "panel_square")) tryCatch({
+      if (identical(nm, "legend_background")) updateSelectInput(session, nm, selected = "white")
+      else if (identical(nm, "auc_orientation")) updateSelectInput(session, nm, selected = "below")
+      else if (identical(nm, "auc_lock_size")) updateCheckboxInput(session, nm, value = FALSE)
+      else if (identical(nm, "panel_square")) updateCheckboxInput(session, nm, value = FALSE)
+      else if (identical(nm, "figure_background")) updateRadioButtons(session, nm, selected = APP_DEFAULTS[[nm]])
       else updateNumericInput(session, nm, value = APP_DEFAULTS[[nm]]) }, error = function(e) invisible(NULL))
     
     # ── Apply per-sample aesthetics for any matching names ────────────────────
@@ -17952,11 +17971,20 @@ server <- function(input, output, session) {
     g <- tryCatch(fixed_panel_grob(pg,40,40,wrap_legend=FALSE),error=function(e) NULL)
     extra <- attr(g,"size_mm") - 40
     if (length(extra)!=2L || any(!is.finite(extra))) return(pg)
-    if (any(mm - extra < c(24,18)) && any(grepl("^guide-box",g$layout$name) &
-        !vapply(g$grobs,inherits,logical(1),"zeroGrob"))) {
+    short <- mm - extra < c(24,18)
+    # v2.44.1: the key goes only when taking it away frees the side that is short of room (a key on the right does not
+    # help a cell that is too low)
+    if (any(short) && any(grepl("^guide-box",g$layout$name) & !vapply(g$grobs,inherits,logical(1),"zeroGrob"))) {
+      g0 <- tryCatch(fixed_panel_grob(pg + theme(legend.position="none"),40,40,wrap_legend=FALSE),error=function(e) NULL)
+      extra0 <- attr(g0,"size_mm") - 40
+      if (length(extra0)!=2L || any(!is.finite(extra0))) extra0 <- c(0,0)
+      if (!any(short & (extra0 < extra - 0.5))) return(pg)
       guard_notify("cell_key","Outside key moved off the page to keep the axes readable. Save the legend key or Figure kit, or use a wider layout.")
       pg <- pg + theme(legend.position="none")
-      if (mm[1] < 60 && is.null(attr(pg,"kc_fig_type"))) pg <- pg + guides(x=guide_axis(check.overlap=TRUE))
+      if (mm[1] < 60 && is.null(attr(pg,"kc_fig_type"))) {   # v2.44.1: the minor ticks stay (their guide thins the labels too)
+        xg <- tryCatch(pg$scales$get_scales("x")$guide, error = function(e) NULL)
+        pg <- pg + guides(x = if (inherits(xg, "prism_minor")) ggprism::guide_prism_minor(check.overlap = TRUE) else guide_axis(check.overlap = TRUE))
+      }
       attr(pg,"kc_separate_key") <- TRUE
     }
     pg
@@ -19135,7 +19163,7 @@ server <- function(input, output, session) {
     if (is.null(ml)) return(p)
     tryCatch(attach_matrix_legend(kc_with_measure_device(ggplot2::ggplotGrob(p)), ml$grob, ml$placement), error = function(e) p)
   }
-  fit_main_panels <- reactive(panel_composite())
+  fit_main_panels <- reactive(tryCatch(panel_composite(), error = function(e) { if (inherits(e, "shiny.silent.error")) stop(e); NULL }))   # v2.44.1: a panel grid that fails falls back to the plain figure, as before
   main_plot_obj     <- function() {
     if (fixed_mode()) return(main_fixed_info())
     if (panel_legend_mode()) { pc <- fit_main_panels(); if (!is.null(pc)) return(pc) }
@@ -21179,9 +21207,14 @@ server <- function(input, output, session) {
         fig_notes <- c(fig_notes, paste0("AUC ", if (is.null(st_auc)) "over the whole curve, no baseline" else auc_settings_text(st_auc), " (Statistics > Area under the curve)."),
                        auc_span_warning(st_auc, labs_v), auc_extend_text(st_auc, labs_v))
         fig_notes <- fig_notes[!is.na(fig_notes)]
-        clipped <- any(grepl("clipped",rep_df$note[is.finite(rep_df$auc)]))
+        # v2.44.1: stars are hidden only when a time window the user set runs past some replicate's readings; with the whole
+        # run (no window set) one replicate that stops early is noted, but the comparison stays as Statistics shows it
+        n_clip <- sum(grepl("clipped",rep_df$note[is.finite(rep_df$auc)]))
+        win_set <- any(is.finite(suppressWarnings(as.numeric(c(input$auc_from, input$auc_to)))))
+        clipped <- n_clip > 0L && win_set
         fig_notes <- c(fig_notes,"Each point is one replicate. Trapezoidal integration counts only area above the baseline.",
-                       if (clipped) "Some intervals were clipped to observed readings. Check the common time window before comparing areas. AUC stars are hidden.",
+                       if (clipped) "Some intervals were clipped to observed readings. Check the common time window before comparing areas. AUC stars are hidden."
+                       else if (n_clip > 0L) sprintf("%d replicate%s stop%s before the end of the run: %s area covers only its own readings.", n_clip, if (n_clip == 1L) "" else "s", if (n_clip == 1L) "s" else "", if (n_clip == 1L) "its" else "each one's"),
                        if (any(!is.finite(rep_df$auc))) sprintf("%d replicate areas unavailable.",sum(!is.finite(rep_df$auc))))
         # A discrete axis has n + 0.2 slots. Bound the physical spread of marks
         # on sparse pages while retaining spacing in dense panels and custom widths.
@@ -21446,6 +21479,11 @@ server <- function(input, output, session) {
     if (isTRUE(ty %in% ANALYSIS_FIGURE_CHOICES)) {
       fn <- unique(as.character(attr(p,"figure_note")))
       fn <- fn[!is.na(fn) & nzchar(fn)]
+      # v2.44.1: the text is for a paper: where a setting lives in the app ("(Statistics > Area under the curve)") and
+      # sentences that tell the user what to do in the app are left out; what the figure shows stays
+      fn <- trimws(gsub("\\s*[(][^()]*>[^()]*[)]", "", fn))
+      fn <- trimws(gsub("(^|\\.\\s+)(Check|Save|Use|Untick|Tick|Open|Choose|Set|Turn|Switch|See) [^.]*\\.", "\\1", fn))
+      fn <- trimws(gsub("\\s+", " ", fn)); fn <- fn[nzchar(fn) & fn != "."]
       intro <- switch(ty,
         growth_rate = paste("Mean replicate slopes of log signal over",smooth_win(),"readings. The dashed line marks zero."),
         od_rate = paste("Mean replicate slopes over",smooth_win(),"readings. The dashed line marks zero."),
@@ -21474,7 +21512,7 @@ server <- function(input, output, session) {
     nr <- if (is.null(rp) || !all(c("variable", "replicate") %in% names(rp))) integer(0)
           else vapply(split(as.character(rp$replicate), as.character(rp$variable)), function(z) length(unique(z)), 1L)
     nr <- nr[names(nr) %in% sel_samples()]
-    if (length(counts)) nr <- counts[is.finite(counts)]
+    if (length(counts)) { nc <- counts[is.finite(counts) & counts > 0]; if (length(nc)) nr <- nc }   # v2.44.1: a sample that never crossed (n = 0) is not "n = 0-3 replicates"
     n_txt <- if (!length(nr)) "the" else if (min(nr) == max(nr)) paste0("n = ", min(nr)) else paste0("n = ", min(nr), "\u2013", max(nr))
     nbr  <- trimws(paste(as.character(input$nb_replicate %||% ""), collapse = " "))
     reps <- paste0(n_txt, " replicates", if (nzchar(nbr)) paste0(" (", nbr, ")") else "", if (length(nr)) " per sample" else "")
@@ -21514,6 +21552,13 @@ server <- function(input, output, session) {
     paste(paste0(nm, ": ", tx)[nzchar(tx)], collapse = " ")
   }
   active_analysis <- reactive(generate_analysis_plot(sel1("analysis_type","metric_summary")))
+  # v2.44.1: Edit text needs to know whether the analysis figure is flipped even when no inline SVG (and so no
+  # #kc_afig_data) is on the page: "Edit labels on the figure" off, a figure over the size cap, or just after a switch
+  observe({
+    if (!identical(input$main_tabs, "Analysis figures") || is.null(rv$data) || !length(sel_samples())) return()
+    ty <- sel1("analysis_type", "metric_summary"); pg <- tryCatch(active_analysis(), error = function(e) NULL)
+    session$sendCustomMessage("kcAfigFlip", list(type = ty, flipped = inherits(pg, "ggplot") && inherits(pg$coordinates, "CoordFlip")))
+  })
   output$analysis_key_state <- renderText({
     if (!identical(input$main_tabs,"Analysis figures") || is.null(rv$data) || !length(sel_samples())) return("unavailable")
     pg <- active_analysis()
@@ -22161,7 +22206,7 @@ server <- function(input, output, session) {
   output$fit_container <- renderUI(preview_container("fit_plot", "fit_img", fit_size_in))
   register_preview("fit_plot", "fit_img", fit_plot_obj, fit_size_in)
   output$downloadFitFigure <- downloadHandler(
-    filename = function() paste0(analysis_file_stem("fit_overlay", if (fixed_mode()) fit_size_in()), ".", sel1("export_format", "svg")),
+    filename = function() paste0(analysis_file_stem("fit_overlay", fit_size_in()), ".", sel1("export_format", "svg")),   # v2.44.1: the name gives the size this tab writes
     content  = function(file) {
       refuse_if_empty()          # round 2 (EMP01): like downloadPlot, an empty state is refused, never written as a placeholder
       sz   <- fit_size_in(); fmt <- sel1("export_format", "svg")
@@ -22627,7 +22672,7 @@ server <- function(input, output, session) {
       p("Reference ",strong(if (nzchar(ref)) dname(ref) else "not selected")," · Post-hoc setting ",
         strong(names(S22_POSTHOC_CHOICES)[match(s22_posthoc_method(),S22_POSTHOC_CHOICES)])),
       if (q %in% c("groups","auc")) p(strong("Check figure annotations. "),
-        if (q=="groups") paste("Metric brackets use all pairs with Holm adjustment and", if (sel1("stats_method","welch")=="welch") "Welch tests." else "Mann–Whitney tests.")
+        if (q=="groups") paste("Metric brackets use all pairs with Holm adjustment and", if (identical(sel1("stats_method","welch"),"nonparametric")) "Mann–Whitney tests." else "Welch tests.")   # v2.44.1: "both" draws Welch brackets
         else "AUC stars use the treatment comparison settings.",
         " Changing the post-hoc table does not change these annotations."),
       p("This guide changes no test settings. Report effect sizes, intervals, independent n and the family of tests adjusted together."))
@@ -24396,7 +24441,9 @@ server <- function(input, output, session) {
     if (is.null(fig) || is_placeholder_plot(fig)) stop("This figure is unavailable.")
     if (part == "image") return(list(fig = fig, size_in = sz))
     if (!is.null(raw) && !(kind == "main" && target == "whole")) {
-      if (part != "text") key <- legend_key_for(raw)
+      # v2.44.1: the key laid out as the legend on the figure (wrapped rows of a top/bottom legend), as the sidebar key is
+      lk <- switch(kind, analysis = title, fit = "fit_overlay", compare = "compare", qq = "qq", residual = "fit_residuals", auc = "auc", NULL)
+      if (part != "text") key <- legend_key_for(if (is.null(lk)) raw else tryCatch(legend_as_on_figure(raw, lk), error = function(e) raw))
       if (part == "key") return(list(key=key))
       if (!nzchar(desc)) desc <- figure_legend_text_for(raw)
       if (kind %in% c("analysis","compose","auc","fit")) {
@@ -24485,7 +24532,7 @@ server <- function(input, output, session) {
     else "select an available journal width"
     if (!fixed_mode() && panel_legend_mode() && isTRUE(attr(fit_main_panels(),"kc_separate_key")))
       sizing <- paste(sizing,"· Separate key required. Use Figure kit or increase page width")
-    sprintf("Whole figure %.1f × %.1f mm · %s · %s y · %s · groups with n < 2 (%d) ",
+    sprintf("Whole figure %.1f × %.1f mm · %s · %s y · %s · sample-time points with n < 2 (%d) ",
             mm[1], mm[2], sizing,
             sel1("y_scale_type","linear"), {
               mode <- sel1("error_display_mode","bars")
@@ -24548,6 +24595,15 @@ server <- function(input, output, session) {
     current_target <- function() {
       target <- input[[id("target")]] %||% "whole"
       if (kind == "main" && !isTRUE(input$facet_by_group)) target <- "whole"
+      # v2.44.1: a panel that is no longer there (its picker gone with it) means the whole figure, not an error on every
+      # Quick save with nothing left to change
+      if (!identical(target, "whole")) {
+        ok <- tryCatch(if (kind == "main") {
+          pm <- panel_membership_now(sel_samples(), resolve_aesthetics(sel_samples()), min_panels = 2L)
+          !is.null(pm) && target %in% paste0("main_by_group:", pm$levels)
+        } else if (kind == "compose") target %in% names(compose_info()$panels) else TRUE, error = function(e) TRUE)
+        if (!isTRUE(ok)) target <- "whole"
+      }
       target
     }
     snap <- function(part = "bundle") canvas_snapshot(kind, current_target(), part)

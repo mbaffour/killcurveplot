@@ -787,11 +787,13 @@ testServer(app, {
 # because a same-process old-vs-new diff cannot see device-dependent text measurement). The check runs once with the
 # default device option and once with options(device = "pdf") forced: both must give the same sizes.
 cat("\n--- R2-REG01: figure sizes are measured on an explicit pdf(NULL) device (golden sizes, any options(device)) ---\n")
+# v2.42: two sizes changed on purpose: the AUC page is locked to the journal size (84 x 65 mm = 238.11 x 184.25 pt) and the
+# phenotype heatmap's plotting box is square (Square plotting boxes across figures, on by default)
 # v2.33.0: every size changed with the larger text (9 / 8 pt) and markers; measured again on this version.
 # v2.32.0 (publication check), three sizes changed on purpose: heatmap (its colour-bar title at the axis-title size),
 # time_to_threshold (the y axis names the quantity) and lysed_fraction (the demo's rise at 75 min is in the corner the key
 # would take, so the key goes beside the panel)
-GOLD_SIZES <- c(main = "228.50x216.79", metric_summary = "415.00x225.20", growth_rate = "321.67x217.83", normalized = "320.47x217.83", difference = "232.92x217.83", replicate_overlay = "320.47x217.83", landmarks = "317.48x217.83", phases = "339.87x217.83", dose_response = "222.12x217.83", heatmap = "308.15x220.10", metric_explorer = "224.92x217.83", fit_overlay = "320.47x217.83", phenotype_heatmap = "302.30x138.57", od_at_times = "317.48x217.83", time_to_threshold = "220.92x214.29", replicate_facets = "606.39x228.74", lysed_fraction = "317.67x217.83", per_time = "228.92x217.83", auc = "220.92x214.29", od_rate = "236.92x217.83")
+GOLD_SIZES <- c(main = "228.50x216.79", metric_summary = "415.00x225.20", growth_rate = "321.67x217.83", normalized = "320.47x217.83", difference = "232.92x217.83", replicate_overlay = "320.47x217.83", landmarks = "317.48x217.83", phases = "339.87x217.83", dose_response = "222.12x217.83", heatmap = "308.15x220.10", metric_explorer = "224.92x217.83", fit_overlay = "320.47x217.83", phenotype_heatmap = "302.30x237.78", od_at_times = "317.48x217.83", time_to_threshold = "220.92x214.29", replicate_facets = "606.39x228.74", lysed_fraction = "317.67x217.83", per_time = "228.92x217.83", auc = "238.11x184.25", od_rate = "236.92x217.83")
 svg_size <- function(f) { l <- readLines(f, n = 3, warn = FALSE); m <- regmatches(l[2], regexec("width='([0-9.]+)pt' height='([0-9.]+)pt'", l[2]))[[1]]; paste0(m[2], "x", m[3]) }
 startup_sizes <- function() {
   got <- character(0); warn_txt <- character(0)
