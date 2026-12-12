@@ -1,5 +1,7 @@
 # Lysis Curve OD Visualization App — User Guide
 
+**Transparent legends** — New figures start with a clear legend. For a project saved with a white background, click Transparent legend in Quick save. Restore white in Figure Layout. Turn on Edit labels on the figure to drag a sample key. Use PNG or SVG for a separate transparent key. JPEG uses a white background.
+
 **Formatting in v2.43** — Open Analysis figures → This figure’s own settings. Choose Open for left and bottom axes, adjust grid lines, ticks and type sizes, or use Match main plot box in fixed mode. Matching copies the current size once. Check the complete page width after adding labels and keys.
 
 **Figure review in v2.42** — [Journal layouts, AUC, legends and checks by figure type](docs/figure-review-2.42.md).

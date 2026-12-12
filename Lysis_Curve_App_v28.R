@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.43.0"
+APP_VERSION <- "2.43.1"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -4156,7 +4156,7 @@ APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(84, 65)),   # 
                        tcmp_method = "welch", tcmp_adjust_across = FALSE),   # v2.30.0: one AUC over a shared time range; the treatment comparison
                   list(lysis_min_drop_pct = 20, tcmp_censor = "logrank", auc_extend_last = FALSE,   # v2.31.0: lysis depth, events never reached,
                        event_marks = character(0)),                                                 # short curves; event marks on the curves
-                  list(legend_background = "white", float_with_key = FALSE),   # v2.37.0: a see-through legend; each floating name with its line and marker
+                  list(legend_background = "transparent", float_with_key = FALSE),   # v2.37.0: a see-through legend; each floating name with its line and marker
                   list(legend_ncol = 1, figure_background = "white"))   # v2.40.0: the legend's columns (drag the legend's corner); a see-through figure
 # ── Sample groups (v2.18) ─────────────────────────────────────────────────────
 # The group of each sample as a named character vector (names = samples; a blank group is "Other"), or
@@ -10745,6 +10745,7 @@ canvas_tools <- function(kind) {
                       tags$option(value = "current", "Current format"),
                       lapply(CANVAS_FORMATS, function(x) tags$option(value = x, if (x=="svg" && requireNamespace("xml2",quietly=TRUE)) "SVG · Inkscape" else toupper(x))),
                       if (requireNamespace("xml2",quietly=TRUE)) tags$option(value="plain_svg","SVG · standard")),
+          if (kind %in% c("main","analysis")) actionButton(id("clearbg"),"Transparent legend",title="Use a clear legend background on all figures. Restore white under Figure Layout."),
           tags$button(id=id("copy"), type="button", class="btn btn-primary", onclick=sprintf("kcCanvasCopy('%s','image')",kind), "Copy image"),
           has_key(tags$button(id=id("copykey"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','key')",kind), "Copy key")),
           tags$button(id=id("copytext"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','text')",kind), "Copy legend text"),
@@ -10937,6 +10938,7 @@ ui <- fluidPage(lang = "en",
              var A = vbb.width * vbb.height;
              kcRects(svg).forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && (!P || a > P.w * P.h)) P = q; });
            }
+           if (vbb && vbb.width) P = kcMeasuredBoxes(svg,vbb,1)[0] || P;
            function tag(t, kind, id, label) {
              t.setAttribute('data-kc', kind); if (id) t.setAttribute('data-kc-id', id);
              t.classList.add('kc-ed'); t.setAttribute('aria-label', 'Click to edit ' + label);
@@ -10948,7 +10950,10 @@ ui <- fluidPage(lang = "en",
              var s = (t.textContent || '').trim(), i, b;
              for (i = 0; i < ss.length; i++) if (s && ss[i].name === s) {
                tag(t, 'sample', ss[i].id, s); b = box(t);
-               if (P && b && b.y >= P.y + P.h - 0.5 && b.y <= P.y + P.h + 0.16 * P.h && b.x + b.width / 2 >= P.x && b.x + b.width / 2 <= P.x + P.w)
+               t.removeAttribute('data-kc-axis');
+               if (data.flipped && P && b && b.x+b.width<=P.x+0.5 && b.x+b.width>=P.x-0.15*P.w && b.y+b.height/2>=P.y && b.y+b.height/2<=P.y+P.h)
+                 t.setAttribute('data-kc-axis','1');
+               if (!data.flipped && P && b && b.y >= P.y + P.h - 0.5 && b.y <= P.y + P.h + 0.16 * P.h && b.x + b.width / 2 >= P.x && b.x + b.width / 2 <= P.x + P.w)
                  t.setAttribute('data-kc-axis', '1');
                return;
              }
@@ -11108,6 +11113,19 @@ ui <- fluidPage(lang = "en",
          // v2.38.0: the plotting area of each panel of a figure split into panels, in reading order: the panels' cells are the
          // rectangles of (nearly) the size of the largest one that is not the whole canvas (as kcPanelLegDrag finds them), and
          // each cell's plotting area the largest rectangle inside it
+         function kcMeasuredBoxes(svg, vb, count) {
+           var spec = svg.getAttribute('data-kc-box'); if (!spec) return [];
+           var dims = spec.split(' ').map(Number), out = [], square = spec === 'square';
+           kcRects(svg).forEach(function(q) {
+             if (square ? (Math.abs(q.w-q.h)>0.1 || q.w*q.h>=0.98*vb.width*vb.height)
+                        : (Math.abs(q.w-dims[0])>0.1 || Math.abs(q.h-dims[1])>0.1)) return;
+             if (!out.some(function(b){return Math.abs(b.x-q.x)<0.1 && Math.abs(b.y-q.y)<0.1;})) out.push(q);
+           });
+           out.sort(function(a,b){return b.w-a.w;});
+           if (square && out.length) out = out.filter(function(q){return q.w>=out[0].w-0.1;});
+           if (out.length!==count) return [];
+           return out.sort(function(a,b){return Math.abs(a.y-b.y)>0.5*a.h ? a.y-b.y : a.x-b.x;});
+         }
          function kcPanelAreas(svg, vb) {
            var all = kcRects(svg), A = vb.width * vb.height, big = null;
            all.forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && (!big || a > big.w * big.h)) big = q; });
@@ -11251,6 +11269,17 @@ ui <- fluidPage(lang = "en",
            if (window.Shiny && Shiny.addCustomMessageHandler) reg();
            else if (window.jQuery) jQuery(document).on('shiny:connected', reg);
          })();
+         // A transparent legend must not pick up a white page or a copy of the
+         // underlying curves as it moves. The outline and names track its drop.
+         function kcMovingLegend(svg, texts, gh, veil) {
+           var cl = svg.cloneNode(true);
+           if (kcVal('legend_background') === 'transparent' || kcVal('figure_background') === 'transparent') {
+             veil.style.display='none'; gh.style.background='transparent';
+             while (cl.firstChild) cl.removeChild(cl.firstChild);
+             texts.forEach(function(t) { cl.appendChild(t.cloneNode(true)); });
+           }
+           return cl;
+         }
          var kcGhostSvg = null;
          function kcDropGhost() {   // v2.34.0: on either figure
            document.querySelectorAll('#od_plot_svg .kc-leg-ghost, #od_plot_svg .kc-leg-veil, #od_plot_svg .kc-leg-hint, ' +
@@ -11267,7 +11296,7 @@ ui <- fluidPage(lang = "en",
            var data; try { data = JSON.parse(dj.textContent || '{}'); } catch (e) { return false; }
            host.querySelectorAll('.kc-leg-drag').forEach(function(e) { e.remove(); });
            var svg = host.querySelector('svg'); if (!svg) return true;
-           if (kcGhostSvg && kcGhostSvg !== svg) kcDropGhost();
+           if (kcGhostSvg && !kcGhostSvg.isConnected) kcDropGhost();
            var vbb = svg.viewBox && svg.viewBox.baseVal, r = svg.getBoundingClientRect(); if (!(r.width > 0) || !vbb || !vbb.width) return true;
            var vb = {x: vbb.x, y: vbb.y, width: vbb.width, height: vbb.height}, k = vb.width / r.width;
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
@@ -11283,7 +11312,11 @@ ui <- fluidPage(lang = "en",
              panels.push(q);
            });
            panels.sort(function(a, b) { return Math.abs(a.y - b.y) > 0.5 * a.h ? a.y - b.y : a.x - b.x; });
-           var list = data.panels || []; if (panels.length !== list.length) return true;
+           var list = data.panels || [], measured = kcMeasuredBoxes(svg,vb,list.length);
+           // Assign entries using the outer cells but compute the drop inside the axes.
+           var bounds = measured.length ? measured : panels;
+           if (panels.length !== list.length) panels = bounds;
+           if (panels.length !== list.length) return true;
            // each legend entry belongs to the panel it sits in; one outside every panel to the panel on its left (a legend on
            // the right), above it (below), below it (above) or on its right (left)
            var groups = panels.map(function() { return []; });
@@ -11302,6 +11335,7 @@ ui <- fluidPage(lang = "en",
              if (hit >= 0 && hostId === 'od_plot_svg' && list.length > 1 && list[hit]) t.setAttribute('data-kc-panel', list[hit].name); else t.removeAttribute('data-kc-panel');
            });
            panels.forEach(function(P, i) {
+             P = bounds[i];
              var texts = groups[i], it = list[i]; if (!texts.length || !it) return;
              var pos = String(it.pos || '');
              if (pos === 'floating') return;                              // v2.38.0: names dragged one by one, no legend box to move
@@ -11323,7 +11357,7 @@ ui <- fluidPage(lang = "en",
                  veil.style.cssText = 'left:' + l0 + 'px;top:' + t0 + 'px;width:' + lw + 'px;height:' + lh + 'px;';
                  gh = document.createElement('div'); gh.className = 'kc-leg-ghost';
                  gh.style.cssText = 'left:' + l0 + 'px;top:' + t0 + 'px;width:' + lw + 'px;height:' + lh + 'px;';
-                 var cl = svg.cloneNode(true); cl.removeAttribute('id'); cl.querySelectorAll('[id]').forEach(function(e) { e.removeAttribute('id'); });
+                 var cl = kcMovingLegend(svg,texts,gh,veil); cl.removeAttribute('id'); cl.querySelectorAll('[id]').forEach(function(e) { e.removeAttribute('id'); });
                  cl.style.cssText = 'position:absolute;max-width:none;left:' + (offX - l0) + 'px;top:' + (offY - t0) + 'px;width:' + r.width + 'px;height:' + r.height + 'px;';
                  gh.appendChild(cl);
                  hint = document.createElement('div'); hint.className = 'kc-leg-hint'; hint.style.display = 'none';
@@ -11368,7 +11402,7 @@ ui <- fluidPage(lang = "en",
            if (kcPanelLegDrag()) return;                                  // v2.27.4: a figure of panels: one handle per panel legend
            var host = document.getElementById('od_plot_svg'); if (!host) return;
            var svg = host.querySelector('svg');
-           if (kcGhostSvg && kcGhostSvg !== svg) kcDropGhost();          // the redrawn figure is here: the dragged copy goes
+           if (kcGhostSvg && !kcGhostSvg.isConnected) kcDropGhost();          // the redrawn figure is here: the dragged copy goes
            host.querySelectorAll('.kc-leg-drag').forEach(function(e) { e.remove(); });
            var pos = kcVal('legend_position');
            if (!svg || pos === 'none' || pos === 'direct' || pos === 'matrix' || pos === 'floating') return;   // (floating: every name has its own handle, kcLabDrag)
@@ -11378,7 +11412,7 @@ ui <- fluidPage(lang = "en",
            var vb = vbb && vbb.width ? {x: vbb.x, y: vbb.y, width: vbb.width, height: vbb.height}
                                      : {x: 0, y: 0, width: parseFloat(svg.getAttribute('width')) || r.width, height: parseFloat(svg.getAttribute('height')) || r.height};
            var k = vb.width / r.width;                                    // user units (pt) per screen px
-           var P = kcPanelBox(svg, vb) || kcPanelRect(svg, vb), L = kcLegendBox(svg, texts, P);
+           var P = kcMeasuredBoxes(svg,vb,1)[0] || kcPanelBox(svg, vb) || kcPanelRect(svg, vb), L = kcLegendBox(svg, texts, P);
            if (!P || !L) return;
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
            function px(u) { return u / k; }
@@ -11406,7 +11440,7 @@ ui <- fluidPage(lang = "en",
                veil.style.cssText = 'left:' + l0 + 'px;top:' + t0 + 'px;width:' + lw + 'px;height:' + lh + 'px;';
                gh = document.createElement('div'); gh.className = 'kc-leg-ghost';
                gh.style.cssText = 'left:' + l0 + 'px;top:' + t0 + 'px;width:' + lw + 'px;height:' + lh + 'px;';
-               var cl = svg.cloneNode(true); cl.removeAttribute('id');
+               var cl = kcMovingLegend(svg,texts,gh,veil); cl.removeAttribute('id');
                cl.querySelectorAll('[id]').forEach(function(e) { e.removeAttribute('id'); });
                cl.style.cssText = 'position:absolute;max-width:none;left:' + (offX - l0) + 'px;top:' + (offY - t0) + 'px;width:' + r.width + 'px;height:' + r.height + 'px;';
                gh.appendChild(cl);
@@ -11567,7 +11601,12 @@ ui <- fluidPage(lang = "en",
              if (ev.name === 'od_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRender);
              if (ev.name === 'analysis_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRenderAfig);
            });
-           jQuery(document).on('shiny:idle', function() { kcMark(); kcMarkAfig(); });
+           function refreshLegendHandles() {
+             if (document.body.classList.contains('kc-nosel')) return;
+             kcAfterRender(); kcAfterRenderAfig();
+           }
+           jQuery(document).on('shiny:idle shown.bs.tab', function() { window.requestAnimationFrame(refreshLegendHandles); });
+           window.addEventListener('resize',function(){window.requestAnimationFrame(refreshLegendHandles);});
            jQuery(document).on('shiny:inputchanged', function(ev) { if (ev.name === 'canvas_edit' && !ev.value) kcClose(); });
          }
        })();
@@ -14687,7 +14726,7 @@ server <- function(input, output, session) {
   # id), shows it in a box to type over, and sends the name back (kc_dl_name); that name is used for that one download.
   # Each handler is recorded by its output id when its button is bound (Shiny passes the id to the render function).
   # v2.40.0: the background a figure is saved on: transparent when chosen (JPEG has no transparency: white)
-  legend_see_through <- function() identical(sel1("legend_background", "white"), "transparent") || identical(sel1("figure_background", "white"), "transparent")
+  legend_see_through <- function() identical(sel1("legend_background", "transparent"), "transparent") || identical(sel1("figure_background", "white"), "transparent")
   export_bg <- function(fmt = sel1("export_format", "svg")) if (identical(sel1("figure_background", "white"), "transparent") && !identical(fmt, "jpeg")) "transparent" else "white"
   dl_registry <- new.env(); dl_pending <- new.env()
   dl_ext <- function(f) { m <- regmatches(f, regexpr("(\\.tar)?\\.[A-Za-z0-9]{1,6}$", f)); if (length(m)) m else "" }
@@ -17311,6 +17350,7 @@ server <- function(input, output, session) {
       legend.text       = element_text(size = nin("legend_font_size", 14), face = leg_face),
       legend.title      = element_text(size = nin("legend_font_size", 14), face = leg_face),
       # v2.37.0: or see-through: white at 0 % opacity, so the box is still there (invisible) for the legend drag to find
+      legend.box.background = element_blank(),
       legend.background = element_rect(fill = if (legend_see_through()) "#FFFFFF00" else "white", color = leg_bord),   # v2.40.0: see-through with a see-through figure too
       legend.key        = element_rect(fill = NA),
       panel.border      = element_rect(color = "black", fill = NA, linewidth = axis_lw)
@@ -19369,14 +19409,25 @@ server <- function(input, output, session) {
   register_preview("od_plot", "od_plot_img", main_plot_obj)
   # v2.22: the same figure as the export SVG, inline (svg_inline_for_preview); the page script makes the legend
   # entries, axis titles and title clickable. Too big an SVG (many points) shows a note instead.
+  # Supply the same physical panel measurement as the actual preview, in SVG points.
+  drag_geometry <- function(sv,obj) {
+    mm <- attr(obj,"panel_mm")
+    if (is.null(sv)) return(NULL)
+    if (length(mm)==2 && all(is.finite(mm)))
+      sub("<svg ",sprintf('<svg data-kc-box="%.4f %.4f" ',mm[1]*72/25.4,mm[2]*72/25.4),sv,fixed=TRUE)
+    else if (square_boxes() && !isTRUE(input$custom_aspect_ratio))
+      sub("<svg ",'<svg data-kc-box="square" ',sv,fixed=TRUE)
+    else sv
+  }
   output$od_plot_svg <- renderUI({
     plot_inputs_debounced()
     need_a_sample()
     sz <- export_size_in(); z <- preview_zoom_value(sz[1], sz[2], main_core_size_in())
     W  <- round(sz[1] * 96 * z); H <- round(sz[2] * 96 * z)
     f  <- tempfile(fileext = ".svg"); on.exit(unlink(f), add = TRUE)
+    obj <- main_plot_obj()
     tryCatch(
-      ggsave(f, plot = main_plot_obj(), device = export_device("svg"),
+      ggsave(f, plot = obj, device = export_device("svg"),
              width = sz[1], height = sz[2], units = "in", bg = "white", limitsize = FALSE),
       error = function(e) {
         if (inherits(e, "shiny.silent.error")) stop(e)
@@ -19385,7 +19436,7 @@ server <- function(input, output, session) {
         ggsave(f, plot = plot_error_figure(msg), device = export_device("svg"),
                width = min(sz[1], 6), height = min(sz[2], 4), units = "in", bg = "white")
       })
-    sv <- svg_inline_for_preview(f, W, H)
+    sv <- drag_geometry(svg_inline_for_preview(f, W, H),obj)
     if (is.null(sv))
       p(class = "kc-qe-note", "Figure too large for on-canvas editing; untick 'Edit labels on the figure' to see the preview.")
     else {
@@ -19411,7 +19462,7 @@ server <- function(input, output, session) {
     leg_drawn <- !is.null(g) && any(grepl("^guide-box", g$layout$name) & vapply(g$grobs, function(x) !inherits(x, "zeroGrob"), NA)) && !identical(pos, "none")
     list(type = ty, title = lab_of("title"), xlab = lab_of("xlab-b"), ylab = lab_of("ylab-l"),
          ids = list(title = afig_id(ty, "title"), xlab = afig_id(ty, "xlab"), ylab = afig_id(ty, "ylab")),
-         legend = leg_drawn, faceted = inherits(p$facet, c("FacetWrap", "FacetGrid")))
+         legend = leg_drawn, flipped = inherits(p$coordinates,"CoordFlip"), faceted = inherits(p$facet, c("FacetWrap", "FacetGrid")))
   }
   output$analysis_plot_svg <- renderUI({
     req(rv$data); need_a_sample()
@@ -19426,7 +19477,7 @@ server <- function(input, output, session) {
         msg <- friendly_error_message(e)
         ggsave(f, plot = plot_error_figure(msg), device = export_device("svg"), width = min(sz[1], 6), height = min(sz[2], 4), units = "in", bg = "white")
       })
-    sv <- svg_inline_for_preview(f, W, H)
+    sv <- drag_geometry(svg_inline_for_preview(f, W, H),obj)
     if (is.null(sv)) return(p(class = "kc-qe-note", "Figure too large for on-canvas editing; untick 'Edit labels on the figure' to see the preview."))
     p0 <- tryCatch(generate_analysis_plot(ty), error = function(e) NULL)
     cd <- if (inherits(p0, "ggplot") && !is_placeholder_plot(p0)) tryCatch(afig_click_data(ty, p0), error = function(e) NULL) else NULL
@@ -19798,7 +19849,7 @@ server <- function(input, output, session) {
         ggplot2::scale_shape_manual(values = v(pch), name = NULL) + ggplot2::scale_fill_manual(values = v(fl), name = NULL)
     }
     fam <- sel1("font_family", "sans"); pt <- nin("legend_font_size", 7)
-    g <- g + ggplot2::theme_void() + ggplot2::theme(legend.position = "right", legend.text = ggplot2::element_text(family = fam, size = pt, colour = "black"),
+    g <- g + ggplot2::theme_void() + ggplot2::theme(legend.background=element_rect(fill=if (legend_see_through()) "#FFFFFF00" else "white",colour=NA),legend.position = "right", legend.text = ggplot2::element_text(family = fam, size = pt, colour = "black"),
                                                    legend.key.size = grid::unit(max(nin("legend_key_mm", 4), 3), "mm"), legend.key = ggplot2::element_blank())
     legend_key_grob(g)
   }
@@ -24317,6 +24368,10 @@ server <- function(input, output, session) {
   register_canvas <- function(kind) {
     force(kind)
     id <- function(s) paste0("canvas_",kind,"_",s)
+    if (kind %in% c("main","analysis")) observeEvent(input[[id("clearbg")]], {
+      updateSelectInput(session,"legend_background",selected="transparent")
+      showNotification("Transparent legend on all figures. Figure Layout lets you restore white.",type="message")
+    })
     editable <- function() !identical(input[[id("format")]],"plain_svg") && requireNamespace("xml2",quietly=TRUE)
     fmt <- function() {
       f <- input[[id("format")]]

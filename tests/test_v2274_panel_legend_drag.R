@@ -12,8 +12,8 @@ pass <- 0L; fail <- 0L
 check <- function(desc, cond) { if (isTRUE(cond)) { pass <<- pass + 1L; cat("PASS:", desc, "\n") } else { fail <<- fail + 1L; cat("FAIL:", desc, "\n") } }
 env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 check("APP_VERSION is 2.27.4 or later", package_version(env$APP_VERSION) >= "2.27.4")
-check("a panel's legend can be 'where dragged' or on the left; its place is two panel settings (appended)",
-      all(c("inside-custom", "left") %in% env$PANEL_CFG_LEGEND_CHOICES) && identical(tail(env$PANEL_CFG_FIELDS, 2), c("legend_x", "legend_y")))
+check("a panel's legend can be 'where dragged' or on the left; its coordinates and column count are saved",
+      all(c("inside-custom", "left") %in% env$PANEL_CFG_LEGEND_CHOICES) && identical(tail(env$PANEL_CFG_FIELDS, 3), c("legend_x", "legend_y", "legend_ncol")))
 rt <- htmltools::renderTags(env$ui); h <- paste(rt$head, rt$html)
 check("the page has the per-panel drag (one handle per panel legend) and sends kc_panel_legend_drop",
       grepl("function kcPanelLegDrag", h, fixed = TRUE) && grepl("kc_panel_legend_drop", h, fixed = TRUE) && grepl("if (kcPanelLegDrag()) return;", h, fixed = TRUE))

@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.43.1 — 2026-12-12
+
+- Default new legends to transparent, keep white available and honour saved choices. Added Transparent legend to Quick save on the main and analysis tabs. The command affects all figures in the session. The page background remains independent.
+- Carry the background setting through generated fallback keys and clear the outer legend box. Transparent drag previews use label copies and an outline so a white rectangle and nearby plotted data do not travel with the legend.
+- Supply measured plot dimensions to inline SVG previews. Use the axes for drop coordinates when identifiable, retain cell-based grouping of labels, exclude flipped axis labels and refresh drag handles on layout changes.
+- Added simulated pointer and SVG geometry tests. Updated old fixtures to request white explicitly and check the existing panel column-count field alongside drag coordinates.
+
 ## v2.43.0 — 2026-12-11
 
 - Added bottom-only and left-only axes alongside open L, boxed and frameless options. An analysis figure can inherit the global frame or override it.

@@ -13,7 +13,7 @@ pass <- 0L; fail <- 0L
 check <- function(desc, cond) { if (isTRUE(cond)) { pass <<- pass + 1L; cat("PASS:", desc, "\n") } else { fail <<- fail + 1L; cat("FAIL:", desc, "\n") } }
 env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 check("APP_VERSION is 2.37.0 or later", package_version(env$APP_VERSION) >= "2.37.0")
-check("defaults: a white legend, plain floating names", identical(env$APP_DEFAULTS$legend_background, "white") && identical(env$APP_DEFAULTS$float_with_key, FALSE))
+check("defaults: a transparent legend, plain floating names", identical(env$APP_DEFAULTS$legend_background, "transparent") && identical(env$APP_DEFAULTS$float_with_key, FALSE))
 
 entries <- function(p) Filter(Negate(is.null), lapply(p$layers, function(l) { g <- l$geom_params$npc_grob %||% l$aes_params$npc_grob %||% l$computed_geom_params$npc_grob
   if (is.null(g)) g <- tryCatch(l$params$npc_grob, error = function(e) NULL)
@@ -35,7 +35,7 @@ r <- new.env()
 suppressWarnings(testServer(app, {
   S <- session$setInputs
   ingest_data(env$make_demo_data("lysis"), "Demo"); do.call(S, env$APP_DEFAULTS)
-  v <- rv$od_vars; S(selected_samples = v, export_format = "svg", legend_position = "inside-top-left")
+  v <- rv$od_vars; S(selected_samples = v, export_format = "svg", legend_background="white", legend_position = "inside-top-left")
   r$bg_white <- ggplot2::calc_element("legend.background", ggplot2::theme_get() + generate_plot()$theme)$fill
   r$key_bg_white <- attr(main_legend_key(), "kc_bg")
   S(legend_background = "transparent")
@@ -67,7 +67,7 @@ suppressWarnings(testServer(app, {
 }))
 
 cat("\n--- a see-through legend ---\n")
-check("White (default): the legend is filled white", identical(r$bg_white, "white") && identical(r$key_bg_white, "white"))
+check("White (explicit): the legend is filled white", identical(r$bg_white, "white") && identical(r$key_bg_white, "white"))
 check("Transparent: no fill behind the legend", identical(r$bg_none, "#FFFFFF00") && identical(r$key_bg_none, "transparent"))
 check("the downloaded key has no white page behind it", length(r$key_svg) > 1 && !any(grepl("fill: *#FFFFFF;? *stroke: *none", r$key_svg[1:6], ignore.case = TRUE)))
 check("the figure exports, with the ordinary and the matrix legend", isTRUE(r$fig_ok) && isTRUE(r$mat_ok))
