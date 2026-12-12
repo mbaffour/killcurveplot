@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.43.2"
+APP_VERSION <- "2.44.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -10740,6 +10740,7 @@ canvas_tools <- function(kind) {
   div(style = "background:#f1f6f7;padding:9px 12px;margin:0 0 10px;border-radius:6px;",
       div(style = "display:flex;align-items:center;flex-wrap:wrap;gap:6px;",
           strong("Quick save"),
+          if (kind %in% c("main","analysis")) tags$button(type="button", class="btn btn-default", onclick=sprintf("kcEditText('%s')",kind), "Edit text"),
           if (kind %in% c("main","compose")) uiOutput(id("pick"), inline = TRUE),
           tags$select(id = id("format"), class = "form-control", style = "width:auto;", 'aria-label' = "Download format",
                       tags$option(value = "current", "Current format"),
@@ -11019,6 +11020,89 @@ ui <- fluidPage(lang = "en",
            kcClose();
          }
          function kcMk(tag, props) { var e = document.createElement(tag); for (var k in props) e[k] = props[k]; return e; }
+         function kcFormatRow(active) {
+           var bar = kcMk('div',{className:'kc-format'});
+           [['sub','x₂','Subscript'],['sup','x²','Superscript'],['italic','Italic','Italic'],['bold','Bold','Bold']].forEach(function(a) {
+             var b = kcMk('button',{type:'button',className:'btn btn-default btn-xs',textContent:a[1],title:a[2]});
+             b.setAttribute('aria-label',a[2]);
+             b.onmousedown = function(e){ e.preventDefault(); };
+             b.onclick = function(){ var f = active(); if (f) window.kcMarkup(f,a[0]); };
+             bar.appendChild(b);
+           });
+           return bar;
+         }
+         window.kcEditText = function(kind) {
+           kcClose();
+           var dlg = kcMk('dialog',{className:'kc-editor'}), rows = [], active, group;
+           var analysis = kind === 'analysis', type = kcVal('analysis_type');
+           dlg.setAttribute('aria-label','Edit figure text');
+           dlg.appendChild(kcMk('h3',{textContent:'Edit figure text'}));
+           dlg.appendChild(kcMk('p',{textContent:'Select characters to format them. Select again to toggle formatting.'}));
+           dlg.appendChild(kcFormatRow(function(){return active;}));
+           var list = dlg.appendChild(kcMk('div',{className:'kc-fields'}));
+           function add(section,id,name,hint) {
+             var src = document.getElementById(id); if (!src) return;
+             if (group !== section) {
+               group = section;
+               list.appendChild(kcMk('h4',{textContent:section}));
+             }
+             var row = list.appendChild(kcMk('div',{className:'kc-field'}));
+             var label = row.appendChild(kcMk('label',{textContent:name}));
+             var f = label.appendChild(kcMk('input',{type:'text',className:'form-control kc-editable-text',value:src.value,placeholder:hint || src.placeholder || ''}));
+             if (!active) active = f;
+             f.onfocus = function(){ active = f; };
+             var undo = row.appendChild(kcMk('button',{type:'button',className:'btn btn-link btn-sm',textContent:'Revert',disabled:true}));
+             var initial = src.value;
+             undo.onclick = function(){f.value = initial; undo.disabled = true; f.focus();};
+             f.oninput = function(){undo.disabled = f.value === initial;};
+             rows.push({id:id,field:f,initial:initial,source:src});
+           }
+           if (analysis) {
+             var prefix = 'afig_' + type + '__', data = kcAfigData();
+             var flip = data && data.type === type && data.flipped;
+             [['title','Title'],[flip?'ylab':'xlab','Horizontal axis'],[flip?'xlab':'ylab','Vertical axis'],['legend_title','Legend title']].forEach(function(a){
+               add('Analysis figure',prefix+a[0],a[1],kcAfigCur(prefix+a[0]));
+             });
+             add('Analysis figure','analysis_panel_label','Panel label');
+           } else {
+             [['plot_title','Title'],['plot_subtitle','Subtitle'],['x_axis_label','Horizontal axis'],['y_axis_label','Vertical axis'],['legend_title','Legend title'],['panel_label','Panel label']].forEach(function(a){
+               add('Main figure',a[0],a[1]);
+             });
+             document.querySelectorAll('.kc-panel-cfg').forEach(function(panel){
+               var section = 'Panel · ' + panel.querySelector('summary').textContent;
+               panel.querySelectorAll('input[type=text]').forEach(function(f){
+                 var name = f.id.endsWith('_legend_title') ? 'Legend title' : f.id.endsWith('_title') ? 'Title' :
+                            f.id.endsWith('_xlab') ? 'Horizontal axis' : f.id.endsWith('_ylab') ? 'Vertical axis' : '';
+                 if (name) add(section,f.id,name);
+               });
+             });
+           }
+           kcSamples().forEach(function(a){ add('Sample names · shared across figures','qe_name_'+a.id,a.sample || a.name,a.sample); });
+           var msg = dlg.appendChild(kcMk('div',{className:'text-danger'}));
+           msg.setAttribute('role','alert');
+           var actions = dlg.appendChild(kcMk('div',{className:'kc-actions'}));
+           var cancel = actions.appendChild(kcMk('button',{type:'button',className:'btn btn-default',textContent:'Cancel'}));
+           var apply = actions.appendChild(kcMk('button',{type:'button',className:'btn btn-primary',textContent:'Apply changes',disabled:!rows.length}));
+           cancel.onclick = function(){dlg.close();};
+           apply.onclick = function(){
+             var edits = rows.filter(function(r){return r.initial !== r.field.value;});
+             if ((analysis && type !== kcVal('analysis_type')) || edits.some(function(r){
+               return document.getElementById(r.id) !== r.source || r.source.value !== r.initial;
+             })) {
+               msg.textContent = 'The figure changed. Copy any drafts you need and reopen the editor.';
+               return;
+             }
+             edits.forEach(function(r){kcSetText(r.id,r.field.value);});
+             dlg.close();
+           };
+           dlg.onkeydown = function(e){
+             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {e.preventDefault(); apply.click();}
+           };
+           dlg.onclose = function(){dlg.remove();};
+           document.body.appendChild(dlg);
+           dlg.showModal();
+           if (active) active.focus();
+         };
          function kcOpen(t) {
            var kind = t.getAttribute('data-kc'), id = t.getAttribute('data-kc-id'), host = document.getElementById('main_panel');
            if (!host) return;
@@ -11037,7 +11121,9 @@ ui <- fluidPage(lang = "en",
            } else cur = kcVal(kind) || (kind.indexOf('afig_') === 0 ? kcAfigCur(kind) : '');
            txt.value = cur; txt.setAttribute('aria-label', 'New text');
            txt.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { kcApply(); } });
+           txt.classList.add('kc-editable-text');
            kcPop.appendChild(txt);
+           kcPop.appendChild(kcFormatRow(function(){return txt;}));
            var kpn = kind === 'sample' ? t.getAttribute('data-kc-panel') : null;   // v2.35.0: a name in one panel's legend
            if (kind === 'sample' && kpn && kcCur.sample && window.kcPsmpPopover) window.kcPsmpPopover(kcPop, kpn, kcCur.sample);
            else if (kind === 'sample') {
@@ -11890,6 +11976,7 @@ ui <- fluidPage(lang = "en",
          var IDS = ['plot_title', 'plot_subtitle', 'x_axis_label', 'y_axis_label', 'legend_title', 'threshold_label', 'report_title', 'matrix_legend_title'];
          var PRE = ['qe_name_', 'marker_text_', 'legrow_', 'legcol_', 'facet_of_', 'group_'];
          function ok(el) {
+           if (el && el.classList && el.classList.contains('kc-editable-text')) return true;
            if (!el || !el.id) return false;
            var tag = (el.tagName || '').toLowerCase();
            if (!(tag === 'textarea' || (tag === 'input' && el.type === 'text'))) return false;
@@ -11927,9 +12014,9 @@ ui <- fluidPage(lang = "en",
            if (el) wrap(el, b.getAttribute('data-mode'));
          });
          document.addEventListener('keydown', function(ev) {
-           if (!ev.ctrlKey || ev.altKey || ev.metaKey || !ok(document.activeElement)) return;
+           if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || !ok(document.activeElement)) return;
            var k = ev.key, mode = null;
-           if (k === '=' || k === '+') mode = (ev.shiftKey || k === '+') ? 'sup' : 'sub';
+           if (!ev.metaKey && (k === '=' || k === '+')) mode = (ev.shiftKey || k === '+') ? 'sup' : 'sub';
            else if ((k === 'i' || k === 'I') && !ev.shiftKey) mode = 'italic';
            else if ((k === 'b' || k === 'B') && !ev.shiftKey) mode = 'bold';
            if (mode) { ev.preventDefault(); wrap(document.activeElement, mode); }
@@ -12049,6 +12136,17 @@ ui <- fluidPage(lang = "en",
       .kc-leg-hint { position:absolute; z-index:42; pointer-events:none; white-space:nowrap; font-size:11px; padding:2px 6px; border-radius:3px; background:#333; color:#fff; }
       .kc-canvas-svg text.kc-ed { cursor:pointer; }
       .kc-canvas-svg text.kc-ed:hover { fill:#0069d9; text-decoration:underline; }
+      .kc-editor { width:min(580px,95vw); max-height:88vh; padding:18px; border:0; border-radius:12px; color:#223347; }
+      .kc-editor[open] { display:flex; flex-direction:column; }
+      .kc-editor::backdrop { background:rgba(16,32,48,.4); }
+      .kc-editor h3 { margin:0 0 6px; }
+      .kc-editor h4 { font-size:15px; font-weight:600; margin:16px 0 8px; }
+      .kc-fields { overflow:auto; padding:0 6px 8px 2px; border-block:1px solid #dde3ea; }
+      .kc-field,.kc-format,.kc-actions { display:flex; align-items:center; gap:6px; }
+      .kc-field label { flex:1; min-width:0; overflow-wrap:anywhere; font-size:13px; }
+      .kc-field input { font-size:15px; font-weight:400; }
+      .kc-format { margin:5px 0 10px; }
+      .kc-actions { justify-content:flex-end; margin-top:12px; }
       #kc_canvas_pop { position:absolute; z-index:50; display:none; min-width:220px; background:#fff; border:1px solid #ccc;
                        border-radius:4px; padding:8px; box-shadow:0 2px 8px rgba(0,0,0,.25); font-size:.85em; }
       #kc_canvas_pop > * { display:block; margin-bottom:6px; }
@@ -19486,7 +19584,8 @@ server <- function(input, output, session) {
     pos <- as.character(tryCatch(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme), error = function(e) "right"))[1]
     leg_drawn <- !is.null(g) && any(grepl("^guide-box", g$layout$name) & vapply(g$grobs, function(x) !inherits(x, "zeroGrob"), NA)) && !identical(pos, "none")
     list(type = ty, title = lab_of("title"), xlab = lab_of("xlab-b"), ylab = lab_of("ylab-l"),
-         ids = list(title = afig_id(ty, "title"), xlab = afig_id(ty, "xlab"), ylab = afig_id(ty, "ylab")),
+         ids = list(title = afig_id(ty, "title"), xlab = afig_id(ty, if (inherits(p$coordinates,"CoordFlip")) "ylab" else "xlab"),
+                    ylab = afig_id(ty, if (inherits(p$coordinates,"CoordFlip")) "xlab" else "ylab")),
          legend = leg_drawn, flipped = inherits(p$coordinates,"CoordFlip"), faceted = inherits(p$facet, c("FacetWrap", "FacetGrid")))
   }
   output$analysis_plot_svg <- renderUI({

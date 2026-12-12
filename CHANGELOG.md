@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.44.0 — 2026-12-12
+
+- Added Edit text beside Quick save for main and analysis figures, including blank labels, panel overrides and shared sample display names.
+- Added per-field Revert, Cancel, Apply changes and Cmd/Ctrl+Enter. Changed fields are checked for conflicting updates before saving.
+- Added selection formatting buttons to the dialog and on-figure editor. Cmd+B and Cmd+I now work alongside Ctrl+B and Ctrl+I.
+- Corrected horizontal and vertical title editing on flipped analysis plots.
+- Added a DOM regression test for editing, formatting, cancellation, stale drafts and both axis orientations.
+
 ## v2.43.2 — 2026-12-12
 
 - Keep the label editor attached to its original canvas, panel and axis or key entry after a redraw. Identify the enclosing cell of each measured plot separately when legend widths differ. Use measured axes for floating labels where available.
