@@ -70,7 +70,7 @@ check("the jump menu is a native select (keyboard friendly) with a Collapse all 
 check("accordion script: closes the other sections when one opens (toggle event, native keyboard behaviour kept)",
       grepl("addEventListener('toggle'", ui_html, fixed = TRUE) && grepl("closeOthers(d)", ui_html, fixed = TRUE) &&
       grepl("scrollIntoView({block: 'start'})", ui_html, fixed = TRUE) &&
-      !grepl("preventDefault", sub("(?s).*?(function sections\\(\\).*?closeOthers\\(d\\).*?\\}\\)\\(\\);).*", "\\1", ui_html, perl = TRUE), fixed = TRUE))   # v2.22: the markup buttons' script (a separate block) uses preventDefault on purpose
+      !grepl("preventDefault", sub("(?s).*?(document.addEventListener\\('toggle'.*?\\}, true\\);).*", "\\1", ui_html, perl = TRUE), fixed = TRUE))   # the accordion's own handler   # v2.22: the markup buttons' script (a separate block) uses preventDefault on purpose
 check("no section is open at the start", !grepl("<details class=\"kc-section\"[^>]* open", ui_html))
 check("the three moved widgets are static inputs in the Lysis curve tab, after the figure",
       all(vapply(c("x_axis_label", "y_axis_label", "legend_position", "quick_edit_open", "quick_edit_rows"),

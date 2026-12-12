@@ -21207,14 +21207,14 @@ server <- function(input, output, session) {
         fig_notes <- c(fig_notes, paste0("AUC ", if (is.null(st_auc)) "over the whole curve, no baseline" else auc_settings_text(st_auc), " (Statistics > Area under the curve)."),
                        auc_span_warning(st_auc, labs_v), auc_extend_text(st_auc, labs_v))
         fig_notes <- fig_notes[!is.na(fig_notes)]
-        # v2.44.1: stars are hidden only when a time window the user set runs past some replicate's readings; with the whole
-        # run (no window set) one replicate that stops early is noted, but the comparison stays as Statistics shows it
+        # v2.44.1: the stars stay hidden whenever a replicate's window is clipped (v2.42), but the note says why: a window the
+        # user set that runs past the readings, or (with the whole run) replicates that stop before the end
         n_clip <- sum(grepl("clipped",rep_df$note[is.finite(rep_df$auc)]))
         win_set <- any(is.finite(suppressWarnings(as.numeric(c(input$auc_from, input$auc_to)))))
-        clipped <- n_clip > 0L && win_set
+        clipped <- n_clip > 0L
         fig_notes <- c(fig_notes,"Each point is one replicate. Trapezoidal integration counts only area above the baseline.",
-                       if (clipped) "Some intervals were clipped to observed readings. Check the common time window before comparing areas. AUC stars are hidden."
-                       else if (n_clip > 0L) sprintf("%d replicate%s stop%s before the end of the run: %s area covers only its own readings.", n_clip, if (n_clip == 1L) "" else "s", if (n_clip == 1L) "s" else "", if (n_clip == 1L) "its" else "each one's"),
+                       if (clipped && win_set) "Some intervals were clipped to observed readings. Check the common time window before comparing areas. AUC stars are hidden."
+                       else if (clipped) sprintf("%d replicate%s stop%s before the end of the run, so %s area covers a shorter time. AUC stars are hidden.", n_clip, if (n_clip == 1L) "" else "s", if (n_clip == 1L) "s" else "", if (n_clip == 1L) "its" else "their"),
                        if (any(!is.finite(rep_df$auc))) sprintf("%d replicate areas unavailable.",sum(!is.finite(rep_df$auc))))
         # A discrete axis has n + 0.2 slots. Bound the physical spread of marks
         # on sparse pages while retaining spacing in dense panels and custom widths.

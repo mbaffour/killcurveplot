@@ -127,7 +127,10 @@ testServer(app, {
   svg_main_before <- tempfile(fileext = ".svg")
   ggsave(svg_main_before, plot = main_plot_obj(), device = env$export_device("svg"), width = 3.5, height = 2.56, units = "in", bg = "white")
 
+  session$setInputs(legend_background = "white")   # v2.43.1: transparent is the default; this checks the white key
   key <- env$legend_key_grob(generate_plot())
+  key_tr <- local({ session$setInputs(legend_background = "transparent"); env$legend_key_grob(generate_plot()) })   # back to the default the figure was drawn with
+  session$setInputs(legend_background = env$APP_DEFAULTS$legend_background)
   labs_k <- env$legend_key_labels(key)
   check("main key: one entry per selected sample, in legend order",
         identical(labs_k[labs_k %in% unname(aes_v$leg_labels)], unname(aes_v$leg_labels[samples])) && length(samples) == 3)
@@ -136,7 +139,9 @@ testServer(app, {
   check("main key SVG: every sample colour (hex, any case) is in the file", all(toupper(aes_v$colors[samples]) %in% hexes_in(sv)))
   check("main key SVG: it is cut to the key (width / height of the key, a white background), not the figure",
         grepl(sprintf("width='%.2fpt'", attr(key, "width_in") * 72), sv, fixed = TRUE) &&
-          (grepl("fill: #FFFFFF", sv, fixed = TRUE) || identical(env$APP_DEFAULTS$legend_background, "transparent")))   # v2.43.1: transparent by default
+grepl("fill: #FFFFFF", sv, fixed = TRUE))
+  ft <- tempfile(fileext = ".svg"); env$write_legend_key(key_tr, ft, "svg"); svt <- read_all(ft)
+  check("main key SVG with a transparent legend (the v2.43.1 default): no white background", !grepl("fill: #FFFFFF", svt, fixed = TRUE))
   check("main key SVG: a marker, a line and no leftover axis text", grepl("<line ", sv, fixed = TRUE) && !grepl(">Time<", sv, fixed = TRUE))
 
   cat("\n--- the figure itself is untouched ---\n")

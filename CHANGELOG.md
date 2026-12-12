@@ -8,8 +8,8 @@
   picks changed) saves the whole figure instead of refusing every Quick save.
 - **Fit-mode cells**: the outside key leaves a cell only when taking it away frees the side that is short of room (a key
   on the right stayed off stacked cells that were only short of height). A narrow cell keeps its minor ticks.
-- **AUC**: one replicate that stops before the end of the run is noted and no longer hides every star; the stars are
-  hidden only when a time window you set runs past some replicate's readings.
+- **AUC**: when a replicate stops before the end of the run (no time window set), the note says so instead of telling
+  you to check a common time window you never set; the stars stay hidden for any clipped window, as v2.42 decided.
 - **Legend text starter**: leaves out where a setting is in the app ("(Statistics > Area under the curve)") and
   sentences telling you what to do in the app. A sample that never crosses the threshold no longer makes the caption
   say "n = 0–3 replicates".
@@ -25,8 +25,15 @@
 - The comparison guide names the test the metric brackets use (Welch for "Welch + Wilcoxon side by side"); the size
   readout counts "sample-time points with n < 2"; the fit-mode main figure falls back to the plain figure if its panel
   grid fails.
-- Tests: `tests/test_v2441_polish.R` (19 checks); the AUC and phenotype heatmap reference sizes in
-  `tests/test_v222_hardening.R` follow the v2.42 page lock and square box.
+- Tests: `tests/test_v2441_polish.R`; reference checks follow the intended v2.42/v2.43 defaults: the AUC page lock and
+  the square phenotype heatmap (`test_v222_hardening.R`, `test_v2293_panel_alignment.R`), square boxes on a shared grid
+  (`test_v222_styling.R` and `test_v218_features.R` measure their 60 x 60 area with them off), white and transparent keys
+  each checked (`test_v223_legend_key.R`), a named journal size only for the selected journal (`test_v211_analysis.R`),
+  the phenotype heatmap's row height with square boxes off (`test_v219_integration.R`), the per-time note's
+  tested/skipped/significant count (`test_v222_integration.R`), notes shown exactly when a figure has them
+  (`test_v221_figures.R`), the drag copy kept while its figure is on the page (`test_v224_canvas_ux.R`). Checks that went
+  stale with v2.40.0 now follow it: the settings appended to APP_DEFAULTS (`test_v228`, `test_v2283`, `test_v231`), the
+  dashed key of 9 to 30 mm (`test_v224`), the accordion check reads only its own handler (`test_v221_ui.R`).
 
 ## v2.44.0 — 2026-12-12
 

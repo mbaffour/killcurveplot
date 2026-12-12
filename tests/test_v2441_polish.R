@@ -1,7 +1,7 @@
 # ============================================================================
 # v2.44.1: review fixes on top of v2.41-v2.44. A fit-mode cell keeps its outside key unless taking it away frees the
 # side that is short of room, and a narrow cell keeps its minor ticks; one replicate that stops early no longer hides
-# every AUC star (only a time window the user set does); the legend text starter leaves out where things are in the
+# AUC note that says "check the common time window" when none was set; the legend text starter leaves out where things are in the
 # app; presets that fill a page (Legacy, N4 paper look, Slide, PDF vector) keep filling it; the page scripts send the
 # Edit text dialog the analysis figure's flip and read the figure background's radio buttons.
 # Demo data only.  Run from the repository root:  Rscript tests/test_v2441_polish.R
@@ -71,9 +71,10 @@ check("a cell short of width with the key on the right loses the key", isTRUE(r$
 check("... and keeps its minor-tick axis", !("prism_minor" %in% r$orig_guide) || "prism_minor" %in% r$narrow_guide)
 
 cat("\n--- AUC stars ---\n")
-check("one replicate that stops early is noted", grepl("stops before the end of the run", r$note_whole))
-check("... without hiding the stars or the clipped caption", !grepl("AUC stars are hidden", r$note_whole) && !nzchar(r$cap_whole))
-check("a window the user set that runs past the readings still hides the stars", grepl("AUC stars are hidden", r$note_win) && nzchar(r$cap_win))
+check("one replicate that stops early: the note says so (not 'check the common time window', which was never set)",
+      grepl("stops before the end of the run", r$note_whole) && !grepl("common time window", r$note_whole))
+check("... and the stars stay hidden, as v2.42 decided for clipped windows", grepl("AUC stars are hidden", r$note_whole) && nzchar(r$cap_whole))
+check("a window the user set that runs past the readings: the common-window advice and hidden stars", grepl("common time window", r$note_win) && grepl("AUC stars are hidden", r$note_win) && nzchar(r$cap_win))
 check("the legend text starter does not say where things are in the app", !grepl(">", r$text_whole, fixed = TRUE) && !grepl("Statistics >", r$text_whole, fixed = TRUE))
 check("... and still says what the figure shows", grepl("Trapezoidal", r$text_whole) && grepl("replicate", r$text_whole))
 
