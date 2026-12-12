@@ -327,7 +327,10 @@ testServer(app, {
   session$setInputs(analysis_type = "lysed_fraction")
   check("the note output renders HTML for a figure with notes", grepl("lysed", as.character(output$analysis_figure_note$html)))
   session$setInputs(analysis_type = "growth_rate")
-  check("figures without notes render no note", is.null(output$analysis_figure_note$html) || !nzchar(as.character(output$analysis_figure_note$html)))
+  # v2.41: the growth-rate figure now has notes too: the note output shows exactly when the figure has notes
+  has_nt <- length(attr(generate_analysis_plot("growth_rate"), "figure_note")) > 0L
+  shown <- !(is.null(output$analysis_figure_note$html) || !nzchar(as.character(output$analysis_figure_note$html)))
+  check("the note output shows a note exactly when the figure has one", identical(has_nt, shown))
 })
 
 cat("\n============ SUMMARY:", pass, "passed /", fail, "failed ============\n")

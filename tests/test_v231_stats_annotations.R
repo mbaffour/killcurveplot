@@ -22,7 +22,8 @@ env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 cat("\n--- defaults ---\n")
 check("APP_VERSION is 2.31.0 or later", package_version(env$APP_VERSION) >= "2.31.0")
 check("the new settings are the last entries of APP_DEFAULTS, in order, with their defaults",
-      identical(tail(names(env$APP_DEFAULTS), 4), c("lysis_min_drop_pct", "tcmp_censor", "auc_extend_last", "event_marks")) &&
+      { nm <- names(env$APP_DEFAULTS); i <- match("lysis_min_drop_pct", nm); identical(nm[i + 0:3], c("lysis_min_drop_pct", "tcmp_censor", "auc_extend_last", "event_marks")) &&
+        all(nm[-seq_len(i + 3)] %in% c("legend_background", "float_with_key", "legend_ncol", "figure_background")) } &&
         identical(env$APP_DEFAULTS$lysis_min_drop_pct, 20) && identical(env$APP_DEFAULTS$tcmp_censor, "logrank") &&
         identical(env$APP_DEFAULTS$auc_extend_last, FALSE) && identical(env$APP_DEFAULTS$event_marks, character(0)))
 

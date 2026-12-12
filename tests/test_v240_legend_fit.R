@@ -95,7 +95,7 @@ suppressWarnings(testServer(app, {
   S(export_format = "png", facet_by_group = TRUE); f <- output$downloadPlot; r$panels_alpha <- has_alpha(f)
   f <- output$downloadPanelOne; r$one_alpha <- has_alpha(f)
   # a transparent figure makes the legend see-through too (and its key file)
-  S(export_format = "svg", facet_by_group = FALSE, legend_position = "right", figure_background = "white"); r$leg_fill_white <- ggplot2::calc_element("legend.background", ggplot2::theme_get() + generate_plot()$theme)$fill
+  S(export_format = "svg", facet_by_group = FALSE, legend_position = "right", legend_background="white", figure_background = "white"); r$leg_fill_white <- ggplot2::calc_element("legend.background", ggplot2::theme_get() + generate_plot()$theme)$fill
   S(figure_background = "transparent"); r$leg_fill_clear <- ggplot2::calc_element("legend.background", ggplot2::theme_get() + generate_plot()$theme)$fill
   r$key_bg <- attr(env$legend_key_grob(generate_plot()), "kc_bg")
   S(figure_background = "white")

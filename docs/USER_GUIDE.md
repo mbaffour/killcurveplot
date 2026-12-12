@@ -49,6 +49,16 @@ The layout is detected automatically. Check the data summary box after every loa
 
 **All the labels in one place.** Sample names, axis titles and units, the legend, end-of-line labels, panel letters, marker and threshold labels, significance marks and the legend text are walked through, with a demo-data tutorial and a checklist, in [How to label a figure](LABELLING_HOWTO.md).
 
+**Quick save, the figure kit and Edit text** (v2.41-v2.44). The bar above each figure saves the image, its legend key
+and its legend text in one click (also as one **Figure kit** ZIP, or **Every panel** as numbered folders), copies them
+to the clipboard, and offers **SVG · Inkscape**, an SVG whose text keeps its point size when edited in Inkscape. On a
+figure split into panels, choose the panel first: the key and text are then that panel's. **Edit text** gathers every
+title, axis title, legend title, panel text and sample name in one dialog. See [Copy, save and edit figures](CANVAS_EXPORT.md).
+
+**Square plotting boxes** (Axis Settings) keep every plotting box square in both size modes, so a main panel, an AUC
+figure and a heatmap line up. The Legacy look, the N4 paper look, the Presentation slide and the PDF vector looks fill
+their page instead, and a fit-mode file saved before v2.42 opens as it was drawn.
+
 **Finishing in Inkscape**
 
 1. Apply the preset, check the size bar and preview, then download the figure as SVG.

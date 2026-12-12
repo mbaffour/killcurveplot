@@ -1,5 +1,122 @@
 # Changelog
 
+## v2.44.1 — 2026-12-12
+
+**Review fixes for v2.41–v2.44.**
+- **Quick save**: the legend key (Legend key, Copy key, Figure kit, saved snapshots) is laid out as the legend on the
+  figure, as the sidebar key is (a wrapped top/bottom legend was one long row). A panel that is no longer there (the
+  picks changed) saves the whole figure instead of refusing every Quick save.
+- **Fit-mode cells**: the outside key leaves a cell only when taking it away frees the side that is short of room (a key
+  on the right stayed off stacked cells that were only short of height). A narrow cell keeps its minor ticks.
+- **AUC**: when a replicate stops before the end of the run (no time window set), the note says so instead of telling
+  you to check a common time window you never set; the stars stay hidden for any clipped window, as v2.42 decided.
+- **Legend text starter**: leaves out where a setting is in the app ("(Statistics > Area under the curve)") and
+  sentences telling you what to do in the app. A sample that never crosses the threshold no longer makes the caption
+  say "n = 0–3 replicates".
+- **Older files and presets keep their look**: a settings file or project saved before v2.37 opens with a white legend,
+  one saved before v2.42 keeps its AUC layout (labels below, page not locked), and a fit-mode file from before v2.42
+  keeps filling its page (square boxes off). The Legacy look, the N4 paper look, the Presentation slide and the PDF
+  vector looks fill their page. New sessions keep square boxes and the transparent legend.
+- **Edit text**: on a flipped analysis figure (the AUC with names on the left) the axis fields write the right title
+  even with "Edit labels on the figure" off. The curve-fit download's file name gives the size it is saved at.
+- **On the figure**: a long legend name in a panel's own legend belongs to the panel it starts in (it was given to the
+  next panel); the drag handles are not redrawn while a dropped legend waits for its redraw; the drag preview reads the
+  figure background's radio buttons (a transparent figure showed white behind a dragged legend).
+- The comparison guide names the test the metric brackets use (Welch for "Welch + Wilcoxon side by side"); the size
+  readout counts "sample-time points with n < 2"; the fit-mode main figure falls back to the plain figure if its panel
+  grid fails.
+- Tests: `tests/test_v2441_polish.R`; reference checks follow the intended v2.42/v2.43 defaults: the AUC page lock and
+  the square phenotype heatmap (`test_v222_hardening.R`, `test_v2293_panel_alignment.R`), square boxes on a shared grid
+  (`test_v222_styling.R` and `test_v218_features.R` measure their 60 x 60 area with them off), white and transparent keys
+  each checked (`test_v223_legend_key.R`), a named journal size only for the selected journal (`test_v211_analysis.R`),
+  the phenotype heatmap's row height with square boxes off (`test_v219_integration.R`), the per-time note's
+  tested/skipped/significant count (`test_v222_integration.R`), notes shown exactly when a figure has them
+  (`test_v221_figures.R`), the drag copy kept while its figure is on the page (`test_v224_canvas_ux.R`). Checks that went
+  stale with v2.40.0 now follow it: the settings appended to APP_DEFAULTS (`test_v228`, `test_v2283`, `test_v231`), the
+  dashed key of 9 to 30 mm (`test_v224`), the accordion check reads only its own handler (`test_v221_ui.R`).
+
+## v2.44.0 — 2026-12-12
+
+- Added Edit text beside Quick save for main and analysis figures, including blank labels, panel overrides and shared sample display names.
+- Added per-field Revert, Cancel, Apply changes and Cmd/Ctrl+Enter. Changed fields are checked for conflicting updates before saving.
+- Added selection formatting buttons to the dialog and on-figure editor. Cmd+B and Cmd+I now work alongside Ctrl+B and Ctrl+I.
+- Corrected horizontal and vertical title editing on flipped analysis plots.
+- Added a DOM regression test for editing, formatting, cancellation, stale drafts and both axis orientations.
+
+## v2.43.2 — 2026-12-12
+
+- Keep the label editor attached to its original canvas, panel and axis or key entry after a redraw. Identify the enclosing cell of each measured plot separately when legend widths differ. Use measured axes for floating labels where available.
+- Ignore delayed analysis legend drops for a different figure type. Discard malformed panel coordinates and invalid sides instead of moving the legend to a default position.
+- Hide analysis copy and download actions for unavailable figures. Refuse placeholder exports in the analysis download handlers and standalone Statistics AUC download.
+- Use per-figure export dimensions in analysis filenames when fit mode overrides the global page size. Clarify the difference between plot size and page size in the analysis controls.
+- Added simulated editor and unequal-panel pointer checks plus regression checks for stale drops, file dimensions and placeholder refusal. No changes to statistical calculations.
+
+## v2.43.1 — 2026-12-12
+
+- Default new legends to transparent, keep white available and honour saved choices. Added Transparent legend to Quick save on the main and analysis tabs. The command affects all figures in the session. The page background remains independent.
+- Carry the background setting through generated fallback keys and clear the outer legend box. Transparent drag previews use label copies and an outline so a white rectangle and nearby plotted data do not travel with the legend.
+- Supply measured plot dimensions to inline SVG previews. Use the axes for drop coordinates when identifiable, retain cell-based grouping of labels, exclude flipped axis labels and refresh drag handles on layout changes.
+- Added simulated pointer and SVG geometry tests. Updated old fixtures to request white explicitly and check the existing panel column-count field alongside drag coordinates.
+
+## v2.43.0 — 2026-12-11
+
+- Added bottom-only and left-only axes alongside open L, boxed and frameless options. An analysis figure can inherit the global frame or override it.
+- Added independent analysis settings for major grid direction, tick direction and visibility, tick length, axis and curve weights, and text sizes for ticks, titles, axes and legends. These use the existing per-type save, load and reset controls.
+- Added Match main plot box in fixed mode. It copies the current measured dimensions of one main panel. Explicit sizes override the AUC page lock. Quick save reports the measured plot size and the outer dimensions against the journal target.
+- Added regression checks for five frame choices, grid and tick controls, and per-type isolation.
+
+## v2.42.1 — 2026-12-11
+
+- Make the square plotting box control visible in both size modes. Apply it to analysis figures, heatmaps, diagnostics and main panels. Shared fixed grids use the smaller available dimension. Custom aspect ratios in fit mode and explicit analysis heights remain available.
+- Keep the locked AUC plotting square within the selected page, reserving space for labels and a warning. Report pages too small to accommodate it. Check measured sides across sample counts and shared grids.
+- Separate AUC replicate circles with deterministic offsets, keep them transparent, preserve top-to-bottom legend order, allow extra label clearance and put a clipped-window notice directly on affected plots.
+
+## v2.42.0 — 2026-12-11
+
+### Layout and project opening
+
+- Measure outside legend space in fit-mode main and Compose grids and single-panel exports. When less than 24 × 18 mm would remain for plotting, move the key to a separate export, notify the user and thin overlapping time ticks in narrow main panels. Continuous heatmaps and matrix legends keep their scales. Cache the main grid, flag separate keys on its toolbar and label stacked panel keys.
+- Restore journal selectors, size mode and units through their own control bindings. Count project style matches against the incoming file. Only show a named size match for the selected journal.
+- Keep standalone AUC pages at journal width and height in fixed mode unless an AUC panel override or the unlock control is used. Fit mode retains export dimensions. Compose retains its own sizing.
+
+### Analysis and legends
+
+- Start new AUC figures with individual observations, mean marks and the configured interval. Retain saved bars. Offer automatic, left and lower labels. Scale the default dot-summary marks and jitter for sparse groups and adapt star placement for horizontal plots.
+- Explain positive-area integration and omitted values. Flag clipped windows and suppress AUC figure stars for them. Clarify the distinction between shared sample windows and individual replicate coverage. Numeric calculations, tables and existing test selection remain unchanged.
+- Check key availability on the Analysis tab, hide unsupported quick actions, reuse the active plot, describe direct labels, and include figure notes and plot-specific descriptions. Explain phenotype heatmap colour scaling separately from raw values.
+- Drop the unused dose-response line scale and use explicit segments for standalone line keys.
+- Add a cited guide and synthetic SVG, caption, hidden-key, unavailable-state, AUC and panel regression checks. Exercise legacy bar dimensions explicitly and batch the project test’s simulated browser restore messages.
+
+## v2.41.0 — 2026-12-11
+
+### Canvas and exports
+
+- Added [Quick save and editing instructions](docs/CANVAS_EXPORT.md) and a README shortcut. Bumped APP_VERSION to 2.41.0.
+- Added toolbars to the main curve, analysis, composition, comparison, fit, Q-Q, area summary and residual views. Existing download controls remain available.
+- Added individual image, visual key and UTF-8 legend text downloads. PNG, TIFF with LZW, JPEG, PDF and SVG use the existing export devices, resolution limits and background rules. The quick format selector can override the sidebar. Quick downloads bypass the original name dialog.
+- Added separate clipboard buttons for the exported PNG, PNG key and description. Clipboard writes require browser support. Existing figure-copy shortcuts respect a selected main or composed panel. The browser context menu still copies the visible preview.
+- Added a whole-figure or panel selector on split main figures and compositions. Panel exports use standalone rendering, local styles, sample names and available uncertainty information. A panel without a standalone key does not borrow the full figure's key.
+- Added Figure kit ZIP and Every panel ZIP. Panel folders are numbered to avoid duplicate names. The archive uses the zip package when available and the system ZIP fallback otherwise. Unavailable figures are refused and skipped composition entries are reported.
+- Added a session-only shelf shared between views. Frozen ZIPs, thumbnails and descriptions stay independent of subsequent plot changes. Remove deletes the selected snapshot. Session end clears temporary files. Shelf state, helper actions and comparison guidance are excluded from project and settings serialization.
+- Added a measured size readout, print and slide checks, and main-figure warnings for width and low observation counts. Fit journal target sets the outer page dimensions. Corrected the preset target and font message.
+- Added a 16∶9 slide preset alongside 4∶3, clearing single-figure letters in both, with an action to restore the pre-slide controls. Added shortcuts for persistent sample identities across panels and matching global legend, strip and axis-title sizes to tick text.
+
+### Editable SVG
+
+- Added an Inkscape option to quick SVG exports, including keys and panel archives, when xml2 is installed. Standard SVG remains selectable. The launcher checks for xml2 and zip on startup. The original files from sidebar downloads are unchanged.
+- Kept physical page dimensions and converted the drawing to 96 CSS units per inch. Rebased text positions and rotations, expressed font sizes in points, removed forced text lengths and scaled geometry separately. Prefixed generated clip identifiers to reduce collisions in assembled documents. Font installation, separate math text objects and nonuniform resizing in the editor remain user-controlled.
+- Measured heatmap colour keys using a font-aware SVG device. Skipped unused scales when reading legend entries and limited summary scales to matching names. Removed unused scales from the metric scatter and selected-time views. Inch-based slide pages show their dimensions without a journal width warning.
+
+### Statistics and visual correctness
+
+- Added a question and study-design guide with navigation to the relevant section or figure. The guide explains pairing, technical replication, repeated observations, reference selection and the difference between post-hoc tables and annotation settings. No automatic test selection or new paired test.
+- Added per-time tested, skipped and significant counts, row-level reasons, and adjustment scope. Zero usable tests now has its own message. Highlighted plain model fallback and clarified the interaction. Corrected small-group and missing-reference guidance, the assumption-check wording and statistics archive label.
+- Split ribbons at observed rows with undefined uncertainty and removed singleton empirical bands. Captions distinguish shaded bands from bars. Kept mean points visible. A time absent from the input entirely is not automatically detected.
+- Applied the selected asymmetric limits to fit and per-time overlays, area, threshold, selected-time, dose summary and metric scatter views. These log-axis overlays omit invalid whiskers with a note instead of raising valid positive bounds. The existing main-axis floor option remains separate.
+- Clarified fixed SD bands on the rate-of-change view. The specific-rate view reports an unsupported range or IQR and omits that band instead of substituting SD.
+- Based summary captions on contributing counts and actual bootstrap coverage. Disclosed partial or missing bootstrap results. Added heatmap scale and observation counts, diagnostic descriptions, and relevant figure notes to quick captions.
+- Added synthetic regression coverage in tests/test_v241_canvas.R for rendering, ZIPs, panel isolation, shelf lifetime, interval endpoints, statistical guidance, clipboard sources and native SVG coordinates.
+
 ## v2.40.0 — 2026-12-11
 
 **A legend that fits: columns by dragging, inside without covering the curves; names before saving; a transparent figure.**

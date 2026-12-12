@@ -791,7 +791,7 @@ testServer(app, {
         !grepl("not journal-standard", bar, fixed = TRUE))
   session$setInputs(export_width = 100)
   check("a width that is no journal column reads 'custom size'", grepl("custom size", output$figure_standard_bar$html, fixed = TRUE))
-  session$setInputs(export_width = 183, export_height = 120)
+  session$setInputs(export_width = 183, export_height = 120, journal_family = "nature")   # v2.42: a named size only for the selected journal
   check("183 mm is recognised as the Nature double column", grepl("Nature double column", output$figure_standard_bar$html, fixed = TRUE))
   session$setInputs(export_width = 89, export_height = 65, journal_family = "nature")   # (v2.33.0: ASM is the default; these sizes are Nature's)
   session$setInputs(main_tabs = "Compose figure")

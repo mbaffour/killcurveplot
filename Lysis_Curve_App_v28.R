@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.40.0"
+APP_VERSION <- "2.44.1"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3506,8 +3506,18 @@ fixed_panel_grob <- function(p, panel_w_mm, panel_h_mm, wrap_legend = TRUE) {
   }
   best
 }
+# A continuous colour key can measure plotmath while the table is being
+# constructed. Start on a font-aware device rather than failing on pdf(NULL).
+kc_plot_grob <- function(p) {
+  if (!identical(attr(p,"kc_fig_type"),"heatmap") || !requireNamespace("svglite",quietly=TRUE))
+    return(kc_with_measure_device(ggplot2::ggplotGrob(p)))
+  f <- tempfile(fileext=".svg"); old <- grDevices::dev.cur()
+  svglite::svglite(f,width=4,height=4)
+  on.exit({ grDevices::dev.off(); unlink(f); if (old > 1) grDevices::dev.set(old) })
+  ggplot2::ggplotGrob(p)
+}
 fixed_panel_grob_once <- function(p, panel_w_mm, panel_h_mm) {
-  g   <- tryCatch(kc_with_measure_device(ggplot2::ggplotGrob(p)), error = function(e) {
+  g   <- tryCatch(kc_plot_grob(p), error = function(e) {
     # v2.18: a figure with a plotmath colour-bar title (the heatmap) measures text while the grob is built; with no
     # device open that goes to R's default pdf() device, which cannot load Arial ("failed to find or load PDF CID
     # font"). Build it on a scratch svglite / ragg device instead.
@@ -3526,6 +3536,10 @@ fixed_panel_grob_once <- function(p, panel_w_mm, panel_h_mm) {
   cols <- cols[grid::unitType(g$widths)[cols]  == "null"]
   rows <- rows[grid::unitType(g$heights)[rows] == "null"]
   each <- isTRUE(attr(p, "kc_panel_each"))   # v2.26.0: every panel of a multi-panel figure at the full panel size
+  if (isTRUE(attr(p,"kc_square_share")) && length(cols) && length(rows)) {
+    side <- min(panel_w_mm/length(cols),panel_h_mm/length(rows))
+    panel_w_mm <- side*length(cols); panel_h_mm <- side*length(rows)
+  }
   for (i in cols) g$widths[i]  <- grid::unit(if (each) panel_w_mm else panel_w_mm / length(cols), "mm")
   for (i in rows) g$heights[i] <- grid::unit(if (each) panel_h_mm else panel_h_mm / length(rows), "mm")
   ml <- attr(p, "matrix_legend")        # v2.22: the matrix (grid) legend becomes a real gtable track / overlay
@@ -4017,7 +4031,7 @@ LEGACY_BASE <- list(
   export_units = "in", preview_mode = "canvas", preview_zoom = 2,
   axis_line_pt = 1.07, tick_length_mm = 1.5, legend_position = "right",
   legend_box_border = TRUE, legend_key_mm = 0, panel_label = "", panel_label_size = 8,
-  panel_size_mode = "fit", panel_width_mm = 65, panel_height_mm = 65, panel_square = TRUE,   # v2.15
+  panel_size_mode = "fit", panel_width_mm = 65, panel_height_mm = 65, panel_square = FALSE,   # v2.15; v2.44.1: the Legacy page is filled (square boxes act in fit mode since v2.42.1)
   theme_base_pt = 0, y_tick_label_style = "legacy",
   axis_subscripts = FALSE,            # v2.16: journal preset TRUE; plain "A550" in the Legacy look
   methods_text = "", methods_replace = FALSE,   # v2.16 Statistics tab: editable methods paragraph
@@ -4079,7 +4093,7 @@ LEGACY_BASE <- list(
   s22_metrics = c("lysis_time", "od_drop", "mu_max", "auc"), s22_qq_metric = "lysis_time",
   posthoc_method = "holm_welch",
   tc_adjust = "sidak", tc_repeated = TRUE,
-  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "bar",   # v2.33.0: bars by default (was the dot plot)
+  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "dot", auc_lock_size = TRUE, auc_orientation = "auto",
  
   outlier_method = "grubbs", onesample_text = "",
   explorer_stats = "none", explorer_line = FALSE, explorer_band = "confidence",
@@ -4142,7 +4156,7 @@ APP_DEFAULTS <- c(modifyList(LEGACY_BASE, journal_preset_settings(84, 65)),   # 
                        tcmp_method = "welch", tcmp_adjust_across = FALSE),   # v2.30.0: one AUC over a shared time range; the treatment comparison
                   list(lysis_min_drop_pct = 20, tcmp_censor = "logrank", auc_extend_last = FALSE,   # v2.31.0: lysis depth, events never reached,
                        event_marks = character(0)),                                                 # short curves; event marks on the curves
-                  list(legend_background = "white", float_with_key = FALSE),   # v2.37.0: a see-through legend; each floating name with its line and marker
+                  list(legend_background = "transparent", float_with_key = FALSE),   # v2.37.0: a see-through legend; each floating name with its line and marker
                   list(legend_ncol = 1, figure_background = "white"))   # v2.40.0: the legend's columns (drag the legend's corner); a see-through figure
 # ── Sample groups (v2.18) ─────────────────────────────────────────────────────
 # The group of each sample as a named character vector (names = samples; a blank group is "Other"), or
@@ -7695,24 +7709,28 @@ METRIC_STYLE_CHOICES <- c("Dot plot (replicates, mean bar)"         = "dot",
 # replicates and a mean bar. facet = FALSE draws one panel (used by the time-to-threshold figure).
 metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long, summ, cols_by_label,
                                   eb_col = "sample", ptsz = 3, x_guide = ggplot2::waiver(),
-                                  y_exp = c(0.08, 0.18), facet = TRUE, x_drop = TRUE, key = FALSE) {
+                                  y_exp = c(0.08, 0.18), facet = TRUE, x_drop = TRUE, key = FALSE, mark_scale = 1, cap_scale = mark_scale, auc_dots = FALSE, reverse_rows = FALSE) {
   style <- match.arg(style); kg <- if (isTRUE(key)) "legend" else "none"   # v2.29.1: the key on the figure when asked for
   err_col <- if (identical(eb_col, "sample")) "grey15" else eb_col
   pt_col  <- if (identical(style, "bar")) "grey15" else NULL   # circles on a coloured bar are drawn dark
-  jit     <- position_jitter(width = 0.12, height = 0, seed = 1)
+  jit     <- position_jitter(width = 0.12 * mark_scale, height = 0, seed = 1)
+  if (auc_dots) {
+    long$.slot <- ave(seq_len(nrow(long)), long$sample, FUN = seq_along)
+    jit <- position_dodge(width = 0.9 * mark_scale)
+  }
   g <- ggplot(long, aes(x = sample, y = value))
   if (style == "dot") {   # the v2.11 look (the metric summary itself draws it inline): used by the time-to-threshold figure
     g <- g + (if (identical(eb_col, "sample"))
-        geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi, color = sample), width = 0.3,
+        geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi, color = sample), width = 0.3 * cap_scale,
                       linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE, show.legend = FALSE)   # v2.29.1: the key = the mean bar and the open circle, as drawn
-      else geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi), color = eb_col, width = 0.3,
+      else geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi), color = eb_col, width = 0.3 * cap_scale,
                          linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE)) +
       geom_crossbar(data = summ, aes(x = sample, y = mean, ymin = mean, ymax = mean, color = sample),
-                    width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, na.rm = TRUE, key_glyph = "path")
+                    width = 0.5 * mark_scale, linewidth = pt2lw(0.75), inherit.aes = FALSE, na.rm = TRUE, key_glyph = "path")
   } else if (style == "bar") {
     g <- g +
-      geom_col(data = summ, aes(x = sample, y = mean, fill = sample), width = 0.6, alpha = 0.85, inherit.aes = FALSE) +
-      geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi), color = err_col, width = 0.3,
+      geom_col(data = summ, aes(x = sample, y = mean, fill = sample), width = 0.6 * mark_scale, alpha = 0.85, inherit.aes = FALSE) +
+      geom_errorbar(data = summ, aes(x = sample, ymin = lo, ymax = hi), color = err_col, width = 0.3 * cap_scale,
                     linewidth = pt2lw(0.5), inherit.aes = FALSE, na.rm = TRUE) +
       expand_limits(y = 0)
     y_exp[1] <- 0   # the columns sit on the axis; a facet that holds negative values gets its own room below via a blank layer
@@ -7731,16 +7749,18 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
       geom_violin(aes(color = sample, fill = sample), trim = FALSE, scale = "width", width = 0.8, alpha = 0.3,
                   linewidth = pt2lw(0.5)) +
       geom_crossbar(data = summ, aes(x = sample, y = mean, ymin = mean, ymax = mean, color = sample),
-                    width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path")
+                    width = 0.5 * mark_scale, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path")
   }
-  g <- g + if (is.null(pt_col))
+  g <- g + if (auc_dots)
+    geom_point(aes(color = sample, group = .slot), shape = 21, fill = "transparent", size = ptsz, stroke = pt2lw(0.5), position = jit)
+  else if (is.null(pt_col))
     geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)   # v2.33.0: replicate circles at the default point size (were 0.6 x)
   else
     geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)
   if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)))   # v2.22: markup in a facet title
-  g + scale_color_manual(values = cols_by_label, guide = if (style == "bar") "none" else kg, name = NULL) +     # (bars map fill only, dots colour only:
-    scale_fill_manual(values = cols_by_label, guide = if (style == "dot") "none" else kg, name = NULL) +        #  a key only for the scale that has data)
-    scale_x_discrete(guide = x_guide, drop = x_drop, labels = if (any(markup_has(levels(long$sample)))) markup_labels else waiver()) +
+  g + scale_color_manual(values = cols_by_label, limits = function(x) intersect(x, names(cols_by_label)), guide = if (style == "bar") "none" else kg, name = NULL) +     # (bars map fill only, dots colour only:
+    scale_fill_manual(values = cols_by_label, limits = function(x) intersect(x, names(cols_by_label)), guide = if (style == "dot") "none" else kg, name = NULL) +        #  a key only for the scale that has data)
+    scale_x_discrete(guide = x_guide, drop = x_drop, limits = if (reverse_rows) rev else NULL, labels = if (any(markup_has(levels(long$sample)))) markup_labels else waiver()) +
     scale_y_continuous(expand = expansion(mult = y_exp)) +
     labs(x = NULL, y = NULL)
 }
@@ -8933,7 +8953,7 @@ kc_with_scratch_device <- function(fn) {
 # The legend boxes of a figure (a ggplot or a built gtable) that actually hold a legend; "guide-box-inside" is left out
 # (it is positioned in the panel, so a figure whose legend is inside is rebuilt with the legend on the right).
 legend_key_boxes <- function(p) {
-  g <- if (inherits(p, "ggplot")) kc_with_scratch_device(function() ggplot2::ggplotGrob(p)) else p
+  g <- if (identical(attr(p,"kc_fig_type"),"heatmap")) kc_plot_grob(p) else if (inherits(p, "ggplot")) kc_with_scratch_device(function() ggplot2::ggplotGrob(p)) else p
   if (!inherits(g, "gtable")) return(list())
   i <- which(grepl("guide-box", g$layout$name, fixed = TRUE) & g$layout$name != "guide-box-inside" &
                !vapply(g$grobs, inherits, NA, "zeroGrob"))
@@ -9405,6 +9425,31 @@ asymmetric_error_bounds <- function(plot_data, bounds, type = "range", mult = 1)
   out$hi[ok] <- (m + mult * (hi_b[k] - m))[ok]
   out$lo[!is.finite(out$lo)] <- NA_real_; out$hi[!is.finite(out$hi)] <- NA_real_
   out
+}
+# Keep the original missing rows until contiguous runs have been identified.
+band_runs <- function(d, valid) {
+  keys <- intersect(c("dataset", "group", "variable"), names(d))
+  id <- do.call(interaction, c(unname(as.list(d[keys])), list(drop = TRUE)))
+  d$.run <- integer(nrow(d))
+  for (ii in split(seq_len(nrow(d)), id)) {
+    jj <- ii[order(d$time[ii])]
+    d$.run[jj] <- cumsum(!valid[jj])
+  }
+  d$.run <- interaction(id, d$.run, drop = TRUE)
+  d[valid, , drop = FALSE]
+}
+curve_intervals <- function(pd, type, mult, rp) {
+  if (type %in% c("range", "iqr"))
+    return(asymmetric_error_bounds(pd, replicate_bounds(rp), type, mult))
+  e <- mult * switch(type, none = rep(NA_real_, nrow(pd)), sd = pd$sd_value,
+                     sem = pd$sem_value, ci95 = pd$ci95_value, stop("Unknown uncertainty measure"))
+  data.frame(lo = pd$mean_value - e, hi = pd$mean_value + e)
+}
+test_count_note <- function(pt, marked) {
+  tested <- sum(is.finite(pt$p_adj))
+  skipped <- length(pt$p_adj) - tested
+  if (!tested) return(sprintf("No valid comparisons (%d skipped).", skipped))
+  sprintf("%d comparisons tested, %d skipped, %d significant.", tested, skipped, marked)
 }
 ERROR_DISPLAY_CHOICES <- c("Error bars"                      = "bars",
                            "Shadow / ribbon"                 = "shadow",
@@ -9882,11 +9927,21 @@ PANEL_CFG_LEGEND_CHOICES <- c("As the figure" = "", "Right (outside)" = "right",
 # v2.34.0: each analysis figure's own settings (Analysis figures > This figure's own settings). Blank = the figure's own
 # default, so a figure nobody has touched is drawn exactly as before. Stored per figure type (rv$afig_cfg), so the composed
 # figure, Download all and the reports draw every figure with its own settings, not the one on screen.
-AFIG_FIELDS <- c("title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y",
+FRAME_OPTIONS <- c("Box · four sides"="box","Open · left and bottom"="L","Bottom only"="bottom","Left only"="left","No frame"="none")
+FRAME_EDIT <- c("frame","grid","ticks")
+FONT_EDIT <- c("axis_pt","tick_pt","label_pt","title_pt","key_pt","tick_mm")
+frame_theme <- function(frame, lw) {
+  line <- element_line(colour="black",linewidth=lw)
+  theme(panel.border=if (frame=="box") element_rect(fill=NA,colour="black",linewidth=lw) else element_blank(),
+        axis.line=if (frame=="L") line else element_blank(),
+        axis.line.x.bottom=if (frame %in% c("L","bottom")) line else element_blank(),
+        axis.line.y.left=if (frame %in% c("L","left")) line else element_blank())
+}
+AFIG_FIELDS <- c(FRAME_EDIT,FONT_EDIT,"curve_pt","title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y",
                  "xmin", "xmax", "ymin", "ymax", "xstep", "ystep",
                  "panel_w", "panel_h", "export_w", "export_h",
                  "point_size", "bar_width", "cap_width", "sort")
-AFIG_NUM_FIELDS <- c("legend_x", "legend_y", "xmin", "xmax", "ymin", "ymax", "xstep", "ystep",
+AFIG_NUM_FIELDS <- c(FONT_EDIT,"curve_pt","legend_x", "legend_y", "xmin", "xmax", "ymin", "ymax", "xstep", "ystep",
                      "panel_w", "panel_h", "export_w", "export_h", "point_size", "bar_width", "cap_width")
 AFIG_SORT_CHOICES <- c("As the legend order" = "", "Alphabetical" = "alpha", "By value, low to high" = "asc", "By value, high to low" = "desc")
 # What each figure type can take: a control it cannot use is not shown (and not applied)
@@ -9895,7 +9950,8 @@ afig_caps <- function(type) {
   time_x <- c("growth_rate", "od_rate", "normalized", "difference", "replicate_overlay", "landmarks", "phases",
               "fit_overlay", "lysed_fraction", "per_time", "replicate_facets", "metric_explorer")
   no_y   <- c("heatmap", "phenotype_heatmap", "treatment_effects", "metric_summary")   # a sample / metric axis, or one free y per facet
-  out <- c("title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y", "panel_w", "panel_h", "export_w", "export_h")
+  out <- c(FRAME_EDIT,FONT_EDIT,"title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y", "panel_w", "panel_h", "export_w", "export_h")
+  if (type %in% setdiff(time_x,"metric_explorer")) out <- c(out,"curve_pt")
   if (type %in% time_x) out <- c(out, "xmin", "xmax", "xstep")
   if (!(type %in% no_y)) out <- c(out, "ymin", "ymax", "ystep")
   if (!(type %in% c("heatmap", "phenotype_heatmap"))) out <- c(out, "point_size")
@@ -10213,14 +10269,14 @@ band_style_settings <- function(current_error_type = NULL) {
 # Presentation slide: 10 x 7.5 in PNG, large text, thick lines, a canvas preview (not the journal's fixed panel).
 slide_style_settings <- function()
   list(export_units = "in", export_width = 10, export_height = 7.5, export_format = "png", export_dpi = 300,
-       preview_mode = "canvas", panel_size_mode = "fit", font_family = "sans",
+       preview_mode = "canvas", panel_size_mode = "fit", panel_square = FALSE, font_family = "sans",   # v2.44.1: the slide is filled
        title_font_size = 22, axis_label_font_size = 20, axis_text_font_size = 18, legend_font_size = 18, label_font_size = 16,
        line_thickness = 1.6, shape_size = 3.5, point_stroke = 0.5, error_bar_thickness = 0.8, axis_line_pt = 1.5, tick_length_mm = 2,
        theme_base_pt = 0, bold_title = TRUE, legend_position = "right", legend_box_border = TRUE, legend_key_mm = 0, show_error_caption = TRUE)
 # PDF vector: 7 x 5 in PDF (fonts embedded), journal-weight text, canvas preview.
 pdf_vector_style_settings <- function()
   list(export_units = "in", export_width = 7, export_height = 5, export_format = "pdf", export_dpi = 300,
-       preview_mode = "canvas", panel_size_mode = "fit", font_family = "sans",
+       preview_mode = "canvas", panel_size_mode = "fit", panel_square = FALSE, font_family = "sans",   # v2.44.1: the page is filled
        title_font_size = 14, axis_label_font_size = 12, axis_text_font_size = 11, legend_font_size = 11, label_font_size = 10,
        line_thickness = 1, shape_size = 2.5, point_stroke = 0.5, error_bar_thickness = 0.8, axis_line_pt = 1.07, tick_length_mm = 1.5,
        theme_base_pt = 0, bold_title = FALSE, legend_position = "right", legend_box_border = TRUE, legend_key_mm = 0)
@@ -10621,6 +10677,97 @@ quick_edit_ui <- div(class = "kc-qe", id = "kc_qe",
       "(the CSV files carry it in a sample_raw column). Untick show to leave a sample out of the figure.")))
 
 # ── UI ────────────────────────────────────────────────────────────────────────
+# The regular svglite document has 72 user units per inch. Keep the physical
+# page but give editable text native CSS coordinates (96 units per inch).
+# This is only for svglite's own output, never for user-supplied SVG files.
+canvas_svg <- function(file) {
+  if (!requireNamespace("xml2", quietly=TRUE))
+    stop("Inkscape export needs xml2. Use standard SVG or install xml2.")
+  doc <- xml2::read_xml(file, options=c("NONET","HUGE"))
+  root <- xml2::xml_root(doc)
+  attr <- xml2::xml_attr
+  put <- xml2::xml_set_attr
+  vb <- as.numeric(strsplit(attr(root,"viewBox"), " +")[[1]])
+  stopifnot(length(vb)==4, all(is.finite(vb)), all(vb[1:2]==0))
+  fmt <- function(x) formatC(x, format="f", digits=6, decimal.mark=".")
+  scaled <- function(x) fmt(as.numeric(x)*96/72)
+  put(root, "viewBox", paste(scaled(vb), collapse=" "))
+  els <- xml2::xml_find_all(root, ".//*")
+  tags <- xml2::xml_name(els)
+  # Unique clip IDs prevent collisions when several SVGs share a document.
+  ids <- attr(els,"id"); has <- which(!is.na(ids))
+  prefix <- paste0("kc",basename(tempfile()),"_")
+  if (length(has)) {
+    put(els[has],"id",paste0(prefix,ids[has]))
+    clip <- attr(els,"clip-path"); ix <- which(startsWith(clip,"url(#"))
+    if (length(ix)) put(els[ix],"clip-path",sub("url(#",paste0("url(#",prefix),clip[ix],fixed=TRUE))
+  }
+  # Scale geometry locally. No ancestor of a label gets a scale transform.
+  shapes <- els[tags %in% c("path","rect","circle","ellipse","polyline","polygon","line","image","use")]
+  shapes <- shapes[which(!attr(shapes,"width") %in% "100%")]
+  if (length(shapes)) {
+    tr <- attr(shapes,"transform"); tr[is.na(tr)] <- ""
+    put(shapes,"transform",trimws(paste("scale(1.3333333333333333)",tr)))
+  }
+  txt <- els[tags=="text"]
+  if (length(txt)) {
+    for (k in c("textLength","lengthAdjust")) put(txt,k,NULL)
+    for (k in c("x","y")) {
+      v <- attr(txt,k); ix <- which(!is.na(v))
+      if (length(ix)) put(txt[ix],k,scaled(v[ix]))
+    }
+    st <- attr(txt,"style")
+    # In the old 72-unit document, a numeric font-size of 8px printed as 8pt.
+    # Write that size explicitly now, without changing any label's anchor.
+    put(txt,"style",gsub("(font-size: *[0-9.]+)px", "\\1pt", st))
+    tr <- attr(txt,"transform"); ix <- which(!is.na(tr))
+    if (length(ix)) {
+      tt <- tr[ix]
+      pat <- "^translate[(]([-+.0-9eE]+)[, ]+([-+.0-9eE]+)[)]( rotate[(][-+.0-9eE]+[)])?$"
+      if (!all(grepl(pat,tt))) stop("Unsupported text transform. Choose standard SVG.")
+      put(txt[ix],"transform",paste0("translate(",scaled(sub(pat,"\\1",tt)),",",
+              scaled(sub(pat,"\\2",tt)),")",sub(pat,"\\3",tt)))
+    }
+  }
+  xml2::write_xml(doc,file,options="as_xml")
+  invisible(file)
+}
+
+CANVAS_FORMATS <- c("svg", "pdf", "png", "tiff", "jpeg")
+canvas_tools <- function(kind) {
+  id <- function(s) paste0("canvas_", kind, "_", s)
+  has_key <- function(x) if (kind=="analysis") conditionalPanel("output.analysis_key_state === 'key'",x) else x
+  div(style = "background:#f1f6f7;padding:9px 12px;margin:0 0 10px;border-radius:6px;",
+      div(style = "display:flex;align-items:center;flex-wrap:wrap;gap:6px;",
+          strong("Quick save"),
+          if (kind %in% c("main","analysis")) tags$button(type="button", class="btn btn-default", onclick=sprintf("kcEditText('%s')",kind), "Edit text"),
+          if (kind %in% c("main","compose")) uiOutput(id("pick"), inline = TRUE),
+          tags$select(id = id("format"), class = "form-control", style = "width:auto;", 'aria-label' = "Download format",
+                      tags$option(value = "current", "Current format"),
+                      lapply(CANVAS_FORMATS, function(x) tags$option(value = x, if (x=="svg" && requireNamespace("xml2",quietly=TRUE)) "SVG · Inkscape" else toupper(x))),
+                      if (requireNamespace("xml2",quietly=TRUE)) tags$option(value="plain_svg","SVG · standard")),
+          if (kind %in% c("main","analysis")) actionButton(id("clearbg"),"Transparent legend",title="Use a clear legend background on all figures. Restore white under Figure Layout."),
+          tags$button(id=id("copy"), type="button", class="btn btn-primary", onclick=sprintf("kcCanvasCopy('%s','image')",kind), "Copy image"),
+          has_key(tags$button(id=id("copykey"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','key')",kind), "Copy key")),
+          tags$button(id=id("copytext"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','text')",kind), "Copy legend text"),
+          downloadButton(id("image"), "Image"),
+          has_key(downloadButton(id("key"), "Legend key")),
+          downloadButton(id("text"), "Legend TXT"),
+          downloadButton(id("bundle"), "Figure kit (ZIP)"),
+          actionButton(id("pin"), "Save to canvas")),
+      div(style="display:none;",downloadLink(id("png_image"),"PNG"),downloadLink(id("png_key"),"PNG key")),
+      div(style = "margin-top:6px;", textOutput(id("check"), inline = TRUE),
+          if (kind == "main") actionButton("fit_target", "Fit journal target", class = "btn-xs")),
+      tags$details(tags$summary(style="cursor:pointer;", "Print and slide checks"),
+        p("SVG • Quick save uses editable Inkscape SVG when xml2 is installed. Keep the same fonts installed and lock the aspect ratio when resizing. Use the text tool to change size. Markup and subscripts can create separate text objects."),
+        p("Print • Check the final width, text size and colour contrast. Use SVG or PDF for scalable artwork. Check raster resolution at the placed size."),
+        p("Slides • Use the 16:9 preset for a full slide. Check labels at viewing distance. Copy image always uses PNG."),
+        p("Captions • Identify independent units, exclusions, intervals and adjustments. Review the generated text before sharing.")) ,
+      tags$details(style = "margin-top:6px;", tags$summary(style = "cursor:pointer;", "Saved on canvas · session only"),
+                   p("Save a frozen copy here. Download its ZIP before closing. A figure without a separate key includes the image and description only."),
+                   uiOutput(id("shelf"))))
+}
+
 ui <- fluidPage(lang = "en",
   tags$a(class = "kc-skip", href = "#main_panel", "Skip to the figure"),          # v2.28.3: accessibility
   tags$head(tags$title("Optical Density (OD) Time-Series Visualization"), tags$style(HTML(KC_A11Y_CSS)), tags$script(HTML(KC_A11Y_JS))),
@@ -10748,7 +10895,11 @@ ui <- fluidPage(lang = "en",
          // quick-edit / sidebar inputs, so the v2.21 pipeline does the rest. Event-delegated; nothing is kept
          // across re-renders except the popover itself.
          var kcCur = null, kcPop = null;
-         function kcVal(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+         function kcVal(id) {   // v2.44.1: a radio group (figure_background) has no value of its own: read its checked button
+           var e = document.getElementById(id); if (!e) return '';
+           if (e.value === undefined || e.classList.contains('shiny-input-radiogroup')) { var c = e.querySelector('input:checked'); return c ? c.value : ''; }
+           return e.value;
+         }
          function kcSamples() {
            var out = [];
            document.querySelectorAll('.kc-qe-row').forEach(function(row) {
@@ -10792,6 +10943,7 @@ ui <- fluidPage(lang = "en",
              var A = vbb.width * vbb.height;
              kcRects(svg).forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && (!P || a > P.w * P.h)) P = q; });
            }
+           if (vbb && vbb.width) P = kcMeasuredBoxes(svg,vbb,1)[0] || P;
            function tag(t, kind, id, label) {
              t.setAttribute('data-kc', kind); if (id) t.setAttribute('data-kc-id', id);
              t.classList.add('kc-ed'); t.setAttribute('aria-label', 'Click to edit ' + label);
@@ -10803,7 +10955,10 @@ ui <- fluidPage(lang = "en",
              var s = (t.textContent || '').trim(), i, b;
              for (i = 0; i < ss.length; i++) if (s && ss[i].name === s) {
                tag(t, 'sample', ss[i].id, s); b = box(t);
-               if (P && b && b.y >= P.y + P.h - 0.5 && b.y <= P.y + P.h + 0.16 * P.h && b.x + b.width / 2 >= P.x && b.x + b.width / 2 <= P.x + P.w)
+               t.removeAttribute('data-kc-axis');
+               if (data.flipped && P && b && b.x+b.width<=P.x+0.5 && b.x+b.width>=P.x-0.15*P.w && b.y+b.height/2>=P.y && b.y+b.height/2<=P.y+P.h)
+                 t.setAttribute('data-kc-axis','1');
+               if (!data.flipped && P && b && b.y >= P.y + P.h - 0.5 && b.y <= P.y + P.h + 0.16 * P.h && b.x + b.width / 2 >= P.x && b.x + b.width / 2 <= P.x + P.w)
                  t.setAttribute('data-kc-axis', '1');
                return;
              }
@@ -10869,13 +11024,99 @@ ui <- fluidPage(lang = "en",
            kcClose();
          }
          function kcMk(tag, props) { var e = document.createElement(tag); for (var k in props) e[k] = props[k]; return e; }
+         function kcFormatRow(active) {
+           var bar = kcMk('div',{className:'kc-format'});
+           [['sub','x₂','Subscript'],['sup','x²','Superscript'],['italic','Italic','Italic'],['bold','Bold','Bold']].forEach(function(a) {
+             var b = kcMk('button',{type:'button',className:'btn btn-default btn-xs',textContent:a[1],title:a[2]});
+             b.setAttribute('aria-label',a[2]);
+             b.onmousedown = function(e){ e.preventDefault(); };
+             b.onclick = function(){ var f = active(); if (f) window.kcMarkup(f,a[0]); };
+             bar.appendChild(b);
+           });
+           return bar;
+         }
+         if (window.Shiny && Shiny.addCustomMessageHandler) Shiny.addCustomMessageHandler('kcAfigFlip', function(m) { window.kcAfigFlipNow = m; });
+         window.kcEditText = function(kind) {
+           kcClose();
+           var dlg = kcMk('dialog',{className:'kc-editor'}), rows = [], active, group;
+           var analysis = kind === 'analysis', type = kcVal('analysis_type');
+           dlg.setAttribute('aria-label','Edit figure text');
+           dlg.appendChild(kcMk('h3',{textContent:'Edit figure text'}));
+           dlg.appendChild(kcMk('p',{textContent:'Select characters to format them. Select again to toggle formatting.'}));
+           dlg.appendChild(kcFormatRow(function(){return active;}));
+           var list = dlg.appendChild(kcMk('div',{className:'kc-fields'}));
+           function add(section,id,name,hint) {
+             var src = document.getElementById(id); if (!src) return;
+             if (group !== section) {
+               group = section;
+               list.appendChild(kcMk('h4',{textContent:section}));
+             }
+             var row = list.appendChild(kcMk('div',{className:'kc-field'}));
+             var label = row.appendChild(kcMk('label',{textContent:name}));
+             var f = label.appendChild(kcMk('input',{type:'text',className:'form-control kc-editable-text',value:src.value,placeholder:hint || src.placeholder || ''}));
+             if (!active) active = f;
+             f.onfocus = function(){ active = f; };
+             var undo = row.appendChild(kcMk('button',{type:'button',className:'btn btn-link btn-sm',textContent:'Revert',disabled:true}));
+             var initial = src.value;
+             undo.onclick = function(){f.value = initial; undo.disabled = true; f.focus();};
+             f.oninput = function(){undo.disabled = f.value === initial;};
+             rows.push({id:id,field:f,initial:initial,source:src});
+           }
+           if (analysis) {
+             var prefix = 'afig_' + type + '__', data = kcAfigData();
+             var fl = window.kcAfigFlipNow, flip = (data && data.type === type) ? !!data.flipped : !!(fl && fl.type === type && fl.flipped);
+             [['title','Title'],[flip?'ylab':'xlab','Horizontal axis'],[flip?'xlab':'ylab','Vertical axis'],['legend_title','Legend title']].forEach(function(a){
+               add('Analysis figure',prefix+a[0],a[1],kcAfigCur(prefix+a[0]));
+             });
+             add('Analysis figure','analysis_panel_label','Panel label');
+           } else {
+             [['plot_title','Title'],['plot_subtitle','Subtitle'],['x_axis_label','Horizontal axis'],['y_axis_label','Vertical axis'],['legend_title','Legend title'],['panel_label','Panel label']].forEach(function(a){
+               add('Main figure',a[0],a[1]);
+             });
+             document.querySelectorAll('.kc-panel-cfg').forEach(function(panel){
+               var section = 'Panel · ' + panel.querySelector('summary').textContent;
+               panel.querySelectorAll('input[type=text]').forEach(function(f){
+                 var name = f.id.endsWith('_legend_title') ? 'Legend title' : f.id.endsWith('_title') ? 'Title' :
+                            f.id.endsWith('_xlab') ? 'Horizontal axis' : f.id.endsWith('_ylab') ? 'Vertical axis' : '';
+                 if (name) add(section,f.id,name);
+               });
+             });
+           }
+           kcSamples().forEach(function(a){ add('Sample names · shared across figures','qe_name_'+a.id,a.sample || a.name,a.sample); });
+           var msg = dlg.appendChild(kcMk('div',{className:'text-danger'}));
+           msg.setAttribute('role','alert');
+           var actions = dlg.appendChild(kcMk('div',{className:'kc-actions'}));
+           var cancel = actions.appendChild(kcMk('button',{type:'button',className:'btn btn-default',textContent:'Cancel'}));
+           var apply = actions.appendChild(kcMk('button',{type:'button',className:'btn btn-primary',textContent:'Apply changes',disabled:!rows.length}));
+           cancel.onclick = function(){dlg.close();};
+           apply.onclick = function(){
+             var edits = rows.filter(function(r){return r.initial !== r.field.value;});
+             if ((analysis && type !== kcVal('analysis_type')) || edits.some(function(r){
+               return document.getElementById(r.id) !== r.source || r.source.value !== r.initial;
+             })) {
+               msg.textContent = 'The figure changed. Copy any drafts you need and reopen the editor.';
+               return;
+             }
+             edits.forEach(function(r){kcSetText(r.id,r.field.value);});
+             dlg.close();
+           };
+           dlg.onkeydown = function(e){
+             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {e.preventDefault(); apply.click();}
+           };
+           dlg.onclose = function(){dlg.remove();};
+           document.body.appendChild(dlg);
+           dlg.showModal();
+           if (active) active.focus();
+         };
          function kcOpen(t) {
            var kind = t.getAttribute('data-kc'), id = t.getAttribute('data-kc-id'), host = document.getElementById('main_panel');
            if (!host) return;
            if (!kcPop) {
              kcPop = kcMk('div', {id: 'kc_canvas_pop'}); kcPop.setAttribute('role', 'dialog'); host.appendChild(kcPop);
            } else if (kcPop.parentNode !== host) host.appendChild(kcPop);
-           kcCur = {kind: kind, id: id, sample: null};
+           kcCur = {kind: kind, id: id, sample: null,
+                    host: t.closest('#analysis_plot_svg') ? 'analysis_plot_svg' : 'od_plot_svg',
+                    panel: t.getAttribute('data-kc-panel'), axis: t.getAttribute('data-kc-axis')};
            while (kcPop.firstChild) kcPop.removeChild(kcPop.firstChild);
            var txt = kcMk('input', {type: 'text', className: 'kc-pop-text'}), cur = '';
            if (kind === 'sample') {
@@ -10885,7 +11126,9 @@ ui <- fluidPage(lang = "en",
            } else cur = kcVal(kind) || (kind.indexOf('afig_') === 0 ? kcAfigCur(kind) : '');
            txt.value = cur; txt.setAttribute('aria-label', 'New text');
            txt.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { kcApply(); } });
+           txt.classList.add('kc-editable-text');
            kcPop.appendChild(txt);
+           kcPop.appendChild(kcFormatRow(function(){return txt;}));
            var kpn = kind === 'sample' ? t.getAttribute('data-kc-panel') : null;   // v2.35.0: a name in one panel's legend
            if (kind === 'sample' && kpn && kcCur.sample && window.kcPsmpPopover) window.kcPsmpPopover(kcPop, kpn, kcCur.sample);
            else if (kind === 'sample') {
@@ -10963,6 +11206,19 @@ ui <- fluidPage(lang = "en",
          // v2.38.0: the plotting area of each panel of a figure split into panels, in reading order: the panels' cells are the
          // rectangles of (nearly) the size of the largest one that is not the whole canvas (as kcPanelLegDrag finds them), and
          // each cell's plotting area the largest rectangle inside it
+         function kcMeasuredBoxes(svg, vb, count) {
+           var spec = svg.getAttribute('data-kc-box'); if (!spec) return [];
+           var dims = spec.split(' ').map(Number), out = [], square = spec === 'square';
+           kcRects(svg).forEach(function(q) {
+             if (square ? (Math.abs(q.w-q.h)>0.1 || q.w*q.h>=0.98*vb.width*vb.height)
+                        : (Math.abs(q.w-dims[0])>0.1 || Math.abs(q.h-dims[1])>0.1)) return;
+             if (!out.some(function(b){return Math.abs(b.x-q.x)<0.1 && Math.abs(b.y-q.y)<0.1;})) out.push(q);
+           });
+           out.sort(function(a,b){return b.w-a.w;});
+           if (square && out.length) out = out.filter(function(q){return q.w>=out[0].w-0.1;});
+           if (out.length!==count) return [];
+           return out.sort(function(a,b){return Math.abs(a.y-b.y)>0.5*a.h ? a.y-b.y : a.x-b.x;});
+         }
          function kcPanelAreas(svg, vb) {
            var all = kcRects(svg), A = vb.width * vb.height, big = null;
            all.forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && (!big || a > big.w * big.h)) big = q; });
@@ -11091,7 +11347,7 @@ ui <- fluidPage(lang = "en",
            }
            document.addEventListener('click', function(e) {
              var a = e.target && e.target.closest ? e.target.closest('a.shiny-download-link') : null;
-             if (!a || !a.id || a.getAttribute('data-kc-named') === '1' || !window.Shiny || !Shiny.setInputValue) return;
+             if (!a || !a.id || a.id.indexOf('canvas_') === 0 || a.getAttribute('data-kc-named') === '1' || !window.Shiny || !Shiny.setInputValue) return;
              if (a.classList.contains('disabled') || a.getAttribute('aria-disabled') === 'true') return;
              e.preventDefault(); e.stopPropagation();
              var id = a.id; pend['ask:' + id] = true;
@@ -11099,12 +11355,24 @@ ui <- fluidPage(lang = "en",
              setTimeout(function() { if (pend['ask:' + id]) { delete pend['ask:' + id]; box(id, '', ''); } }, 4000);   // no answer: name it anyway
            }, true);
            function reg() {
+             Shiny.addCustomMessageHandler('canvasQQ',function(message){var d=document.getElementById('guide_qq');d.open=true;document.getElementById('canvas_qq_copy').scrollIntoView({block:'center'});});
              Shiny.addCustomMessageHandler('kcDlName', function(m) { delete pend['ask:' + m.id]; box(m.id, m.stem, m.ext); });
              Shiny.addCustomMessageHandler('kcDlGo', function(m) { if (pend[m.id]) { delete pend[m.id]; go(m.id); } });
            }
            if (window.Shiny && Shiny.addCustomMessageHandler) reg();
            else if (window.jQuery) jQuery(document).on('shiny:connected', reg);
          })();
+         // A transparent legend must not pick up a white page or a copy of the
+         // underlying curves as it moves. The outline and names track its drop.
+         function kcMovingLegend(svg, texts, gh, veil) {
+           var cl = svg.cloneNode(true);
+           if (kcVal('legend_background') === 'transparent' || kcVal('figure_background') === 'transparent') {
+             veil.style.display='none'; gh.style.background='transparent';
+             while (cl.firstChild) cl.removeChild(cl.firstChild);
+             texts.forEach(function(t) { cl.appendChild(t.cloneNode(true)); });
+           }
+           return cl;
+         }
          var kcGhostSvg = null;
          function kcDropGhost() {   // v2.34.0: on either figure
            document.querySelectorAll('#od_plot_svg .kc-leg-ghost, #od_plot_svg .kc-leg-veil, #od_plot_svg .kc-leg-hint, ' +
@@ -11121,7 +11389,7 @@ ui <- fluidPage(lang = "en",
            var data; try { data = JSON.parse(dj.textContent || '{}'); } catch (e) { return false; }
            host.querySelectorAll('.kc-leg-drag').forEach(function(e) { e.remove(); });
            var svg = host.querySelector('svg'); if (!svg) return true;
-           if (kcGhostSvg && kcGhostSvg !== svg) kcDropGhost();
+           if (kcGhostSvg && !kcGhostSvg.isConnected) kcDropGhost();
            var vbb = svg.viewBox && svg.viewBox.baseVal, r = svg.getBoundingClientRect(); if (!(r.width > 0) || !vbb || !vbb.width) return true;
            var vb = {x: vbb.x, y: vbb.y, width: vbb.width, height: vbb.height}, k = vb.width / r.width;
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
@@ -11137,13 +11405,33 @@ ui <- fluidPage(lang = "en",
              panels.push(q);
            });
            panels.sort(function(a, b) { return Math.abs(a.y - b.y) > 0.5 * a.h ? a.y - b.y : a.x - b.x; });
-           var list = data.panels || []; if (panels.length !== list.length) return true;
+           var list = data.panels || [], measured = kcMeasuredBoxes(svg,vb,list.length);
+           // Assign entries using the outer cells but compute the drop inside the axes.
+           var bounds = measured.length ? measured : panels;
+           // Side keys of different widths produce unequal cells. Find each enclosing
+           // cell independently so a long label cannot migrate into a neighbouring key.
+           if (measured.length) panels = measured.map(function(box) {
+             var best = null;
+             all.forEach(function(q) {
+               if (q.w*q.h <= box.w*box.h+1 || q.w*q.h >= 0.98*A ||
+                   q.x > box.x+0.1 || q.y > box.y+0.1 ||
+                   q.x+q.w < box.x+box.w-0.1 || q.y+q.h < box.y+box.h-0.1) return;
+               if (measured.some(function(other) {
+                 return other!==box && other.x+other.w/2>q.x && other.x+other.w/2<q.x+q.w &&
+                        other.y+other.h/2>q.y && other.y+other.h/2<q.y+q.h;
+               })) return;
+               if (!best || q.w*q.h < best.w*best.h) best=q;
+             });
+             return best || box;
+           });
+           if (panels.length !== list.length) return true;
            // each legend entry belongs to the panel it sits in; one outside every panel to the panel on its left (a legend on
            // the right), above it (below), below it (above) or on its right (left)
            var groups = panels.map(function() { return []; });
            host.querySelectorAll('svg text.kc-ed[data-kc=sample]:not([data-kc-axis])').forEach(function(t) {
              var b; try { b = t.getBBox(); } catch (e) { return; } if (!(b.width > 0)) return;
-             var cx = b.x + b.width / 2, cy = b.y + b.height / 2, hit = -1, bd = 1e12;
+             // v2.44.1: a legend name starts at its left edge and a long one runs on past its panel: it belongs where it starts
+             var cx = b.x + Math.min(b.width / 2, 2 * b.height), cy = b.y + b.height / 2, hit = -1, bd = 1e12;
              panels.forEach(function(P, i) { if (hit < 0 && cx >= P.x && cx <= P.x + P.w && cy >= P.y && cy <= P.y + P.h) hit = i; });
              if (hit < 0) panels.forEach(function(P, i) {
                var rowv = cy >= P.y && cy <= P.y + P.h, colv = cx >= P.x && cx <= P.x + P.w, d = 1e12;
@@ -11156,6 +11444,7 @@ ui <- fluidPage(lang = "en",
              if (hit >= 0 && hostId === 'od_plot_svg' && list.length > 1 && list[hit]) t.setAttribute('data-kc-panel', list[hit].name); else t.removeAttribute('data-kc-panel');
            });
            panels.forEach(function(P, i) {
+             P = bounds[i];
              var texts = groups[i], it = list[i]; if (!texts.length || !it) return;
              var pos = String(it.pos || '');
              if (pos === 'floating') return;                              // v2.38.0: names dragged one by one, no legend box to move
@@ -11177,7 +11466,7 @@ ui <- fluidPage(lang = "en",
                  veil.style.cssText = 'left:' + l0 + 'px;top:' + t0 + 'px;width:' + lw + 'px;height:' + lh + 'px;';
                  gh = document.createElement('div'); gh.className = 'kc-leg-ghost';
                  gh.style.cssText = 'left:' + l0 + 'px;top:' + t0 + 'px;width:' + lw + 'px;height:' + lh + 'px;';
-                 var cl = svg.cloneNode(true); cl.removeAttribute('id'); cl.querySelectorAll('[id]').forEach(function(e) { e.removeAttribute('id'); });
+                 var cl = kcMovingLegend(svg,texts,gh,veil); cl.removeAttribute('id'); cl.querySelectorAll('[id]').forEach(function(e) { e.removeAttribute('id'); });
                  cl.style.cssText = 'position:absolute;max-width:none;left:' + (offX - l0) + 'px;top:' + (offY - t0) + 'px;width:' + r.width + 'px;height:' + r.height + 'px;';
                  gh.appendChild(cl);
                  hint = document.createElement('div'); hint.className = 'kc-leg-hint'; hint.style.display = 'none';
@@ -11222,7 +11511,7 @@ ui <- fluidPage(lang = "en",
            if (kcPanelLegDrag()) return;                                  // v2.27.4: a figure of panels: one handle per panel legend
            var host = document.getElementById('od_plot_svg'); if (!host) return;
            var svg = host.querySelector('svg');
-           if (kcGhostSvg && kcGhostSvg !== svg) kcDropGhost();          // the redrawn figure is here: the dragged copy goes
+           if (kcGhostSvg && !kcGhostSvg.isConnected) kcDropGhost();          // the redrawn figure is here: the dragged copy goes
            host.querySelectorAll('.kc-leg-drag').forEach(function(e) { e.remove(); });
            var pos = kcVal('legend_position');
            if (!svg || pos === 'none' || pos === 'direct' || pos === 'matrix' || pos === 'floating') return;   // (floating: every name has its own handle, kcLabDrag)
@@ -11232,7 +11521,7 @@ ui <- fluidPage(lang = "en",
            var vb = vbb && vbb.width ? {x: vbb.x, y: vbb.y, width: vbb.width, height: vbb.height}
                                      : {x: 0, y: 0, width: parseFloat(svg.getAttribute('width')) || r.width, height: parseFloat(svg.getAttribute('height')) || r.height};
            var k = vb.width / r.width;                                    // user units (pt) per screen px
-           var P = kcPanelBox(svg, vb) || kcPanelRect(svg, vb), L = kcLegendBox(svg, texts, P);
+           var P = kcMeasuredBoxes(svg,vb,1)[0] || kcPanelBox(svg, vb) || kcPanelRect(svg, vb), L = kcLegendBox(svg, texts, P);
            if (!P || !L) return;
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
            function px(u) { return u / k; }
@@ -11260,7 +11549,7 @@ ui <- fluidPage(lang = "en",
                veil.style.cssText = 'left:' + l0 + 'px;top:' + t0 + 'px;width:' + lw + 'px;height:' + lh + 'px;';
                gh = document.createElement('div'); gh.className = 'kc-leg-ghost';
                gh.style.cssText = 'left:' + l0 + 'px;top:' + t0 + 'px;width:' + lw + 'px;height:' + lh + 'px;';
-               var cl = svg.cloneNode(true); cl.removeAttribute('id');
+               var cl = kcMovingLegend(svg,texts,gh,veil); cl.removeAttribute('id');
                cl.querySelectorAll('[id]').forEach(function(e) { e.removeAttribute('id'); });
                cl.style.cssText = 'position:absolute;max-width:none;left:' + (offX - l0) + 'px;top:' + (offY - t0) + 'px;width:' + r.width + 'px;height:' + r.height + 'px;';
                gh.appendChild(cl);
@@ -11336,8 +11625,8 @@ ui <- fluidPage(lang = "en",
            // v2.38.0: a figure split into panels (a legend in each) sends its names per panel: each is placed and dragged in
            // the plotting area of its own panel (the panels in reading order, as the server lists them)
            var PS = null, P = null;
-           if (data.panels && data.panels.length) { PS = kcPanelAreas(svg, vb); if (!PS || PS.length !== data.panels.length) return; }
-           else { P = kcPanelBox(svg, vb) || kcPanelRect(svg, vb); if (!P) return; }
+           if (data.panels && data.panels.length) { PS = kcMeasuredBoxes(svg,vb,data.panels.length); if (!PS.length) PS = kcPanelAreas(svg, vb); if (!PS || PS.length !== data.panels.length) return; }
+           else { P = kcMeasuredBoxes(svg,vb,1)[0] || kcPanelBox(svg, vb) || kcPanelRect(svg, vb); if (!P) return; }
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
            var texts = []; svg.querySelectorAll('text').forEach(function(t) { var b; try { b = t.getBBox(); } catch (e) { return; } if (b.width > 0 && !t.getAttribute('transform')) texts.push({el: t, b: b, s: (t.textContent || '').trim(), used: false}); });
            function grab(it, P) {                                         // the text element(s) drawn at this label's place
@@ -11401,27 +11690,34 @@ ui <- fluidPage(lang = "en",
            }
          }
          // after the SVG is replaced: tag its labels again; the popover stays only while its label still exists
-         function kcAfterRender() {
-           kcMark(); kcLegDrag(); kcLabDrag();
-           if (!kcCur || !kcPop) return;
+         function kcRestoreEditor(hostId) {
+           if (!kcCur || !kcPop || kcCur.host !== hostId) return;
            var hit = null;
-           document.querySelectorAll('#od_plot_svg text.kc-ed').forEach(function(t) {
-             if (!hit && t.getAttribute('data-kc') === kcCur.kind && (kcCur.kind !== 'sample' || t.getAttribute('data-kc-id') === kcCur.id)) hit = t;
+           document.querySelectorAll('#' + hostId + ' svg text.kc-ed').forEach(function(t) {
+             if (!hit && t.getAttribute('data-kc') === kcCur.kind &&
+                 t.getAttribute('data-kc-id') === kcCur.id &&
+                 t.getAttribute('data-kc-panel') === kcCur.panel &&
+                 t.getAttribute('data-kc-axis') === kcCur.axis) hit = t;
            });
-           if (hit) kcPlace(hit); else kcClose();
+           if (hit && hit.getBoundingClientRect().width > 0) kcPlace(hit); else kcClose();
+         }
+         function kcAfterRender() {
+           kcMark(); kcLegDrag(); kcLabDrag(); kcRestoreEditor('od_plot_svg');
          }
          function kcAfterRenderAfig() {
-           kcMarkAfig(); kcPanelLegDrag('analysis_plot_svg');
-           if (!kcCur || !kcPop || kcCur.kind.indexOf('afig_') !== 0) return;
-           var hit = document.querySelector('#analysis_plot_svg text.kc-ed[data-kc=' + kcCur.kind + ']');
-           if (hit) kcPlace(hit); else kcClose();
+           kcMarkAfig(); kcPanelLegDrag('analysis_plot_svg'); kcRestoreEditor('analysis_plot_svg');
          }
          if (window.jQuery) {
            jQuery(document).on('shiny:value', function(ev) {
              if (ev.name === 'od_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRender);
              if (ev.name === 'analysis_plot_svg' || ev.name === 'quick_edit_rows') window.requestAnimationFrame(kcAfterRenderAfig);
            });
-           jQuery(document).on('shiny:idle', function() { kcMark(); kcMarkAfig(); });
+           function refreshLegendHandles() {
+             if (document.body.classList.contains('kc-nosel') || kcGhostSvg) return;   // v2.44.1: not while a dropped legend waits for its redraw
+             kcAfterRender(); kcAfterRenderAfig();
+           }
+           jQuery(document).on('shiny:idle shown.bs.tab', function() { window.requestAnimationFrame(refreshLegendHandles); });
+           window.addEventListener('resize',function(){window.requestAnimationFrame(refreshLegendHandles);});
            jQuery(document).on('shiny:inputchanged', function(ev) { if (ev.name === 'canvas_edit' && !ev.value) kcClose(); });
          }
        })();
@@ -11556,7 +11852,40 @@ ui <- fluidPage(lang = "en",
            if (e && e.name === 'NotAllowedError') return 'the browser refused clipboard access';
            var m = e && (e.message || e.name); return m ? String(m).slice(0, 100) : 'unknown error';
          }
+         // Ask for the selected export, not a crop of the multi-panel preview.
+         window.kcCanvasCopy = function(kind, part) {
+           var text = part === 'text', type = text ? 'text/plain' : 'image/png';
+           var link = document.getElementById('canvas_' + kind + '_' + (text ? part : 'png_' + part));
+           var label = text ? 'legend_text' : kind, w, h;
+           if (!navigator.clipboard || !navigator.clipboard.write || !window.ClipboardItem || !link || !link.getAttribute('href')) {
+             report(label, false, 0, 0, 'clipboard unavailable or figure still loading'); return;
+           }
+           var data = fetch(link.href, {cache:'no-store'}).then(async function(response) {
+             if (!response.ok || response.redirected && response.headers.get('content-type') === 'text/html')
+               throw new Error('selected export unavailable');
+             if (text) {
+               var txt = await response.text();
+               if (!txt.trim() || (response.headers.get('content-type') || '').includes('text/html')) throw new Error('no legend text');
+               return new Blob([txt], {type:type});
+             }
+             var blob = await response.blob();
+             var view = new DataView(await blob.slice(0,24).arrayBuffer());
+             if (view.getUint32(0) !== 0x89504e47) throw new Error('no image or separate key');
+             w = view.getUint32(16); h = view.getUint32(20);
+             return blob.slice(0,blob.size,type);
+           });
+           data.catch(function(){});
+           try {
+             var item = {}; item[type] = data;
+             navigator.clipboard.write([new ClipboardItem(item)]).then(function(){ report(label,true,w,h); },
+               function(e){ report(label,false,0,0,why(e)); });
+           } catch(e) { report(label,false,0,0,why(e)); }
+         };
          window.kcCopyFigure = function(kind) {
+           var picker = document.getElementById('canvas_' + kind + '_target');
+           if (picker && picker.value && picker.value !== 'whole') {
+             window.kcCanvasCopy(kind, 'image'); return;
+           }
            var el = figEl(kind);
            if (!el) { report(kind, false, 0, 0, 'no figure on the page'); return; }
            if (!navigator.clipboard || !navigator.clipboard.write || !window.ClipboardItem) {
@@ -11589,7 +11918,8 @@ ui <- fluidPage(lang = "en",
          document.addEventListener('keydown', function(ev) {
            if (!hov || ev.altKey || ev.shiftKey || !(ev.metaKey || ev.ctrlKey) || String(ev.key).toLowerCase() !== 'c') return;
            var a = document.activeElement, sel = window.getSelection ? String(window.getSelection()) : '';
-           if (sel || (a && /^(input|textarea|select)$/i.test(a.tagName))) return;
+           if (sel || (a && a.isContentEditable) || (a && /^(input|textarea|select)$/i.test(a.tagName) &&
+               !/^canvas_(main|compose)_(target|format)$/.test(a.id))) return;
            ev.preventDefault(); window.kcCopyFigure(hov);
          });
          // v2.24.0: right-click > Copy Image on the main figure. The figure is an inline <svg> (its labels are clickable), and
@@ -11652,6 +11982,7 @@ ui <- fluidPage(lang = "en",
          var IDS = ['plot_title', 'plot_subtitle', 'x_axis_label', 'y_axis_label', 'legend_title', 'threshold_label', 'report_title', 'matrix_legend_title'];
          var PRE = ['qe_name_', 'marker_text_', 'legrow_', 'legcol_', 'facet_of_', 'group_'];
          function ok(el) {
+           if (el && el.classList && el.classList.contains('kc-editable-text')) return true;
            if (!el || !el.id) return false;
            var tag = (el.tagName || '').toLowerCase();
            if (!(tag === 'textarea' || (tag === 'input' && el.type === 'text'))) return false;
@@ -11689,9 +12020,9 @@ ui <- fluidPage(lang = "en",
            if (el) wrap(el, b.getAttribute('data-mode'));
          });
          document.addEventListener('keydown', function(ev) {
-           if (!ev.ctrlKey || ev.altKey || ev.metaKey || !ok(document.activeElement)) return;
+           if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || !ok(document.activeElement)) return;
            var k = ev.key, mode = null;
-           if (k === '=' || k === '+') mode = (ev.shiftKey || k === '+') ? 'sup' : 'sub';
+           if (!ev.metaKey && (k === '=' || k === '+')) mode = (ev.shiftKey || k === '+') ? 'sup' : 'sub';
            else if ((k === 'i' || k === 'I') && !ev.shiftKey) mode = 'italic';
            else if ((k === 'b' || k === 'B') && !ev.shiftKey) mode = 'bold';
            if (mode) { ev.preventDefault(); wrap(document.activeElement, mode); }
@@ -11811,6 +12142,17 @@ ui <- fluidPage(lang = "en",
       .kc-leg-hint { position:absolute; z-index:42; pointer-events:none; white-space:nowrap; font-size:11px; padding:2px 6px; border-radius:3px; background:#333; color:#fff; }
       .kc-canvas-svg text.kc-ed { cursor:pointer; }
       .kc-canvas-svg text.kc-ed:hover { fill:#0069d9; text-decoration:underline; }
+      .kc-editor { width:min(580px,95vw); max-height:88vh; padding:18px; border:0; border-radius:12px; color:#223347; }
+      .kc-editor[open] { display:flex; flex-direction:column; }
+      .kc-editor::backdrop { background:rgba(16,32,48,.4); }
+      .kc-editor h3 { margin:0 0 6px; }
+      .kc-editor h4 { font-size:15px; font-weight:600; margin:16px 0 8px; }
+      .kc-fields { overflow:auto; padding:0 6px 8px 2px; border-block:1px solid #dde3ea; }
+      .kc-field,.kc-format,.kc-actions { display:flex; align-items:center; gap:6px; }
+      .kc-field label { flex:1; min-width:0; overflow-wrap:anywhere; font-size:13px; }
+      .kc-field input { font-size:15px; font-weight:400; }
+      .kc-format { margin:5px 0 10px; }
+      .kc-actions { justify-content:flex-end; margin-top:12px; }
       #kc_canvas_pop { position:absolute; z-index:50; display:none; min-width:220px; background:#fff; border:1px solid #ccc;
                        border-radius:4px; padding:8px; box-shadow:0 2px 8px rgba(0,0,0,.25); font-size:.85em; }
       #kc_canvas_pop > * { display:block; margin-bottom:6px; }
@@ -12125,6 +12467,7 @@ ui <- fluidPage(lang = "en",
                        numericInput("axis_label_font_size", "Axis Label Size:",  APP_DEFAULTS$axis_label_font_size, 5, 36),
                        numericInput("axis_text_font_size",  "Axis Text Size:",   APP_DEFAULTS$axis_text_font_size, 5, 32),
                        numericInput("legend_font_size",     "Legend Font Size:", APP_DEFAULTS$legend_font_size, 5, 32),
+                       actionButton("canvas_match_text","Match legend, headers and axis titles to tick size"),
                        checkboxInput("bold_title",         "Bold Title",         APP_DEFAULTS$bold_title),
                        checkboxInput("italic_axis_labels", "Italic Axis Labels", APP_DEFAULTS$italic_axis_labels),
                        selectInput("axis_text_angle", "X-axis Text Angle:",
@@ -12209,19 +12552,17 @@ ui <- fluidPage(lang = "en",
                        h5("Panel size", style = "margin-top:12px;"),
                        radioButtons("panel_size_mode", NULL,
                                     choices = c("Fixed panel size: the figure grows around it (axes, labels, outside legend)" = "fixed",
-                                                "Fit the export size (legacy: the panel fills width x height)" = "fit"),
+                                                "Fit the export page (keep width and height)" = "fit"),
                                     selected = APP_DEFAULTS$panel_size_mode),
+                       checkboxInput("panel_square", "Square plotting boxes across figures", APP_DEFAULTS$panel_square),
+                       helpText("Axes, labels and keys sit outside the square. A custom aspect ratio in fit mode or an explicit analysis height takes priority."),
                        conditionalPanel(condition = "input.panel_size_mode == 'fixed'",
                                         fluidRow(
                                           column(6, numericInput("panel_width_mm", "Panel width (mm):", APP_DEFAULTS$panel_width_mm, 10, 400, 1)),
                                           column(6, conditionalPanel(condition = "input.panel_square == false",
                                                                      numericInput("panel_height_mm", "Panel height (mm):", APP_DEFAULTS$panel_height_mm, 10, 400, 1)))
                                         ),
-                                        checkboxInput("panel_square", "Square panel (curve figures: height = width)", APP_DEFAULTS$panel_square),
-                                        p(style = "font-size:.78em;color:#777;margin-top:-6px;",
-                                          "The size is that of the plotting area itself; the figure is sized around it. ",
-                                          "The heatmap and the metric summary use the width and height above (the square ",
-                                          "option is for the curve figures).")
+                                        helpText("Width sets the side of each square. Fitting a journal page can reduce it.")
                        )
                    )
                  ),
@@ -12244,6 +12585,7 @@ ui <- fluidPage(lang = "en",
                        selectInput("facet_letters", "Panel letters:", choices = FACET_LETTER_CHOICES, selected = APP_DEFAULTS$facet_letters),
                        selectInput("facet_size_mode", "Panel size:", choices = FACET_SIZE_CHOICES, selected = APP_DEFAULTS$facet_size_mode, width = "100%"),   # v2.28.3: full width (the long choices were cut off)
                        selectInput("facet_legends", "Legends:", choices = FACET_LEGEND_CHOICES, selected = APP_DEFAULTS$facet_legends, width = "100%"),
+                       actionButton("distinct_styles", "Keep each sample’s style across panels"),
                        selectInput("panel_style_match", "Sample styles across panels:", choices = PANEL_STYLE_MATCH_CHOICES, selected = APP_DEFAULTS$panel_style_match),
                        conditionalPanel("input.panel_style_match != 'own'",
                          p(style = "font-size:.78em;color:#777;margin-top:-6px;",
@@ -12441,11 +12783,10 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                    div(class = "panel-section",
                        h4("Axis frame", class = "panel-title"),
                        selectInput("axis_frame", "Frame around the panel:",
-                                   choices = c("Automatic (follows the Advanced Tick Customization box)" = "auto", "Box (four sides)" = "box",
-                                               "L-shaped (left and bottom)" = "L", "None (tick marks only)" = "none"),
+                                   choices = c("Automatic"="auto",FRAME_OPTIONS),
                                    selected = APP_DEFAULTS$axis_frame),
                        p(style = "font-size:.78em;color:#777;margin-top:-6px;",
-                         "Automatic is the frame the figure has always had (a box). L and None remove the top and right lines; the tick marks stay.")
+                         "Open keeps the left and bottom axes. Tick marks are independent. Analysis figures can override this setting.")
                    )
                  ),
 
@@ -12718,6 +13059,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                                         style = "flex:1;background:#f8f9fa;color:#495057;border:1px solid #ced4da;font-size:.85em;"),
                            actionButton("apply_style_pdf", "PDF vector",
                                         style = "flex:1;background:#f8f9fa;color:#495057;border:1px solid #ced4da;font-size:.85em;")),
+                       actionButton("wide_slide", "Slide 16:9"), actionButton("undo_slide", "Restore pre-slide style"),
                        p(style = "font-size:.78em;color:#777;margin-top:4px;",
                          "Band style: thin lines, no points, a shaded band, L-shaped axes. Presentation slide: 10 x 7.5 in PNG, large text, thick lines. ",
                          "PDF vector: 7 x 5 in PDF with embedded fonts. Like the presets above they only set ordinary controls."),
@@ -13067,7 +13409,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
     div(id = "main_panel", class = kc_main_class(APP_DEFAULTS$sticky_figure), role = "main", tabindex = "-1",   # v2.28.3: the main landmark (skip-link target)
       uiOutput("figure_standard_bar"),
       tabsetPanel(id = "main_tabs",
-        tabPanel("Lysis curve", br(), uiOutput("plot_container"), quick_edit_ui),
+        tabPanel("Lysis curve", br(), canvas_tools("main"), uiOutput("plot_container"), quick_edit_ui),
         # v2.23.3: the legend text, the samples as drawn (colour / marker / line words) and the legend key, one place for writing a figure legend
         tabPanel("Legend text", br(),
           div(class = "kc-legtab",
@@ -13175,6 +13517,10 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 conditionalPanel("input.analysis_type == 'auc'",
                   selectInput("auc_style", "Style:", choices = c("Dot plot (replicates, mean bar)" = "dot", "Bar (mean \u00b1 error, replicates as points)" = "bar"),
                               selected = APP_DEFAULTS$auc_style),
+                  selectInput("auc_orientation","Sample labels",c("Automatic"="auto","On the left"="left","Below"="below")),
+                  conditionalPanel("input.panel_size_mode == 'fixed'",
+                    checkboxInput("auc_lock_size","Keep the whole AUC figure at journal width and height",TRUE),
+                    helpText("An explicit AUC panel size takes priority. In fit mode the export dimensions set the page.")),
                   p(style = "font-size:.78em;color:#777;",
                     "The area under each replicate curve (baseline and window as set under Statistics > Area under the curve), the mean and the main ",
                     "figure's error measure. The table with the relative AUC and the comparisons is on the Statistics tab.")),
@@ -13304,18 +13650,22 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               ),
               column(3,
                 p(style = "font-size:.82em;color:#555;",
-                  "Same fonts, line weights, legend, colours and export size as the main figure ",
-                  "(journal preset included), so panels assemble without rescaling."),
-                kc_copy_button("analysis", style = "width:100%;margin-bottom:6px;"),
-                downloadButton("downloadAnalysisPlot", "Download figure", style = "width:100%;"),
+                  "Check the full page dimensions in Quick save. In fixed mode, Match main plot box copies the axes area. Titles and keys can change the page size."),
+                conditionalPanel("output.analysis_key_state === 'key' || output.analysis_key_state === 'labels'",
+                  kc_copy_button("analysis", style = "width:100%;margin-bottom:6px;"),
+                  downloadButton("downloadAnalysisPlot", "Download figure", style = "width:100%;")),
                 br(), br(),
-                downloadButton("downloadAnalysisLegendKey", "Download legend key", style = "width:100%;"),
+                conditionalPanel("output.analysis_key_state === 'key'",
+                  downloadButton("downloadAnalysisLegendKey", "Download legend key", style = "width:100%;")),
                 figure_key_tools_ui("analysis"),
                 br(), br(),
                 downloadButton("downloadAnalysisStatsCSV", "Download statistics (CSV)", style = "width:100%;")
               )
             )
           ),
+          conditionalPanel("output.analysis_key_state === 'unavailable'",helpText("Figure unavailable. Check the message in the preview before exporting.")),
+          conditionalPanel("output.analysis_key_state === 'labels'",helpText("No separate graphic key. Use Copy legend text for the caption.")),
+          conditionalPanel("output.analysis_key_state === 'key' || output.analysis_key_state === 'labels'",canvas_tools("analysis")),
           uiOutput("analysis_container"),
           uiOutput("analysis_dl_under"),   # v2.37.0: the download, named, right under the figure
           conditionalPanel("input.analysis_type == 'metric_explorer'",
@@ -13379,7 +13729,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               "and download: the complete figure with a, b, c labels, without assembling it in Inkscape. ",
               "Export format and DPI come from the Export settings; a panel whose figure is not ",
               "available is left out.")),
-          uiOutput("compose_container")),
+          canvas_tools("compose"), uiOutput("compose_container")),
         # ── Dashboard (v2.11) ─────────────────────────────────────────────────
         # ── Compare (v2.22): a second dataset beside the main one ─────────────────
         tabPanel("Compare", br(),
@@ -13422,7 +13772,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 downloadButton("downloadCompareLegendKey", "Download legend key", style = "width:100%;"),
                 figure_key_tools_ui("compare"),
                 uiOutput("compare_note")))),
-          uiOutput("compare_container")),
+          canvas_tools("compare"), uiOutput("compare_container")),
         tabPanel("Dashboard", br(),
           uiOutput("dash_cards"),
           uiOutput("dash_qc"),
@@ -13449,6 +13799,19 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
         ),
         # ── Statistics (v2.16): the descriptive statistics, reviewable without the sidebar ──
         tabPanel("Statistics", br(),
+          div(style="padding:12px;background:#eef5f7;margin-bottom:12px;",
+            strong("Choose a comparison"),
+            fluidRow(column(6, selectInput("canvas_question", "What are you comparing?",
+              c("An outcome across groups"="groups","Several groups against a reference"="control",
+                "Repeated readings over time"="time","Area under the curve"="auc","Distribution and residuals"="qq"))),
+              column(6, selectInput("canvas_design", "What is independent?",
+                c("Unsure"="unknown","Separate experimental units"="independent","Matched or paired units"="paired",
+                  "Repeated readings on the same units"="repeated","Technical repeats only"="technical")))),
+            uiOutput("canvas_advice"),
+            tags$button(type="button",class="btn btn-default", "Go to relevant section",
+              onclick="var v=document.getElementById('canvas_question').value;var d=document.getElementById(v==='control'?'tcmp_section':'guide_'+v); if(d){d.open=true;d.scrollIntoView({block:'start'});}"),
+            actionButton("canvas_show_plot","Open related figure")),
+
           p(style = "font-size:.85em;color:#555;",
             "Everything the reports and CSV downloads contain, in one place: review it here, ",
             "download each table, and edit the Methods paragraph that goes into the reports."),
@@ -13633,7 +13996,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               uiOutput("s22_describe_note"),
               div(style = "overflow-x:auto;", tableOutput("s22_describe_table")),
               downloadButton("downloadDescribeCSV", "Column statistics (CSV)"))),
-          tags$details(class = "stats-section",
+          tags$details(id="guide_qq", class = "stats-section",
             tags$summary(tags$b("Assumption checks")),
             div(class = "panel-section",
               p(style = "font-size:.78em;color:#777;",
@@ -13641,7 +14004,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 "(median-centred Levene) and Bartlett tests for equal variances, for the metrics chosen under Column statistics. The Q-Q ",
                 "figure shows the pooled residuals of one metric against normal quantiles."),
               p(class = "stats-note", S22_NOTE_N3, " Read these as warnings, not as proof of normality: with three replicates per sample ",
-                "the Welch / Games-Howell family (no equal-variance assumption) is the safe default."),
+                "even large departures can be hard to detect. Check the design and inspect the individual values."),
               h5("Normality (Shapiro-Wilk)"),
               div(style = "overflow-x:auto;", tableOutput("s22_normality_table")),
               h5("Equal variances"),
@@ -13651,9 +14014,9 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                                       selected = APP_DEFAULTS$s22_qq_metric)),
                 column(8, br(), downloadButton("downloadQQFigure", "Q-Q figure"), downloadButton("downloadQQLegendKey", "Q-Q legend key"),   # v2.29.1: the legend-key rule here too
                        downloadButton("downloadNormalityCSV", "Normality (CSV)"), downloadButton("downloadVarianceCSV", "Variance tests (CSV)"))),
-              uiOutput("s22_qq_container"),
+              canvas_tools("qq"), uiOutput("s22_qq_container"),
               div(class = "kc-key-tools", uiOutput("s22_qq_legend_text")))),
-          tags$details(class = "stats-section",
+          tags$details(id="guide_groups", class = "stats-section",
             tags$summary(tags$b("Post-hoc comparison (method)")),
             div(class = "panel-section",
               p(style = "font-size:.78em;color:#777;",
@@ -13667,7 +14030,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               h5("Pairwise comparisons"),
               div(style = "overflow-x:auto;", tableOutput("s22_posthoc_table")),
               downloadButton("downloadPosthocCSV", "Omnibus and post-hoc (CSV)"))),
-          tags$details(class = "stats-section",
+          tags$details(id="guide_time", class = "stats-section",
             tags$summary(tags$b("Time-course ANOVA")),
             div(class = "panel-section",
               p(style = "font-size:.78em;color:#777;",
@@ -13685,7 +14048,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               div(style = "overflow-x:auto;", tableOutput("s22_pertime_table")),
               downloadButton("downloadTCAnovaCSV", "Two-way ANOVA (CSV)"),
               downloadButton("downloadPerTimeCSV", "Per-time comparisons (CSV)"))),
-          tags$details(class = "stats-section",
+          tags$details(id="guide_auc", class = "stats-section",
             tags$summary(tags$b("Area under the curve")),
             div(class = "panel-section",
               p(style = "font-size:.78em;color:#777;",
@@ -13700,11 +14063,12 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 column(2, textInput("auc_from", "From time:", APP_DEFAULTS$auc_from, placeholder = "start")),
                 column(2, textInput("auc_to", "To time:", APP_DEFAULTS$auc_to, placeholder = "end")),
                 column(2, checkboxInput("auc_relative", "Relative to the reference", APP_DEFAULTS$auc_relative))),
-              checkboxInput("auc_common_window", "Same time range for every curve (when the samples were read over different times, use the range they all share)",
+              checkboxInput("auc_common_window", "Use the time range shared by samples (individual replicates can still be shorter)",
                             APP_DEFAULTS$auc_common_window),
               checkboxInput("auc_extend_last", "Carry a curve whose readings stop early at its last reading to the end of the run (only curves that had already fallen to half their peak: a lysed well no longer read)",
                             APP_DEFAULTS$auc_extend_last),
               uiOutput("s22_auc_note"),
+              canvas_tools("auc"),
               downloadButton("downloadAUCFigure", "Download the AUC figure (AUC per sample)", style = "margin:4px 0 8px;"),   # v2.37.0
               h5("AUC per sample"),
               div(style = "overflow-x:auto;", tableOutput("s22_auc_table")),
@@ -13742,7 +14106,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               div(style = "overflow-x:auto;", tableOutput("s22_onesample_table")),
               downloadButton("downloadOneSampleCSV", "One-sample tests (CSV)"))),
           tags$details(class = "stats-section",
-            tags$summary(tags$b("All v2.22 tables (archive)")),
+            tags$summary(tags$b("Download statistics tables and methods")),
             div(class = "panel-section",
               p(style = "font-size:.78em;color:#777;",
                 "Every table of the sections above and of the Curve fitting tab (fit statistics, lysis models, exponential window, compare fits, 4PL EC50 when ",
@@ -13811,7 +14175,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                   "The growth-model fitter has no weights: the growth fits above stay unweighted. Weighted AICc values are comparable only between fits with the same weights.")))),
           uiOutput("fit_note"),
           uiOutput("fit_overlay_note"),
-          uiOutput("fit_container"),
+          canvas_tools("fit"), uiOutput("fit_container"),
           h4("Fitted parameters", style = "margin-top:18px;"),
           uiOutput("fit_table_ui"),
           uiOutput("fit_summary_block"),
@@ -13826,7 +14190,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
           div(style = "overflow-x:auto;", tableOutput("fit_ext_table")),
           downloadButton("downloadFitExtCSV", "Fit statistics (CSV)"),
           h5("Residuals of the best model", style = "margin-top:14px;"),
-          uiOutput("fit_resid_container"),
+          canvas_tools("residual"), uiOutput("fit_resid_container"),
           downloadButton("downloadFitResidFigure", "Residual figure"), downloadButton("downloadFitResidLegendKey", "Residual figure legend key"),   # v2.29.1
           div(class = "kc-key-tools", uiOutput("fit_resid_legend_text")),
           h4("Lysis models (decay after the peak)", style = "margin-top:22px;"),
@@ -14485,7 +14849,7 @@ server <- function(input, output, session) {
   # id), shows it in a box to type over, and sends the name back (kc_dl_name); that name is used for that one download.
   # Each handler is recorded by its output id when its button is bound (Shiny passes the id to the render function).
   # v2.40.0: the background a figure is saved on: transparent when chosen (JPEG has no transparency: white)
-  legend_see_through <- function() identical(sel1("legend_background", "white"), "transparent") || identical(sel1("figure_background", "white"), "transparent")
+  legend_see_through <- function() identical(sel1("legend_background", "transparent"), "transparent") || identical(sel1("figure_background", "white"), "transparent")
   export_bg <- function(fmt = sel1("export_format", "svg")) if (identical(sel1("figure_background", "white"), "transparent") && !identical(fmt, "jpeg")) "transparent" else "white"
   dl_registry <- new.env(); dl_pending <- new.env()
   dl_ext <- function(f) { m <- regmatches(f, regexpr("(\\.tar)?\\.[A-Za-z0-9]{1,6}$", f)); if (length(m)) m else "" }
@@ -15410,7 +15774,7 @@ server <- function(input, output, session) {
                            "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "panel_one_pick", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
-                           "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22: one-click style buttons
+                           "apply_style_band", "apply_style_slide", "apply_style_pdf", "wide_slide", "undo_slide", "fit_target", "distinct_styles")   # v2.22: one-click style buttons
       # Per-sample dynamic input prefixes — handled separately below
       sample_prefixes <- c("line_type_","shape_","shape_filled_","color_selector_",
                            "color_","use_rgb_","red_","green_","blue_","alpha_",
@@ -15427,7 +15791,7 @@ server <- function(input, output, session) {
       
       # Global visual settings: everything that isn't data-specific or per-sample
       global_settings <- all_inputs[vapply(names(all_inputs), function(nm)
-        !(nm %in% data_inputs) && !is_sample_inp(nm) && !is_table_state_key(nm), logical(1))]
+        !(nm %in% data_inputs) && (!startsWith(nm, "canvas_") || nm == "canvas_edit") && !is_sample_inp(nm) && !is_table_state_key(nm), logical(1))]
       
       # Per-sample aesthetics keyed by sample name
       sample_aesthetics <- list()
@@ -15768,7 +16132,7 @@ server <- function(input, output, session) {
                          "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "panel_one_pick", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
-                         "apply_style_band", "apply_style_slide", "apply_style_pdf")   # v2.22
+                         "apply_style_band", "apply_style_slide", "apply_style_pdf", "wide_slide", "undo_slide", "fit_target", "distinct_styles")   # v2.22
     sample_prefixes <- c("line_type_","shape_","shape_filled_","color_selector_",
                          "color_","use_rgb_","red_","green_","blue_","alpha_",
                          "use_hex_","hex_color_","legend_label_","apply_rgb_","apply_hex_",
@@ -15796,7 +16160,7 @@ server <- function(input, output, session) {
     is_sample_key <- rep(FALSE, length(gkeys))
     for (pfx in sample_prefixes) is_sample_key <- is_sample_key | startsWith(gkeys, pfx)
     is_sample_key <- is_sample_key & !(gkeys %in% global_exceptions)
-    skip_key <- gkeys %in% data_inputs | is_sample_key | is_table_state_key(gkeys) |
+    skip_key <- gkeys %in% data_inputs | (startsWith(gkeys, "canvas_") & gkeys != "canvas_edit") | is_sample_key | is_table_state_key(gkeys) |
                 (gkeys %in% "enable_time_filter" & !isTRUE(load_ctx$project))   # v2.28.3: a settings file leaves the time filter alone
     unk_key  <- !skip_key & !(gkeys %in% inp_names) & !grepl("^(region|marker)_.*_[0-9]+$", gkeys)   # v2.26.1: drawn later from the file (dyn_init)
     ignored_unknown <- gkeys[unk_key]
@@ -15822,7 +16186,9 @@ server <- function(input, output, session) {
       val <- chk$value
       if (isTRUE(chk$clamped)) n_clamped <- n_clamped + 1L
       tryCatch({
-        if (nm %in% c("pheno_metrics", "boot_metrics", "s22_metrics")) {
+        if (nm %in% c("panel_size_mode","export_units")) {
+          updateRadioButtons(session,nm,selected=val)
+        } else if (nm %in% c("journal_family","journal_columns","pheno_metrics", "boot_metrics", "s22_metrics")) {
           updateSelectInput(session, nm, selected = val)            # v2.19: a multi-select, not a checkbox group
         } else if (identical(nm, "nb_date") && is.character(val) && length(val) == 1) {
           updateDateInput(session, nm, value = tryCatch(as.Date(val), error = function(e) NULL))   # v2.22: notes_date of an old file
@@ -15845,20 +16211,33 @@ server <- function(input, output, session) {
     }
     # v2.40.0: a file saved before the legend's columns and the figure background existed opens with their defaults (one
     # column, white), not with what this session had (the columns dragged on another figure stayed on the opened one)
-    for (nm in setdiff(c("legend_ncol", "figure_background"), names(global))) tryCatch({
-      if (identical(nm, "figure_background")) updateRadioButtons(session, nm, selected = APP_DEFAULTS[[nm]])
+    # v2.44.1: a file saved before the legend background existed (v2.37) had a white legend: it opens white, not with the
+    # transparent default of new sessions
+    # v2.44.1: and one saved before the AUC page lock and label side existed (v2.42) keeps its AUC layout: labels below,
+    # the page not locked to the journal size
+    # v2.44.1: before v2.42 (no auc_lock_size in the file) the square switch did nothing in fit mode: a fit-mode file from
+    # then fills its page as it did
+    pre242_fit <- !("auc_lock_size" %in% names(global)) &&
+      identical(as.character(unlist(global[["panel_size_mode"]]))[1], "fit")
+    for (nm in c(setdiff(c("legend_ncol", "figure_background", "legend_background", "auc_orientation", "auc_lock_size"), names(global)),
+                 if (pre242_fit) "panel_square")) tryCatch({
+      if (identical(nm, "legend_background")) updateSelectInput(session, nm, selected = "white")
+      else if (identical(nm, "auc_orientation")) updateSelectInput(session, nm, selected = "below")
+      else if (identical(nm, "auc_lock_size")) updateCheckboxInput(session, nm, value = FALSE)
+      else if (identical(nm, "panel_square")) updateCheckboxInput(session, nm, value = FALSE)
+      else if (identical(nm, "figure_background")) updateRadioButtons(session, nm, selected = APP_DEFAULTS[[nm]])
       else updateNumericInput(session, nm, value = APP_DEFAULTS[[nm]]) }, error = function(e) invisible(NULL))
     
     # ── Apply per-sample aesthetics for any matching names ────────────────────
     apply_imported_sample_aesthetics()
     
-    cur_samps   <- isolate(sel_samples())
+    cur_samps   <- if (isTRUE(load_ctx$project)) rv$od_vars else isolate(sel_samples())
     saved_names <- names(sample_aes)
     matched     <- intersect(cur_samps,  saved_names)
     unmatched   <- setdiff(saved_names,  cur_samps)
     
     sample_msg <- if (length(saved_names) == 0) "No sample styles in file."
-    else paste0(length(matched), "/", length(saved_names), " sample style(s) applied.")
+    else paste0(length(matched), "/", length(saved_names), " sample style(s) matched.")
     
     details_html <- if (length(saved_names) > 0) {
       match_lines   <- if (length(matched)   > 0)
@@ -17107,6 +17486,7 @@ server <- function(input, output, session) {
       legend.text       = element_text(size = nin("legend_font_size", 14), face = leg_face),
       legend.title      = element_text(size = nin("legend_font_size", 14), face = leg_face),
       # v2.37.0: or see-through: white at 0 % opacity, so the box is still there (invisible) for the legend drag to find
+      legend.box.background = element_blank(),
       legend.background = element_rect(fill = if (legend_see_through()) "#FFFFFF00" else "white", color = leg_bord),   # v2.40.0: see-through with a see-through figure too
       legend.key        = element_rect(fill = NA),
       panel.border      = element_rect(color = "black", fill = NA, linewidth = axis_lw)
@@ -17153,13 +17533,7 @@ server <- function(input, output, session) {
     if (identical(frame, "auto")) {
       if (!isTRUE(input$use_advanced_ticks))          # theme_pubr draws axis lines
         layers <- c(layers, list(theme(axis.line = element_line(linewidth = axis_lw))))
-    } else if (identical(frame, "box")) {
-      layers <- c(layers, list(theme(axis.line = element_blank())))
-    } else if (identical(frame, "L")) {
-      layers <- c(layers, list(theme(panel.border = element_blank(), axis.line = element_line(color = "black", linewidth = axis_lw))))
-    } else if (identical(frame, "none")) {
-      layers <- c(layers, list(theme(panel.border = element_blank(), axis.line = element_blank())))
-    }
+    } else if (frame %in% FRAME_OPTIONS) layers <- c(layers,list(frame_theme(frame,axis_lw)))
     if (is.numeric(leg_key) && is.finite(leg_key) && leg_key > 0)
       layers <- c(layers, list(theme(legend.key.size = unit(leg_key, "mm"))))
     if (identical(sel1("figure_background", "white"), "transparent"))   # v2.40.0: a see-through figure (the page and the panel)
@@ -17301,7 +17675,7 @@ server <- function(input, output, session) {
       if (!is.null(types) && !(ty %in% types)) next
       v <- rv$afig_cfg[[ty]][[f]]
       tryCatch(if (f %in% AFIG_NUM_FIELDS) updateNumericInput(session, nm, value = if (is.null(v)) NA else v)
-               else if (f %in% c("legend", "sort")) updateSelectInput(session, nm, selected = v %||% "")
+               else if (f %in% c("legend", "sort", FRAME_EDIT)) updateSelectInput(session, nm, selected = v %||% "")
                else updateTextInput(session, nm, value = v %||% ""), error = function(e) NULL)
     }
   }
@@ -17323,6 +17697,13 @@ server <- function(input, output, session) {
       p(style = "font-size:.75em;color:#777;margin:2px 0 6px;",
         "Kept for this figure only and saved in the project. Blank = automatic. Click a title, an axis title or a name on the ",
         "figure to edit it there; drag the key to move it."),
+      selectInput(afig_id(ty,"frame"),"Axis frame",c("Use global frame"="",FRAME_OPTIONS),selected=val("frame"),selectize=FALSE),
+      two(selectInput(afig_id(ty,"grid"),"Grid lines",c("Inherit"="","Off"="off","Horizontal"="y","Vertical"="x","Both"="both"),selected=val("grid"),selectize=FALSE),
+          selectInput(afig_id(ty,"ticks"),"Tick marks",c("Inherit"="","Outside"="out","Inside"="in","Hidden"="off"),selected=val("ticks"),selectize=FALSE)),
+      two(num("axis_pt","Axis weight (pt)",0.1,4,0.1),num("tick_mm","Tick length (mm)",0,8,0.2)),
+      two(num("tick_pt","Tick text (pt)",4,48,0.5),num("label_pt","Axis titles (pt)",4,48,0.5)),
+      two(num("title_pt","Title (pt)",4,48,0.5),num("key_pt","Legend (pt)",4,48,0.5)),
+      num("curve_pt","Curve weight (pt)",0.1,8,0.1),
       txt("title", "Title:", "none"),
       two(txt("xlab", "X-axis title:"), txt("ylab", "Y-axis title:")),
       two(if ("legend" %in% caps) selectInput(leg_id, "Legend:", setNames(unname(PANEL_CFG_LEGEND_CHOICES), sub("^As the figure$", "Automatic", names(PANEL_CFG_LEGEND_CHOICES))), selected = val("legend")),
@@ -17332,6 +17713,8 @@ server <- function(input, output, session) {
       three(num("xmin", "X min:"), num("xmax", "X max:"), num("xstep", "X tick every:", 0)),
       three(num("ymin", "Y min:"), num("ymax", "Y max:"), num("ystep", "Y tick every:", 0)),
       conditionalPanel("input.panel_size_mode == 'fixed'",
+        actionButton("afig_match_main","Match main plot box",class="btn-xs"),
+        helpText("Copies one plotting area. The page grows around its labels and key. This overrides the AUC page lock."),
         two(num("panel_w", "Panel width (mm):", 10, 400, 1), num("panel_h", "Panel height (mm):", 10, 400, 1))),
       conditionalPanel("input.panel_size_mode != 'fixed'",
         two(num("export_w", "Figure width (mm):", 20, 600, 1), num("export_h", "Figure height (mm):", 20, 600, 1))),
@@ -17339,18 +17722,26 @@ server <- function(input, output, session) {
       if ("sort" %in% caps) selectInput(afig_id(ty, "sort"), "Sample order:", AFIG_SORT_CHOICES, selected = val("sort")),
       actionButton("afig_reset", "Reset this figure", class = "btn-xs", style = "margin-bottom:6px;"))
   })
+  observeEvent(input$afig_match_main, {
+    req(fixed_mode(),rv$data,sel_samples())
+    ty <- sel1("analysis_type","metric_summary")
+    mm <- attr(main_fixed_info(),"panel_mm")
+    req(length(mm)==2,all(is.finite(mm)))
+    for (i in 1:2) updateNumericInput(session,afig_id(ty,c("panel_w","panel_h")[i]),value=round(mm[i],3))
+  },ignoreInit=TRUE)
   observeEvent(input$afig_reset, {
     ty <- sel1("analysis_type", "metric_summary")
     rv$afig_cfg[[ty]] <- NULL
     for (f in AFIG_FIELDS) { nm <- afig_id(ty, f); if (!is.null(input[[nm]]))
       tryCatch(if (f %in% AFIG_NUM_FIELDS) updateNumericInput(session, nm, value = NA)
-               else if (f %in% c("legend", "sort")) updateSelectInput(session, nm, selected = "")
+               else if (f %in% c("legend", "sort", FRAME_EDIT)) updateSelectInput(session, nm, selected = "")
                else updateTextInput(session, nm, value = ""), error = function(e) NULL) }
   })
   # The key of an analysis figure dragged on the figure (the page script's kc_afig_legend_drop): inside its panel = that place,
   # dropped outside = that side
   observeEvent(input$kc_afig_legend_drop, {
     d <- input$kc_afig_legend_drop; ty <- sel1("analysis_type", "metric_summary"); if (!is.list(d)) return()
+    if (!is.null(d$panel) && !identical(d$panel,ty)) return()
     cfg <- rv$afig_cfg[[ty]] %||% list()
     if (isTRUE(d$inside)) {
       fx <- min(max(afig_num(d$fx), 0), 1); fy <- min(max(afig_num(d$fy), 0), 1); if (!is.finite(fx) || !is.finite(fy)) return()
@@ -17558,18 +17949,46 @@ server <- function(input, output, session) {
       rv$panel_cfg[[k]] <- cfg; return()
     }
     if (isTRUE(as.logical(unlist(d$inside))[1])) {
-      cl <- function(v) { v <- suppressWarnings(as.numeric(unlist(v))[1]); if (is.finite(v)) round(min(max(v, 0), 1), 3) else 0.98 }
+      cl <- function(v) { v <- suppressWarnings(as.numeric(unlist(v))[1]); if (is.finite(v)) round(min(max(v, 0), 1), 3) else NA_real_ }
       fx <- cl(d$fx); fy <- cl(d$fy)
+      if (!is.finite(fx) || !is.finite(fy)) return()
       cfg$legend <- "inside-custom"; cfg$legend_x <- fx; cfg$legend_y <- fy
       updateNumericInput(session, panel_cfg_id(g, "legend_x"), value = fx); updateNumericInput(session, panel_cfg_id(g, "legend_y"), value = fy)
       updateSelectInput(session, panel_cfg_id(g, "legend"), selected = "inside-custom")
     } else {
-      side <- as.character(unlist(d$side))[1]; if (is.na(side) || !side %in% c("right", "bottom", "top", "left")) side <- "right"
+      side <- as.character(unlist(d$side))[1]; if (is.na(side) || !side %in% c("right", "bottom", "top", "left")) return()
       cfg$legend <- side
       updateSelectInput(session, panel_cfg_id(g, "legend"), selected = side)
     }
     rv$panel_cfg[[k]] <- cfg
   })
+  # Measure the non-data part on the export device. Keep the original plots for key downloads.
+  fit_cell <- function(pg, mm) {
+    if (!inherits(pg,"ggplot") || !is.null(attr(pg,"matrix_legend")) ||
+        isTRUE(attr(pg,"kc_fig_type") %in% c("heatmap","phenotype_heatmap"))) return(pg)
+    side <- pg$theme$legend.position %||% "right"
+    if (!isTRUE(side %in% c("left","right","bottom","top"))) return(pg)
+    g <- tryCatch(fixed_panel_grob(pg,40,40,wrap_legend=FALSE),error=function(e) NULL)
+    extra <- attr(g,"size_mm") - 40
+    if (length(extra)!=2L || any(!is.finite(extra))) return(pg)
+    short <- mm - extra < c(24,18)
+    # v2.44.1: the key goes only when taking it away frees the side that is short of room (a key on the right does not
+    # help a cell that is too low)
+    if (any(short) && any(grepl("^guide-box",g$layout$name) & !vapply(g$grobs,inherits,logical(1),"zeroGrob"))) {
+      g0 <- tryCatch(fixed_panel_grob(pg + theme(legend.position="none"),40,40,wrap_legend=FALSE),error=function(e) NULL)
+      extra0 <- attr(g0,"size_mm") - 40
+      if (length(extra0)!=2L || any(!is.finite(extra0))) extra0 <- c(0,0)
+      if (!any(short & (extra0 < extra - 0.5))) return(pg)
+      guard_notify("cell_key","Outside key moved off the page to keep the axes readable. Save the legend key or Figure kit, or use a wider layout.")
+      pg <- pg + theme(legend.position="none")
+      if (mm[1] < 60 && is.null(attr(pg,"kc_fig_type"))) {   # v2.44.1: the minor ticks stay (their guide thins the labels too)
+        xg <- tryCatch(pg$scales$get_scales("x")$guide, error = function(e) NULL)
+        pg <- pg + guides(x = if (inherits(xg, "prism_minor")) ggprism::guide_prism_minor(check.overlap = TRUE) else guide_axis(check.overlap = TRUE))
+      }
+      attr(pg,"kc_separate_key") <- TRUE
+    }
+    pg
+  }
   panel_composite <- function(plots = main_group_plots(min_panels = 2L)) {   # v2.39.0: or the panels of one GIF frame
     n <- length(plots); if (n < 2L) return(NULL)
     let <- sel1("facet_letters", "none"); tags_on <- let %in% FACET_LETTER_STYLES; tag_case <- if (identical(let, "upper")) "A" else "a"
@@ -17578,10 +17997,16 @@ server <- function(input, output, session) {
     fnc <- suppressWarnings(as.numeric(input$facet_ncol)); nc <- if (length(fnc) == 1L && is.finite(fnc) && fnc >= 1) min(as.integer(fnc), n) else ggplot2::wrap_dims(n)[2]
     nr <- ceiling(n / nc)
     tsz <- nin("compose_tag_size", 8); fnt <- sel1("font_family", "Arial")
-    if (!fixed_mode()) return(compose_figure(plots, ncol = nc, tag_size = tsz, font = fnt, tag_case = tag_case, tags_on = tags_on,
-                                             tag_labels = tag_labels, whole_tag = whole, whole_size = nin("panel_label_size", 8)))
+    if (!fixed_mode()) {
+      plots <- lapply(plots,fit_cell,mm=export_size_in()*25.4/c(nc,nr))
+      cmp <- compose_figure(plots, ncol = nc, tag_size = tsz, font = fnt, tag_case = tag_case, tags_on = tags_on,
+                                             tag_labels = tag_labels, whole_tag = whole, whole_size = nin("panel_label_size", 8))
+      attr(cmp,"kc_separate_key") <- any(vapply(plots,function(pg) isTRUE(attr(pg,"kc_separate_key")),logical(1)))
+      return(cmp)
+    }
     d <- panel_dims_mm("main"); fsm <- sel1("facet_size_mode", "share")
     pd <- if (identical(fsm, "each")) d else if (identical(fsm, "share")) pmax(10, d / c(nc, nr)) else d
+    if (square_boxes()) pd <- rep(min(pd),2)
     items <- lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2]))
     if (startsWith(fsm, "fit_")) {
       fam <- sel1("journal_family", "asm")
@@ -17610,7 +18035,7 @@ server <- function(input, output, session) {
     }
     n <- length(plots); fnc <- suppressWarnings(as.numeric(input$facet_ncol))
     nc <- if (length(fnc) == 1L && is.finite(fnc) && fnc >= 1) min(as.integer(fnc), n) else ggplot2::wrap_dims(n)[2]
-    es <- export_size_in(); list(fig = plots[[k]] + labs(tag = NULL), size_in = c(safe_figure_size_in(es[1] / nc, es[2] / ceiling(n / nc))))
+    es <- export_size_in(); list(fig = fit_cell(plots[[k]],es*25.4/c(nc,ceiling(n/nc))) + labs(tag = NULL), size_in = c(safe_figure_size_in(es[1] / nc, es[2] / ceiling(n / nc))))
   }
   panel_names_now <- function() {
     if (!isTRUE(input$facet_by_group) || !panel_legend_mode()) return(character(0))
@@ -17999,8 +18424,8 @@ server <- function(input, output, session) {
       plot_data$err_lo <- lo_val
       plot_data$err_hi <- plot_data$mean_value + err_vals * em
       if (sel1("error_type", APP_DEFAULTS$error_type) %in% c("range", "iqr")) {          # v2.22: asymmetric about the mean (min-max / 25th-75th percentile)
-        rpb <- replicate_bounds(tryCatch(rep_data(samples = samples), error = function(e) NULL))
-        ab  <- asymmetric_error_bounds(plot_data, rpb, sel1("error_type"), em)
+        rp_bounds <- tryCatch(rep_data(samples = samples), error = function(e) NULL)
+        ab  <- curve_intervals(plot_data, sel1("error_type"), em, rp_bounds)
         lo_a <- ab$lo
         if (identical(sel1("y_scale_type"), "log")) {
           y_fl <- if (!isTRUE(input$error_log_floor %||% TRUE)) 1e-9
@@ -18011,7 +18436,7 @@ server <- function(input, output, session) {
         } else if (isTRUE(input$asymmetric_error)) lo_a <- pmax(lo_a, 0)
         plot_data$err_lo <- lo_a; plot_data$err_hi <- ab$hi
       }
-      eb_data <- plot_data[!is.na(plot_data$err_lo) & !is.na(plot_data$err_hi), , drop = FALSE]
+      eb_data <- band_runs(plot_data, is.finite(plot_data$err_lo) & is.finite(plot_data$err_hi))
 
       dm <- dm0
       if (dm %in% c("shadow", "combo")) {
@@ -18019,7 +18444,7 @@ server <- function(input, output, session) {
         p <- p +
           geom_ribbon(data = eb_data,
                       aes(x = time, ymin = err_lo, ymax = err_hi,
-                          group = variable, fill = I(band_col)),
+                          group = .run, fill = I(band_col)),
                       alpha = if (identical(dm, "combo")) input$shadow_alpha * 0.6 else input$shadow_alpha,
                       color = NA, inherit.aes = FALSE, show.legend = FALSE)
       } else {
@@ -18074,11 +18499,12 @@ server <- function(input, output, session) {
           y_fq <- if (isTRUE(input$custom_y_limits)) eff_limits("y", plot_data)[1] else if (isTRUE(input$use_advanced_ticks)) 10^ylog_min_or() else 1e-9
           qb$q025 <- pmax(qb$q025, y_fq); qb$q975 <- pmax(qb$q975, y_fq); qb$q25 <- pmax(qb$q25, y_fq); qb$q75 <- pmax(qb$q75, y_fq)
         }
+        qb <- band_runs(qb, qb$n >= 2 & is.finite(qb$q025) & is.finite(qb$q975))
         qb$band_col <- unname(band_cols[as.character(qb$variable)])
         p <- p +
-          geom_ribbon(data = qb, aes(x = time, ymin = q025, ymax = q975, group = variable, fill = I(band_col)),
+          geom_ribbon(data = qb, aes(x = time, ymin = q025, ymax = q975, group = .run, fill = I(band_col)),
                       alpha = input$qband_outer_alpha %||% 0.15, color = NA, inherit.aes = FALSE, show.legend = FALSE) +
-          geom_ribbon(data = qb, aes(x = time, ymin = q25, ymax = q75, group = variable, fill = I(band_col)),
+          geom_ribbon(data = qb, aes(x = time, ymin = q25, ymax = q75, group = .run, fill = I(band_col)),
                       alpha = input$qband_inner_alpha %||% 0.40, color = NA, inherit.aes = FALSE, show.legend = FALSE)
       }
     }
@@ -18496,11 +18922,13 @@ server <- function(input, output, session) {
         mh <- if (fam %in% names(JOURNAL_PRESETS)) JOURNAL_PRESETS[[fam]]$max_h else NA
         attr(p, "kc_panel_fit") <- c(width = tw, max_h = if (is.numeric(mh)) mh else NA_real_)
       }
+      if (square_boxes() && fsm=="share") attr(p,"kc_square_share") <- TRUE
       attr(p, "kc_panels") <- grp_map
       if (identical(sel1("facet_letters", "none"), "prefixed")) pl_lab <- ""   # v2.26.0: the parts "A1, A2" carry the figure's letter
     }
     if (isTRUE(input$custom_aspect_ratio))
       p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
+    else if (!fixed_mode() && square_boxes()) p <- p + theme(aspect.ratio=1)
 
     # Optional publication caption describing the error measure and replicate count.
     # Purely additive: NULL (unchanged output) unless the user opts in AND error bars
@@ -18518,10 +18946,12 @@ server <- function(input, output, session) {
                       is.numeric(nin("error_multiplier")) &&
                       nin("error_multiplier") != 1)
         paste0(nin("error_multiplier"), "× ") else ""
+      geometry <- if (dm0 %in% c("shadow", "combo")) "Shaded bands: " else "Error bars: "
       err_caption <- if (sel1("error_type", APP_DEFAULTS$error_type) %in% c("range", "iqr"))            # v2.22: asymmetric measures are not "mean +/- x"
-        paste0("Error bars: ", mult_txt, if (identical(sel1("error_type"), "range")) "range (minimum to maximum)" else "interquartile range", " (", n_txt, ").")
-      else paste0("Error bars: ", mult_txt, "mean ± ", err_lab,
+        paste0(geometry, mult_txt, if (identical(sel1("error_type"), "range")) "range (minimum to maximum)" else "interquartile range", " (", n_txt, ").")
+      else paste0(geometry, mult_txt, "mean ± ", err_lab,
                   " (", n_txt, ").")
+      if (all(plot_data$n < 2)) err_caption <- "Uncertainty unavailable (n < 2)."
     } else if (isTRUE(input$show_error_caption) && identical(dm0, "quantile_bands") &&
                !is.null(plot_data$n) && length(plot_data$n) > 0) {              # v2.22
       n_rng <- range(plot_data$n, na.rm = TRUE)
@@ -18660,24 +19090,24 @@ server <- function(input, output, session) {
   CURVE_KINDS <- c("main", "main_by_group", "growth_rate", "od_rate", "normalized", "replicate_overlay", "landmarks", "dose_response",
                    "metric_explorer", "fit_overlay", "phases", "difference", "compare",
                    "per_time", "qq", "fit_residuals")   # v2.19: the fit figure is square, v2.20: so are the phases and separation figures; the phenotype heatmap (like the OD heatmap) is not
-  # Panel (plotting area) size in mm for a figure kind: curve figures are square when
-  # panel_square is on; the metric summary and heatmap use width x height as given.
+  square_boxes <- function() isTRUE(input$panel_square %||% TRUE)
+  # Square data areas are independent of outer margins and legends.
   panel_dims_mm <- function(kind = "main") {
     cl <- function(x, d) if (is.numeric(x) && length(x) == 1 && is.finite(x)) min(max(x, 10), 400) else d
     w  <- cl(input$panel_width_mm, 65)
     h  <- cl(input$panel_height_mm, w)
-    if (kind %in% CURVE_KINDS && isTRUE(input$panel_square %||% TRUE)) h <- w
+    if (square_boxes()) h <- w
     if (identical(kind, "metric_summary") && isTRUE(input$metric_single_large) && length(sel_multi("analysis_metrics")) == 1L) {
       w <- min(w * 1.5, 400); h <- min(h * 1.5, 400)   # v2.22: single-metric large mode
     }
-    if (identical(kind, "phenotype_heatmap")) {   # v2.20.1: the height follows the rows so the tiles stay square-ish
+    if (!square_boxes() && identical(kind, "phenotype_heatmap")) {   # v2.20.1: the height follows the rows so the tiles stay square-ish
       n <- tryCatch(nrow(pheno_current()$matrix), error = function(e) NA_integer_)
       if (!is.finite(n) || n < 1) n <- length(sel_samples())
       h <- min(max(25, 10 * max(n, 1)), 400)
     }
     if (kind %in% ANALYSIS_FIGURE_CHOICES) {     # v2.34.0: the figure's own panel size (each facet of a faceted figure gets it)
       cf <- afig_cfg_get(kind); pw <- afig_num(cf$panel_w); ph <- afig_num(cf$panel_h)
-      if (is.finite(pw)) { w <- min(max(pw, 10), 400); if (!is.finite(ph) && kind %in% CURVE_KINDS && isTRUE(input$panel_square %||% TRUE)) h <- w }
+      if (is.finite(pw)) { w <- min(max(pw, 10), 400); if (!is.finite(ph) && square_boxes()) h <- w }
       if (is.finite(ph)) h <- min(max(ph, 10), 400)
     }
     c(w, h)
@@ -18685,6 +19115,27 @@ server <- function(input, output, session) {
   # v2.29.3: dims = the panel size to use instead of the kind's own (Compose: every panel the size of the main figure's)
   fixed_figure <- function(p, kind = "main", dims = NULL) {
     d <- if (is.numeric(dims) && length(dims) == 2L && all(is.finite(dims))) dims else panel_dims_mm(kind)
+    if (identical(kind,"auc") && is.null(dims) && isTRUE(input$auc_lock_size %||% TRUE)) {
+      cf <- afig_cfg_get(kind)
+      page <- c(journal_target_width(),nin("journal_height_mm",65))
+      if (!any(is.finite(c(afig_num(cf$panel_w),afig_num(cf$panel_h)))) &&
+          length(page)==2 && all(is.finite(page) & page>0)) {
+        pg <- fit_cell(p,page)
+        if (square_boxes()) {
+          probe <- fixed_panel_grob(pg,40,40,wrap_legend=FALSE)
+          available <- page - (attr(probe,"size_mm") - 40)
+          # Reserve a stable margin for tick labels, title and a window warning.
+          side <- min(d[1],page[1]-28,page[2]-19,available)
+          if (is.finite(side) && side>=10) g <- fixed_panel_grob(pg,side,side,wrap_legend=FALSE)
+          else {
+            guard_notify("auc_small","Page too small for a square AUC panel. Increase page width or height.")
+            g <- kc_plot_grob(pg + theme(aspect.ratio=1))
+          }
+        } else g <- kc_plot_grob(pg)
+        attr(g,"size_mm") <- page
+        return(g)
+      }
+    }
     if (identical(kind, "compare")) d[1] <- d[1] * compare_panel_count(p)   # v2.22: a facet compare figure keeps the panel size per panel
     fit <- attr(p, "kc_panel_fit")
     if (!is.null(fit) && is.finite(fit[["width"]])) {     # v2.26.0: panels sized so the figure is the journal width
@@ -18703,7 +19154,7 @@ server <- function(input, output, session) {
     if (panel_legend_mode()) { pc <- tryCatch(panel_composite(), error = function(e) NULL); if (!is.null(pc)) return(pc) }   # v2.26.0
     fixed_figure(generate_plot(), "main")
   })
-  analysis_fixed_info <- reactive(fixed_figure(generate_analysis_plot(sel1("analysis_type", "metric_summary")),
+  analysis_fixed_info <- reactive(fixed_figure(active_analysis(),
                                                sel1("analysis_type", "metric_summary")))
   # what the main / analysis figure is drawn as: the fixed-panel gtable, or the plain ggplot (fit mode)
   # v2.22: with a matrix legend even the fit-mode figure is a gtable (the legend is attached in the grob pipeline)
@@ -18712,13 +19163,14 @@ server <- function(input, output, session) {
     if (is.null(ml)) return(p)
     tryCatch(attach_matrix_legend(kc_with_measure_device(ggplot2::ggplotGrob(p)), ml$grob, ml$placement), error = function(e) p)
   }
+  fit_main_panels <- reactive(tryCatch(panel_composite(), error = function(e) { if (inherits(e, "shiny.silent.error")) stop(e); NULL }))   # v2.44.1: a panel grid that fails falls back to the plain figure, as before
   main_plot_obj     <- function() {
     if (fixed_mode()) return(main_fixed_info())
-    if (panel_legend_mode()) { pc <- tryCatch(panel_composite(), error = function(e) NULL); if (!is.null(pc)) return(pc) }   # v2.26.0
+    if (panel_legend_mode()) { pc <- fit_main_panels(); if (!is.null(pc)) return(pc) }
     drawable_figure(generate_plot())
   }
   analysis_plot_obj <- function() if (fixed_mode()) analysis_fixed_info()
-                                  else generate_analysis_plot(sel1("analysis_type", "metric_summary"))
+                                  else active_analysis()
   size_from_grob <- function(g, kind) {
     sz <- tryCatch(attr(g, "size_mm"), error = function(e) NULL)
     if (is.null(sz)) { d <- panel_dims_mm(kind); sz <- d + c(13, 12) }
@@ -18980,6 +19432,10 @@ server <- function(input, output, session) {
   # v2.18: the names without the extension, so the "Download all figures" archive uses the same ones
   main_file_stem <- function() paste0("lysis_curve_", file_label(input$panel_label, "main"), "_", export_size_tag())
   analysis_file_stem <- function(ty, sz_in = NULL) {     # v2.24.0: the panel label only when one was typed ("auc_auc_76x73mm" said the name twice)
+    if (is.null(sz_in) && !fixed_mode() && isTRUE(ty %in% ANALYSIS_FIGURE_CHOICES)) {
+      cf <- afig_cfg_get(ty)
+      if (any(is.finite(c(afig_num(cf$export_w),afig_num(cf$export_h))))) sz_in <- analysis_fit_size_in(ty)
+    }
     lab <- file_label(input$analysis_panel_label, "")
     paste0(ty, if (nzchar(lab)) paste0("_", lab), "_", export_size_tag(sz_in))
   }
@@ -19012,7 +19468,7 @@ server <- function(input, output, session) {
     names_short <- function(jp) sub(" family$", "", sub(" \\(.*$", "", jp$label))
     fams <- JOURNAL_PRESETS[setdiff(names(JOURNAL_PRESETS), "custom")]
     fam  <- jfam()
-    fams <- fams[unique(c(if (fam %in% names(fams)) fam, names(fams)))]   # the chosen family first
+    fams <- fams[intersect(fam, names(fams))]  # never imply a different journal was selected
     jname <- NULL
     col_names <- c(single = "single column", onehalf = "1.5 column", double = "double column")
     for (jp in fams) {
@@ -19104,14 +19560,25 @@ server <- function(input, output, session) {
   register_preview("od_plot", "od_plot_img", main_plot_obj)
   # v2.22: the same figure as the export SVG, inline (svg_inline_for_preview); the page script makes the legend
   # entries, axis titles and title clickable. Too big an SVG (many points) shows a note instead.
+  # Supply the same physical panel measurement as the actual preview, in SVG points.
+  drag_geometry <- function(sv,obj) {
+    mm <- attr(obj,"panel_mm")
+    if (is.null(sv)) return(NULL)
+    if (length(mm)==2 && all(is.finite(mm)))
+      sub("<svg ",sprintf('<svg data-kc-box="%.4f %.4f" ',mm[1]*72/25.4,mm[2]*72/25.4),sv,fixed=TRUE)
+    else if (square_boxes() && !isTRUE(input$custom_aspect_ratio))
+      sub("<svg ",'<svg data-kc-box="square" ',sv,fixed=TRUE)
+    else sv
+  }
   output$od_plot_svg <- renderUI({
     plot_inputs_debounced()
     need_a_sample()
     sz <- export_size_in(); z <- preview_zoom_value(sz[1], sz[2], main_core_size_in())
     W  <- round(sz[1] * 96 * z); H <- round(sz[2] * 96 * z)
     f  <- tempfile(fileext = ".svg"); on.exit(unlink(f), add = TRUE)
+    obj <- main_plot_obj()
     tryCatch(
-      ggsave(f, plot = main_plot_obj(), device = export_device("svg"),
+      ggsave(f, plot = obj, device = export_device("svg"),
              width = sz[1], height = sz[2], units = "in", bg = "white", limitsize = FALSE),
       error = function(e) {
         if (inherits(e, "shiny.silent.error")) stop(e)
@@ -19120,7 +19587,7 @@ server <- function(input, output, session) {
         ggsave(f, plot = plot_error_figure(msg), device = export_device("svg"),
                width = min(sz[1], 6), height = min(sz[2], 4), units = "in", bg = "white")
       })
-    sv <- svg_inline_for_preview(f, W, H)
+    sv <- drag_geometry(svg_inline_for_preview(f, W, H),obj)
     if (is.null(sv))
       p(class = "kc-qe-note", "Figure too large for on-canvas editing; untick 'Edit labels on the figure' to see the preview.")
     else {
@@ -19135,7 +19602,7 @@ server <- function(input, output, session) {
   # dragged (the same page script as the main figure). kc_afig_data tells the page which texts are which: the drawn title and
   # axis titles as plain text, the boxes they write to, and whether the key is drawn (only then can it be dragged).
   afig_click_data <- function(ty, p) {
-    g <- tryCatch(kc_with_measure_device(ggplot2::ggplotGrob(p)), error = function(e) NULL)
+    g <- tryCatch(kc_plot_grob(p), error = function(e) NULL)
     lab_of <- function(nm) {
       if (is.null(g)) return("")
       i <- which(g$layout$name == nm); if (!length(i)) return("")
@@ -19145,8 +19612,9 @@ server <- function(input, output, session) {
     pos <- as.character(tryCatch(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme), error = function(e) "right"))[1]
     leg_drawn <- !is.null(g) && any(grepl("^guide-box", g$layout$name) & vapply(g$grobs, function(x) !inherits(x, "zeroGrob"), NA)) && !identical(pos, "none")
     list(type = ty, title = lab_of("title"), xlab = lab_of("xlab-b"), ylab = lab_of("ylab-l"),
-         ids = list(title = afig_id(ty, "title"), xlab = afig_id(ty, "xlab"), ylab = afig_id(ty, "ylab")),
-         legend = leg_drawn, faceted = inherits(p$facet, c("FacetWrap", "FacetGrid")))
+         ids = list(title = afig_id(ty, "title"), xlab = afig_id(ty, if (inherits(p$coordinates,"CoordFlip")) "ylab" else "xlab"),
+                    ylab = afig_id(ty, if (inherits(p$coordinates,"CoordFlip")) "xlab" else "ylab")),
+         legend = leg_drawn, flipped = inherits(p$coordinates,"CoordFlip"), faceted = inherits(p$facet, c("FacetWrap", "FacetGrid")))
   }
   output$analysis_plot_svg <- renderUI({
     req(rv$data); need_a_sample()
@@ -19161,7 +19629,7 @@ server <- function(input, output, session) {
         msg <- friendly_error_message(e)
         ggsave(f, plot = plot_error_figure(msg), device = export_device("svg"), width = min(sz[1], 6), height = min(sz[2], 4), units = "in", bg = "white")
       })
-    sv <- svg_inline_for_preview(f, W, H)
+    sv <- drag_geometry(svg_inline_for_preview(f, W, H),obj)
     if (is.null(sv)) return(p(class = "kc-qe-note", "Figure too large for on-canvas editing; untick 'Edit labels on the figure' to see the preview."))
     p0 <- tryCatch(generate_analysis_plot(ty), error = function(e) NULL)
     cd <- if (inherits(p0, "ggplot") && !is_placeholder_plot(p0)) tryCatch(afig_click_data(ty, p0), error = function(e) NULL) else NULL
@@ -19205,7 +19673,7 @@ server <- function(input, output, session) {
     warn <- if (!is.null(jp$max_h) && is.finite(jp$max_h) && h > jp$max_h)
       sprintf(" Height exceeds this journal's maximum (%s mm).", jp$max_h) else ""
     p(style = "font-size:.85em;margin:6px 0;",
-      strong(sprintf("Figure: %s x %s mm", round(w, 1), h)),
+      strong(sprintf("Target: %s x %s mm", round(w, 1), h)),
       sprintf(" (%s x %s in).", round(w / 25.4, 2), round(h / 25.4, 2)),
       if (nzchar(warn)) span(style = "color:#856404;", warn))
   })
@@ -19224,8 +19692,8 @@ server <- function(input, output, session) {
     js$panel_width_mm <- pw; js$panel_height_mm <- pw
     apply_settings(js)
     showNotification(sprintf(paste0("Journal preset applied: panel %s x %s mm (figure about %s mm wide with its axes, for a %s mm column), ",
-                                    "Arial 6-8 pt, SVG export. Preview switched to true export size."),
-                             pw, pw, pw + JOURNAL_AXES_MM, round(w, 1)),
+                                    "Arial %s pt ticks, %s pt axis titles, SVG export. Check measured width above the canvas."),
+                             pw, pw, pw + JOURNAL_AXES_MM, round(w, 1), js$axis_text_font_size, js$axis_label_font_size),
                      type = "message", duration = 8)
   }
   observeEvent(input$apply_journal_preset,     apply_journal_preset_now())
@@ -19236,8 +19704,31 @@ server <- function(input, output, session) {
     apply_settings(band_style_settings(isolate(sel1("error_type"))))
     showNotification("Band style applied: thin lines, no points, a shaded band, L-shaped axes.", type = "message", duration = 6)
   })
+  observeEvent(input$canvas_match_text, {
+    v <- nin("axis_text_font_size",8)
+    apply_settings(list(legend_font_size=v, facet_strip_size=v, axis_label_font_size=v))
+  })
+  observeEvent(input$distinct_styles, updateSelectInput(session, "panel_style_match", selected = "own"))
+  observeEvent(input$fit_target, {
+    w <- journal_target_width(); req(is.finite(w), w > 0)
+    apply_settings(list(panel_size_mode = "fit", export_units = "mm", export_width = w,
+                        export_height = nin("journal_height_mm", 65), custom_aspect_ratio = FALSE))
+  })
+  before_slide <- reactiveVal(NULL)
+  set_slide <- function(wide) {
+    v <- slide_style_settings()
+    v$panel_label <- ""; v$analysis_panel_label <- ""
+    if (wide) v$export_width <- 40 / 3
+    if (is.null(before_slide())) before_slide(reactiveValuesToList(input)[names(v)])
+    apply_settings(v)
+  }
+  observeEvent(input$wide_slide, set_slide(TRUE))
+  observeEvent(input$undo_slide, {
+    if (is.null(before_slide())) return(showNotification("Apply a slide style first."))
+    apply_settings(Filter(Negate(is.null), before_slide())); before_slide(NULL)
+  })
   observeEvent(input$apply_style_slide, {
-    apply_settings(slide_style_settings())
+    set_slide(FALSE)
     showNotification("Presentation slide look applied: 10 x 7.5 in PNG, large text, thick lines.", type = "message", duration = 6)
   })
   observeEvent(input$apply_style_pdf, {
@@ -19449,7 +19940,7 @@ server <- function(input, output, session) {
     b <- tryCatch(kc_with_scratch_device(function() ggplot2::ggplot_build(p)), error = function(e) NULL)
     if (is.null(b)) return(NULL)
     disc <- function(ae) { sc <- b$plot$scales$get_scales(ae); if (!is.null(sc) && isTRUE(tryCatch(sc$is_discrete(), error = function(e) FALSE))) sc else NULL }
-    brk  <- function(sc) { v <- tryCatch(sc$get_breaks(), error = function(e) NULL); as.character(v[!is.na(v)]) }
+    brk  <- function(sc) { if (isTRUE(sc$is_empty())) return(character()); v <- tryCatch(sc$get_breaks(), error = function(e) NULL); as.character(v[!is.na(v)]) }
     main <- NULL; main_ae <- ""
     for (ae in c("colour", "fill", "shape")) { sc <- disc(ae); if (!is.null(sc) && length(brk(sc))) { main <- sc; main_ae <- ae; break } }
     if (is.null(main)) {
@@ -19500,7 +19991,7 @@ server <- function(input, output, session) {
     labs <- make.unique(en$label); d <- data.frame(lab = factor(labs, levels = labs), x = seq_along(labs), y = 1)
     v <- function(x) stats::setNames(x, labs)
     g <- ggplot2::ggplot(d, ggplot2::aes(x, y, colour = lab)) + ggplot2::scale_colour_manual(values = v(en$colour), name = NULL)
-    if (isTRUE(attr(en, "has_line"))) g <- g + ggplot2::geom_line(ggplot2::aes(linetype = lab, group = lab), linewidth = nin("line_thickness", 0.5)) +
+    if (isTRUE(attr(en, "has_line"))) g <- g + ggplot2::geom_segment(ggplot2::aes(linetype = lab, xend = x + 1, yend = y), linewidth = nin("line_thickness", 0.5)) +
         ggplot2::scale_linetype_manual(values = v(en$linetype), name = NULL)
     if (isTRUE(attr(en, "has_point")) || isTRUE(attr(en, "has_bar")) || !isTRUE(attr(en, "has_line"))) {
       bar <- isTRUE(attr(en, "has_bar"))
@@ -19510,7 +20001,7 @@ server <- function(input, output, session) {
         ggplot2::scale_shape_manual(values = v(pch), name = NULL) + ggplot2::scale_fill_manual(values = v(fl), name = NULL)
     }
     fam <- sel1("font_family", "sans"); pt <- nin("legend_font_size", 7)
-    g <- g + ggplot2::theme_void() + ggplot2::theme(legend.position = "right", legend.text = ggplot2::element_text(family = fam, size = pt, colour = "black"),
+    g <- g + ggplot2::theme_void() + ggplot2::theme(legend.background=element_rect(fill=if (legend_see_through()) "#FFFFFF00" else "white",colour=NA),legend.position = "right", legend.text = ggplot2::element_text(family = fam, size = pt, colour = "black"),
                                                    legend.key.size = grid::unit(max(nin("legend_key_mm", 4), 3), "mm"), legend.key = ggplot2::element_blank())
     legend_key_grob(g)
   }
@@ -19553,7 +20044,8 @@ server <- function(input, output, session) {
       # showed markers and lines that panel does not draw)
       own_legend <- function(g) { cf <- panel_cfg_get(g); yes <- function(v) isTRUE(v) || identical(toupper(as.character(v)[1]), "TRUE")
         length(panel_smp_get(g, sm)) > 0L || yes(cf$hide_points) || yes(cf$hide_lines) || yes(cf$hide_errors) || nzchar(trimws(as.character(cf$legend_title %||% "")[1])) }
-      if (!is.null(pm) && any(vapply(pm$levels, own_legend, NA))) {
+      separated <- !fixed_mode() && isTRUE(attr(fit_main_panels(),"kc_separate_key"))
+      if (!is.null(pm) && (separated || any(vapply(pm$levels, own_legend, NA)))) {
         pl <- main_group_plots(min_panels = 2L); lv <- sub("^main_by_group:", "", names(pl))
         let <- sel1("facet_letters", "none")
         L <- if (let %in% FACET_LETTER_STYLES) panel_letter(match(lv, pm$levels), let, input$panel_label) else rep("", length(lv))
@@ -19729,6 +20221,7 @@ server <- function(input, output, session) {
     leg_log_y <- FALSE
     od_key <- NULL     # v2.29.3: the bars of the OD-at-chosen-times figure (is a corner free for its key?)
     ehw    <- error_half_width()
+    used_boot <- NULL
     eb_col <- sel1("error_bar_color", "sample")
     samps  <- sel_samples()
     aes_v  <- resolve_aesthetics(samps)
@@ -19742,6 +20235,7 @@ server <- function(input, output, session) {
     afc    <- afig_cfg_get(type); afcaps <- afig_caps(type)
     af_n   <- function(f) if (f %in% afcaps) afig_num(afc[[f]]) else NA_real_
     af_t   <- function(f) if (f %in% afcaps) afig_text(afc[[f]]) else ""
+    if (is.finite(af_n("curve_pt"))) lw <- pt2lw(max(0.1,min(8,af_n("curve_pt"))))
     if (is.finite(af_n("point_size")) && af_n("point_size") > 0) ptsz <- af_n("point_size")
     af_order <- function(smp, vals) {          # the sample order of a figure with its samples on the x axis
       mode <- af_t("sort"); if (!nzchar(mode) || length(smp) < 2L) return(smp)
@@ -19805,6 +20299,7 @@ server <- function(input, output, session) {
         summ <- long %>% group_by(metric, sample) %>%
           summarise(mean = mean(value), sd = ehw(value), sd_lo = ehw(value, "lower"), sd_hi = ehw(value, "upper"), n = n(), .groups = "drop")
         summ$lo <- summ$mean - summ$sd_lo; summ$hi <- summ$mean + summ$sd_hi          # v2.22: range / iqr whiskers are asymmetric
+        used_boot <- rep(FALSE, nrow(summ))
         # v2.20: the whiskers can be the bootstrap 95 % CI of the mean-curve metric (Statistics tab, "Run bootstrap")
         # instead of the replicate spread: the bar is then the mean-curve estimate. A metric the cached bootstrap
         # does not hold keeps the replicate spread, with a notification.
@@ -19824,7 +20319,8 @@ server <- function(input, output, session) {
             bm <- bt[bt$metric == m, , drop = FALSE]
             rr <- which(as.character(summ$metric) == lab_of(m))
             bi <- match(as.character(summ$sample[rr]), unname(smp_of[bm$sample]))
-            est <- bm$estimate[bi]; ok <- !is.na(bi)
+            est <- bm$estimate[bi]; ok <- !is.na(bi) & is.finite(est) & is.finite(bm$ci_low[bi]) & is.finite(bm$ci_high[bi])
+            used_boot[rr[ok]] <- TRUE
             summ$lo[rr[ok]]   <- bm$ci_low[bi[ok]];  summ$hi[rr[ok]] <- bm$ci_high[bi[ok]]
             summ$mean[rr[ok & is.finite(est)]] <- est[ok & is.finite(est)]
           }
@@ -19969,6 +20465,11 @@ server <- function(input, output, session) {
         gr$variable <- droplevels(factor(gr$variable, levels = sample_levels(samps)))
         # band = the main figure's error measure (compute_growth_rate_curves gives SD and n)
         et <- sel1("error_type", "sem"); em <- nin("error_multiplier", 1)
+        if (et %in% c("range","iqr")) {
+          fig_notes <- c(fig_notes,"No band shown. This summary only supports SD, SEM or 95% CI.")
+          et <- "none"
+        }
+        if (et != "none") fig_notes <- c(fig_notes,paste0("Shaded bands show ",em," × ",error_type_words(et)," where n ≥ 2."))
         gr$mu_sd <- if (et == "none") NA_real_ else em * switch(et,
           sd = gr$mu_sd, sem = gr$mu_sd / sqrt(gr$n),
           ci95 = qt(0.975, df = pmax(gr$n - 1, 1)) * gr$mu_sd / sqrt(gr$n), gr$mu_sd)
@@ -19976,7 +20477,8 @@ server <- function(input, output, session) {
         g <- ggplot(gr, aes(x = time, y = mu_mean, color = variable, linetype = variable, group = variable)) +
           geom_hline(yintercept = 0, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed")
         if (any(is.finite(gr$mu_sd)))
-          g <- g + geom_ribbon(aes(ymin = mu_mean - mu_sd, ymax = mu_mean + mu_sd, fill = variable),
+          g <- g + geom_ribbon(data = band_runs(gr,is.finite(gr$mu_sd)),
+                               aes(ymin = mu_mean - mu_sd, ymax = mu_mean + mu_sd, fill = variable, group=.run),
                                alpha = 0.15, color = NA, linetype = "solid", na.rm = TRUE)
         g + geom_line(linewidth = lw) + base_scales +
           labs(x = x_label_obj(),
@@ -19994,8 +20496,10 @@ server <- function(input, output, session) {
         leg_xy <- list(x = gr$time, y = gr$rate_mean, g = gr$variable)
         g <- ggplot(gr, aes(x = time, y = rate_mean, color = variable, linetype = variable, group = variable)) +
           geom_hline(yintercept = 0, linewidth = pt2lw(0.5), color = "grey50", linetype = "dashed")
+        if (any(is.finite(gr$rate_sd))) fig_notes <- c(fig_notes,"Shaded bands show SD where n ≥ 2, independent of the main figure setting.")
         if (any(is.finite(gr$rate_sd)))
-          g <- g + geom_ribbon(aes(ymin = rate_mean - rate_sd, ymax = rate_mean + rate_sd, fill = variable),
+          g <- g + geom_ribbon(data = band_runs(gr,is.finite(gr$rate_sd)),
+                               aes(ymin = rate_mean - rate_sd, ymax = rate_mean + rate_sd, fill = variable, group=.run),
                                alpha = 0.15, color = NA, linetype = "solid", na.rm = TRUE)
         g + geom_line(linewidth = lw) + base_scales +
           labs(x = x_label_obj(), y = axis_y_label(paste0("dOD/dt (", input$y_axis_label %||% "OD", " per ", tunit, ")")))
@@ -20043,7 +20547,7 @@ server <- function(input, output, session) {
         if (length(unique(d$moi)) < 2)
           stop("Dose-response needs at least two MOI levels; this selection has one.")
         summ <- d %>% group_by(sample, moi) %>%
-          summarise(mean = mean(value), sd = ehw(value), .groups = "drop")
+          summarise(mean = mean(value), lo = mean - ehw(value,"lower"), hi = mean + ehw(value,"upper"), .groups = "drop")
         d$sample <- factor(d$sample, levels = sample_levels(samps)); summ$sample <- factor(summ$sample, levels = sample_levels(samps))
         dose_no_legend <- all(grepl("MOI", unname(labs_v[unique(as.character(d$sample))]), ignore.case = TRUE))
         # One series per phage: the legend label with its MOI token removed
@@ -20069,12 +20573,12 @@ server <- function(input, output, session) {
                                size = (nin("legend_font_size", 14)) / ggplot2::.pt, inherit.aes = FALSE)
         }
         g <- g +
-          geom_errorbar(aes(ymin = mean - sd, ymax = mean + sd, color = sample),
+          geom_errorbar(aes(ymin = lo, ymax = hi, color = sample),
                         width = 0, linewidth = pt2lw(0.5), na.rm = TRUE) +
           geom_point(data = d, aes(x = moi, y = value, color = sample), shape = 21, fill = "white",
                      size = ptsz, stroke = pt2lw(0.5)) +
           geom_point(aes(color = sample, shape = sample, fill = sample), size = ptsz) +
-          base_scales_nf + marker_scales(samps, aes_v, labs_m) +
+          base_scales_nf[1] + marker_scales(samps, aes_v, labs_m) +
           scale_x_log10(labels = scales::label_number(drop0trailing = TRUE, big.mark = ""),
                         expand = if (length(series_levels) > 1) expansion(mult = c(0.05, 0.35)) else waiver()) +
           labs(x = "MOI", y = axis_y_label(metric_axis_label(metric, tunit = tunit, ylab = input$y_axis_label %||% "OD")))
@@ -20264,13 +20768,13 @@ server <- function(input, output, session) {
           " (a relative metric needs a reference sample under Stats & Reports)."))
         d$sample <- factor(d$sample, levels = sample_levels(samps))
         summ <- d %>% group_by(sample) %>%
-          summarise(mx = mean(x), my = mean(y), ex = ehw(x), ey = ehw(y), .groups = "drop")
-        # on a log axis a whisker cannot reach 0 or below: it stops at half the smallest plotted value
-        lo_floor <- function(v) min(v[v > 0]) / 2
-        fx <- if (logx) lo_floor(c(d$x, summ$mx)) else -Inf
-        fy <- if (logy) lo_floor(c(d$y, summ$my)) else -Inf
-        summ$xlo <- pmax(summ$mx - summ$ex, fx); summ$xhi <- summ$mx + summ$ex
-        summ$ylo <- pmax(summ$my - summ$ey, fy); summ$yhi <- summ$my + summ$ey
+          summarise(mx = mean(x), my = mean(y),
+                    xlo = mx - ehw(x,"lower"), xhi = mx + ehw(x,"upper"),
+                    ylo = my - ehw(y,"lower"), yhi = my + ehw(y,"upper"), .groups = "drop")
+        if ((logx && any(summ$xlo <= 0,na.rm=TRUE)) || (logy && any(summ$ylo <= 0,na.rm=TRUE)))
+          fig_notes <- c(fig_notes,"Whiskers with nonpositive lower limits are omitted on the log scale.")
+        if (logx) summ$xlo[which(summ$xlo <= 0)] <- NA_real_
+        if (logy) summ$ylo[which(summ$ylo <= 0)] <- NA_real_
         leg_xy    <- list(x = if (logx) log10(summ$mx) else summ$mx, y = summ$my); leg_log_y <- logy
         eb_aes_v  <- if (eb_col == "sample") aes(x = mx, ymin = ylo, ymax = yhi, color = sample) else aes(x = mx, ymin = ylo, ymax = yhi)
         eb_aes_h  <- if (eb_col == "sample") aes(y = my, xmin = xlo, xmax = xhi, color = sample) else aes(y = my, xmin = xlo, xmax = xhi)
@@ -20279,10 +20783,10 @@ server <- function(input, output, session) {
         if (grepl("^Per replicate", sel1("explorer_level", "Per replicate")))
           g <- g + geom_point(data = d, aes(x = x, y = y, color = sample), shape = 21, fill = "white",
                               size = ptsz, stroke = pt2lw(0.5), inherit.aes = FALSE, show.legend = FALSE)
-        if (any(is.finite(summ$ey)))
+        if (any(is.finite(summ$ylo)))
           g <- g + do.call(geom_linerange, c(list(data = summ, mapping = eb_aes_v, linewidth = pt2lw(0.5),
                                                   inherit.aes = FALSE, na.rm = TRUE, show.legend = FALSE), eb_fixed))
-        if (any(is.finite(summ$ex)))
+        if (any(is.finite(summ$xlo)))
           g <- g + do.call(geom_linerange, c(list(data = summ, mapping = eb_aes_h, orientation = "y", linewidth = pt2lw(0.5),
                                                   inherit.aes = FALSE, na.rm = TRUE, show.legend = FALSE), eb_fixed))
         g <- g + geom_point(aes(color = sample, shape = sample, fill = sample), size = ptsz)
@@ -20292,7 +20796,7 @@ server <- function(input, output, session) {
                              size = (nin("axis_text_font_size", 8)) / ggplot2::.pt,
                              family = if (nzchar(sel1("font_family", ""))) sel1("font_family") else "")
         num_lab <- scales::label_number(drop0trailing = TRUE, big.mark = "")
-        g <- g + base_scales_nf + marker_scales(samps, aes_v, labs_m) +
+        g <- g + base_scales_nf[1] + marker_scales(samps, aes_v, labs_m) +
           (if (logx) scale_x_log10(labels = num_lab, expand = expansion(mult = if (isTRUE(input$explorer_labels)) c(0.05, 0.25) else 0.08))
            else scale_x_continuous(expand = expansion(mult = if (isTRUE(input$explorer_labels)) c(0.05, 0.25) else 0.08))) +
           (if (logy) scale_y_log10(labels = num_lab, expand = expansion(mult = 0.08))
@@ -20334,10 +20838,12 @@ server <- function(input, output, session) {
         pd$fitted <- mapply(function(sm, t) { r <- rng[[sm]]; is.finite(r[1]) && t >= r[1] && t <= r[2] },
                             pd$sample, pd$time)
         et <- sel1("error_type", "sem"); em <- nin("error_multiplier", 1)
-        ev <- if (et == "none") rep(NA_real_, nrow(pd)) else
-          em * switch(et, sd = pd$sd_value, sem = pd$sem_value, ci95 = pd$ci95_value, pd$sem_value)
-        pd$lo <- pd$mean_value - ev; pd$hi <- pd$mean_value + ev
-        if (logy) pd$lo <- pmax(pd$lo, min(pd$mean_value) / 2)       # a whisker cannot reach 0 on a log axis
+        bounds <- curve_intervals(pd, et, em, prepare_replicate_data())
+        pd$lo <- bounds$lo; pd$hi <- bounds$hi
+        if (logy && any(pd$lo <= 0, na.rm = TRUE)) {
+          fig_notes <- c(fig_notes, "Whiskers with nonpositive lower limits are omitted on the log scale.")
+          pd$lo[which(pd$lo <= 0)] <- NA_real_
+        }
         pin <- pd[pd$fitted, , drop = FALSE]; pout <- pd[!pd$fitted, , drop = FALSE]
         cf  <- fit_curve_frames(tab, fr$windows, show = fs$show)
         leg_xy <- list(x = pd$time, y = pd$mean_value, g = pd$variable); leg_log_y <- logy
@@ -20441,10 +20947,12 @@ server <- function(input, output, session) {
         K <- length(smp); slot <- 0.8 / K
         x$xpos <- match(x$time_requested, tms) + (match(as.character(x$sample), smp) - (K + 1) / 2) * slot
         summ <- x %>% group_by(time_requested, sample) %>%
-          summarise(mean = mean(value), err = ehw(value), n = n(), .groups = "drop") %>% as.data.frame()
+          summarise(mean = mean(value), lo = mean - ehw(value,"lower"), hi = mean + ehw(value,"upper"), n = n(), .groups = "drop") %>% as.data.frame()
         summ$xpos <- match(summ$time_requested, tms) + (match(as.character(summ$sample), smp) - (K + 1) / 2) * slot
-        summ$lo <- summ$mean - summ$err; summ$hi <- summ$mean + summ$err
-        if (logy) summ$lo <- pmax(summ$lo, min(x$value) / 2)       # a whisker cannot reach 0 on a log axis
+        if (logy && any(summ$lo <= 0, na.rm=TRUE)) {
+          summ$lo[which(summ$lo <= 0)] <- NA_real_
+          fig_notes <- c(fig_notes, "Whiskers with nonpositive lower limits are omitted on the log scale.")
+        }
         sty  <- if (identical(input$extract_style, "dot")) "dot" else "bar"
         hw   <- slot * 0.42
         base <- if (logy) 10^floor(log10(min(c(x$value, summ$lo), na.rm = TRUE) / 1.2)) else 0
@@ -20486,7 +20994,7 @@ server <- function(input, output, session) {
         if (sty == "dot")
           g <- g + geom_point(data = summ, aes(x = xpos, y = mean, color = sample, shape = sample, fill = sample), size = ptsz)
         x_ang_ok <- x_angle_in() == 0
-        g <- g + (if (sty == "dot") list(base_scales_nf, marker_scales(samps, aes_v, labs_m)) else list(base_scales, scale_shape_manual(values = shp, labels = labs_m, name = NULL))) +
+        g <- g + (if (sty == "dot") list(base_scales_nf[1], marker_scales(samps, aes_v, labs_m)) else base_scales[2]) +
           scale_x_continuous(breaks = seq_along(tms), labels = as.character(tms), expand = expansion(add = 0.5),
                              guide = if (x_ang_ok && length(tms) >= 6) guide_axis(angle = 45) else waiver()) +
           labs(x = x_label_obj(), y = axis_y_label(y_axis_label_now()))
@@ -20528,9 +21036,8 @@ server <- function(input, output, session) {
         summ <- do.call(rbind, lapply(levels(long$sample), function(s) {
           v <- long$value[long$sample == s]
           data.frame(metric = "t", sample = factor(s, levels = levels(long$sample)),
-                     mean = if (length(v)) mean(v) else NA_real_, sd = if (length(v)) ehw(v) else NA_real_, n = length(v),
+                     mean = if (length(v)) mean(v) else NA_real_, lo = mean(v) - ehw(v,"lower"), hi = mean(v) + ehw(v,"upper"), n = length(v),
                      stringsAsFactors = FALSE) }))
-        summ$lo <- summ$mean - summ$sd; summ$hi <- summ$mean + summ$sd
         x_guide <- if (x_angle_in() != 0) waiver()
           else if (nlevels(long$sample) >= 5 || max(nchar(levels(long$sample))) > 16) guide_axis(angle = 45)
           else if (max(nchar(levels(long$sample))) > 6) guide_axis(n.dodge = 2)
@@ -20634,10 +21141,12 @@ server <- function(input, output, session) {
         if (nrow(pd) == 0) stop("No data to draw.")
         pd$sample <- as.character(pd$variable); pd$variable <- factor(pd$sample, levels = sample_levels(samps))
         et <- sel1("error_type", "sem"); em <- nin("error_multiplier", 1)
-        ev <- if (et == "none") rep(NA_real_, nrow(pd)) else
-          em * switch(et, sd = pd$sd_value, sem = pd$sem_value, ci95 = pd$ci95_value, pd$sem_value)
-        pd$lo <- pd$mean_value - ev; pd$hi <- pd$mean_value + ev
-        if (logy) pd$lo <- pmax(pd$lo, min(pd$mean_value) / 2)
+        bounds <- curve_intervals(pd, et, em, prepare_replicate_data())
+        pd$lo <- bounds$lo; pd$hi <- bounds$hi
+        if (logy && any(pd$lo <= 0, na.rm = TRUE)) {
+          fig_notes <- c(fig_notes, "Whiskers with nonpositive lower limits are omitted on the log scale.")
+          pd$lo[which(pd$lo <= 0)] <- NA_real_
+        }
         top <- ifelse(is.finite(pd$hi), pd$hi, pd$mean_value)
         span <- diff(range(c(pd$mean_value, top), na.rm = TRUE)); if (!is.finite(span) || span <= 0) span <- 1
         st <- per_time_star_rows(pt)
@@ -20646,10 +21155,9 @@ server <- function(input, output, session) {
           st$y <- if (logy) top[k] * 1.12 else top[k] + 0.05 * span
           st$variable <- factor(st$sample, levels = sample_levels(samps))
         }
-        n_sig <- if (is.null(st)) 0L else nrow(st)
         fig_notes <- c(fig_notes, paste0("Stars: p < 0.05 (*), < 0.01 (**), < 0.001 (***) against the reference '", unname(labs_v[ref]), "' (Welch t at that time, p adjusted across the sample's time points by ",
                                          s22_choice(input$tc_adjust, c("sidak", "holm", "bonferroni"), "sidak"), "). ",
-                                         if (n_sig == 0) "No time point is significant." else paste0(n_sig, " time point(s) marked.")))
+                                         test_count_note(pt, sum(is.finite(pt$p_adj) & pt$p_adj < 0.05))))
         lab <- do.call(rbind, lapply(split(pd, pd$sample), function(z) z[which.max(z$time), , drop = FALSE]))
         lab$name <- paste0("  ", unname(labs_v[as.character(lab$sample)]))
         leg_xy <- list(x = pd$time, y = pd$mean_value, g = pd$variable); leg_log_y <- logy
@@ -20685,27 +21193,43 @@ server <- function(input, output, session) {
         summ <- do.call(rbind, lapply(levels(long$sample), function(s) {
           v <- long$value[long$sample == s]
           data.frame(metric = "AUC", sample = factor(s, levels = levels(long$sample)), mean = if (length(v)) mean(v) else NA_real_,
-                     sd = if (length(v)) ehw(v) else NA_real_, n = length(v), stringsAsFactors = FALSE) }))
-        summ$lo <- summ$mean - summ$sd; summ$hi <- summ$mean + summ$sd
+                     lo = mean(v) - ehw(v,"lower"), hi = mean(v) + ehw(v,"upper"), n = length(v), stringsAsFactors = FALSE) }))
         x_guide <- if (x_angle_in() != 0) waiver()
           else if (nlevels(long$sample) >= 5 || max(nchar(levels(long$sample))) > 16) guide_axis(angle = 45)
           else if (max(nchar(levels(long$sample))) > 6) guide_axis(n.dodge = 2)
           else waiver()
         ast <- if (identical(input$auc_style, "bar")) "bar" else "dot"
+        orient <- sel1("auc_orientation","auto")
+        auc_left <- orient=="left" || (orient=="auto" && x_angle_in()==0 &&
+                      (length(smp)>=6 || max(nchar(levels(long$sample)))>16))
+        if (auc_left) x_guide <- waiver()
         st_auc <- auc_settings_current()   # v2.30.0: the settings in words (the shared time range included)
         fig_notes <- c(fig_notes, paste0("AUC ", if (is.null(st_auc)) "over the whole curve, no baseline" else auc_settings_text(st_auc), " (Statistics > Area under the curve)."),
                        auc_span_warning(st_auc, labs_v), auc_extend_text(st_auc, labs_v))
         fig_notes <- fig_notes[!is.na(fig_notes)]
+        # v2.44.1: the stars stay hidden whenever a replicate's window is clipped (v2.42), but the note says why: a window the
+        # user set that runs past the readings, or (with the whole run) replicates that stop before the end
+        n_clip <- sum(grepl("clipped",rep_df$note[is.finite(rep_df$auc)]))
+        win_set <- any(is.finite(suppressWarnings(as.numeric(c(input$auc_from, input$auc_to)))))
+        clipped <- n_clip > 0L
+        fig_notes <- c(fig_notes,"Each point is one replicate. Trapezoidal integration counts only area above the baseline.",
+                       if (clipped && win_set) "Some intervals were clipped to observed readings. Check the common time window before comparing areas. AUC stars are hidden."
+                       else if (clipped) sprintf("%d replicate%s stop%s before the end of the run, so %s area covers a shorter time. AUC stars are hidden.", n_clip, if (n_clip == 1L) "" else "s", if (n_clip == 1L) "s" else "", if (n_clip == 1L) "its" else "their"),
+                       if (any(!is.finite(rep_df$auc))) sprintf("%d replicate areas unavailable.",sum(!is.finite(rep_df$auc))))
+        # A discrete axis has n + 0.2 slots. Bound the physical spread of marks
+        # on sparse pages while retaining spacing in dense panels and custom widths.
+        spread <- if (ast=="dot") min(1,(length(smp)+0.2)/12.2) else 1
         ga <- metric_summary_styled(ast, long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col, ptsz = ptsz, x_guide = x_guide,
+                              auc_dots = ast=="dot", reverse_rows = auc_left, mark_scale = spread, cap_scale = if (is.finite(af_n("cap_width"))) 1 else spread,
                               y_exp = if (ast == "bar") c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE, key = axis_key) +
           labs(x = NULL, y = axis_y_label(paste0("AUC (", input$y_axis_label %||% "OD", " × ", tunit, ")")))
         # v2.31.0: stars vs the control, from the Treatment comparison (the same AUCs: one AUC everywhere)
-        if (isTRUE(input$stats_mark) && nzchar(s22_ref())) {
+        if (!clipped && isTRUE(input$stats_mark) && nzchar(s22_ref())) {
           sa_all <- tcmp_stars("auc"); sa <- if (is.null(sa_all)) NULL else sa_all[sa_all$stars %in% c("*", "**", "***") & sa_all$sample %in% smp, , drop = FALSE]
           if (!is.null(sa) && nrow(sa)) {
             top <- vapply(sa$sample, function(x) { k <- long$sample == unname(labs_v[x]); max(c(long$value[k], summ$hi[summ$sample == unname(labs_v[x])]), na.rm = TRUE) }, 0)
             mk <- data.frame(sample = factor(unname(labs_v[sa$sample]), levels = levels(long$sample)), y = top, stars = sa$stars, stringsAsFactors = FALSE)
-            ga <- ga + geom_text(data = mk, aes(x = sample, y = y, label = stars), vjust = -0.6, size = (nin("legend_font_size", 14)) / ggplot2::.pt, inherit.aes = FALSE)
+            ga <- ga + geom_text(data = mk, aes(x = sample, y = y, label = stars), vjust = if (auc_left) 0.5 else -0.6, hjust = if (auc_left) -0.2 else 0.5, size = (nin("legend_font_size", 14)) / ggplot2::.pt, inherit.aes = FALSE)
           }
           fig_notes <- c(fig_notes, paste0("Stars: AUC vs the control '", dname(s22_ref()), "', Treatment comparison (",
                                            if (identical(input$tcmp_method, "nonparametric")) "Mann-Whitney" else "Welch t",
@@ -20851,16 +21375,53 @@ server <- function(input, output, session) {
     if (is.finite(af_n("bar_width")) || is.finite(af_n("cap_width"))) p <- afig_set_widths(p, af_n("bar_width"), af_n("cap_width"))
     p <- afig_set_step(p, "x", af_n("xstep")); p <- afig_set_step(p, "y", af_n("ystep"))
     if (isTRUE(input$custom_aspect_ratio)) p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
+    else if (!fixed_mode() && square_boxes()) p <- p + theme(aspect.ratio=1)
     # the figure's own ranges go into its one coordinate system (a flipped figure keeps its flip); with a range set the
     # panel clips, so a curve leaves the panel at the range's edge
     # a bound that is set is exact (no padding past it on that side); sides are top, right, bottom, left as drawn
     af_has <- any(is.finite(c(af_xl, af_yl)))
     af_x <- if (any(is.finite(af_xl))) af_xl else NULL; af_y <- if (any(is.finite(af_yl))) af_yl else NULL
-    af_flip <- identical(type, "metric_summary") && isTRUE(input$metric_horizontal)
+    af_flip <- (identical(type, "metric_summary") && isTRUE(input$metric_horizontal)) || (type=="auc" && auc_left)
     af_exp <- if (!af_has) TRUE else if (af_flip) !is.finite(c(af_xl[2], af_yl[2], af_xl[1], af_yl[1])) else !is.finite(c(af_yl[2], af_xl[2], af_yl[1], af_xl[1]))
     p <- p + (if (af_flip) coord_flip(xlim = af_x, ylim = af_y, expand = af_exp, clip = if (af_has) "on" else "off")
               else coord_cartesian(xlim = af_x, ylim = af_y, expand = af_exp, clip = if (af_has) "on" else "off")) +
       labs(tag = if (nzchar(tag)) tag else NULL)
+    # Apply the active type's settings after the shared theme, including in Compose.
+    frame <- af_t("frame"); grid_mode <- af_t("grid"); ticks <- af_t("ticks")
+    bounded <- function(k,lo,hi,default) {
+      z <- af_n(k)
+      if (is.finite(z)) max(lo,min(hi,z)) else default
+    }
+    aw <- pt2lw(bounded("axis_pt",0.1,4,nin("axis_line_pt",0.5)))
+    if (frame %in% FRAME_OPTIONS || is.finite(af_n("axis_pt"))) {
+      if (!frame %in% FRAME_OPTIONS) frame <- sel1("axis_frame","auto")
+      p <- p + frame_theme(if (frame=="auto") "box" else frame,aw) + theme(axis.ticks=element_line(colour="black",linewidth=aw))
+    }
+    if (ticks=="off") p <- p + theme(axis.ticks=element_blank(),axis.ticks.length=grid::unit(0,"mm"))
+    else if (ticks %in% c("in","out") || is.finite(af_n("tick_mm"))) {
+      len <- bounded("tick_mm",0,8,nin("tick_length_mm",1.2))
+      p <- p + theme(axis.ticks=element_line(colour="black",linewidth=aw),axis.ticks.length=grid::unit(if (ticks=="in") -len else len,"mm"))
+    }
+    if (grid_mode %in% c("off","x","y","both")) {
+      rule <- element_line(colour="grey85",linewidth=pt2lw(0.35))
+      p <- p + theme(panel.grid.minor=element_blank(),
+        panel.grid.major.x=if (grid_mode %in% c("x","both")) rule else element_blank(),
+        panel.grid.major.y=if (grid_mode %in% c("y","both")) rule else element_blank())
+    }
+    sizes <- c(axis.text="tick_pt",axis.title="label_pt",plot.title="title_pt",legend.text="key_pt",legend.title="key_pt")
+    for (el in names(sizes)) {
+      fs <- bounded(sizes[[el]],4,48,NA_real_)
+      if (is.finite(fs)) p <- p + do.call(theme,setNames(list(element_text(size=fs)),el))
+    }
+    if (type=="auc") {
+      if (auc_left) p <- p + theme(plot.margin=margin(2,2,2,4,unit="mm"))
+      if (clipped) p <- p + labs(caption="AUC windows clipped to observed readings") +
+        theme(plot.caption=element_text(size=max(6,nin("axis_text_font_size",6)),hjust=0))
+    }
+    if (type %in% c("metric_summary","auc","od_at_times","time_to_threshold")) {
+      attr(p,"kc_summary_n") <- summ$n
+      attr(p,"kc_summary_boot") <- used_boot
+    }
     if (length(fig_notes)) attr(p, "figure_note") <- fig_notes   # v2.21: shown by output$analysis_figure_note
     if (type %in% AXIS_NAMED_FIGURES) attr(p, "kc_axis_type") <- type   # v2.29.1: legend_key_for() cuts its key from the legend this figure shows when its switch is on
     if (inherits(p$facet, c("FacetWrap", "FacetGrid"))) attr(p, "kc_panel_each") <- TRUE   # v2.27.3: every panel at the full panel size (the figure grows)
@@ -20882,8 +21443,22 @@ server <- function(input, output, session) {
   # the main file's selection and the main figure's styles. A renamed sample, a sample that is only in the second file of
   # a Compare figure, open circles where the figure draws open circles, no markers where it draws none.
   figure_legend_text_for <- function(p, drawn = FALSE) {
+    ty <- attr(p,"kc_fig_type")
+    if (identical(ty,"phenotype_heatmap")) {
+      return(paste0("Rows represent samples and columns represent metrics. Colour shows ",
+        switch(sel1("pheno_scale","z"),z="each metric’s z-score across samples",range="each metric scaled from 0 to 1","raw values"),
+        ". Grey cells have no value.",
+        if (isTRUE(input$pheno_values %||% TRUE) && length(unique(p$data$metric))<=8) " Cell labels give raw values."))
+    }
+    if (identical(attr(p, "kc_fig_type"), "heatmap")) {
+      nr <- range(p$data$n, na.rm = TRUE)
+      return(paste0("Heatmap of mean ", markup_to_plain(y_axis_label_now()), " by sample and time. ",
+                    if (identical(sel1("y_scale_type"), "log")) "Colour shows log10 of the mean, floored at 0.000001. ",
+                    "Observations per cell range from ", nr[1], " to ", nr[2], "."))
+    }
     en <- tryCatch(figure_key_entries(p), error = function(e) NULL)
-    if (is.null(en) || !nrow(en)) return("")
+    title <- if (isTRUE(ty %in% ANALYSIS_FIGURE_CHOICES)) sub(" [(].*$", "",names(ANALYSIS_FIGURE_CHOICES)[match(ty,ANALYSIS_FIGURE_CHOICES)]) else ""
+    if (is.null(en) || !nrow(en)) return(paste(c(title,attr(p,"figure_note")),collapse=" "))
     cw <- colour_words(en$colour)
     pts <- isTRUE(attr(en, "has_point")); lns <- isTRUE(attr(en, "has_line"))
     main <- paste0(paste(vapply(seq_len(nrow(en)), function(i) legend_sample_text(en$label[i], en$colour[i], en$shape[i], en$filled[i], en$linetype[i],
@@ -20899,13 +21474,37 @@ server <- function(input, output, session) {
           paste0(" Lines: ", paste(paste0(lb, " (", w, ")"), collapse = "; "), ".") } } }, error = function(e) "")
     # v2.31.0: what the stars and the "n.r." marks on the figure mean, as the figure note says it
     fn <- as.character(attr(p, "figure_note") %||% character(0))
-    fn <- fn[grepl("^(Stars: |Not reached in the run|Change from the control|No stars:|Faded points:)", fn)]
-    dw <- tryCatch(summary_drawn_words(attr(p, "kc_fig_type")), error = function(e) NULL)   # v2.32.0: n, the centre, the whiskers
-    paste0(main, extra, if (length(dw) == 1L && nzchar(dw)) paste0(" ", dw) else "", if (length(fn)) paste0(" ", paste(fn, collapse = " ")) else "")
+    fn <- fn[grepl("^(Stars: |Whiskers with |No band shown|Shaded bands show|Not reached in the run|Change from the control|No stars:|Faded points:)", fn)]
+    dw <- tryCatch(summary_drawn_words(attr(p, "kc_fig_type"), attr(p,"kc_summary_n"), attr(p,"kc_summary_boot")), error = function(e) NULL)   # v2.32.0: n, the centre, the whiskers
+    if (isTRUE(ty %in% ANALYSIS_FIGURE_CHOICES)) {
+      fn <- unique(as.character(attr(p,"figure_note")))
+      fn <- fn[!is.na(fn) & nzchar(fn)]
+      # v2.44.1: the text is for a paper: where a setting lives in the app ("(Statistics > Area under the curve)") and
+      # sentences that tell the user what to do in the app are left out; what the figure shows stays
+      fn <- trimws(gsub("\\s*[(][^()]*>[^()]*[)]", "", fn))
+      fn <- trimws(gsub("(^|\\.\\s+)(Check|Save|Use|Untick|Tick|Open|Choose|Set|Turn|Switch|See) [^.]*\\.", "\\1", fn))
+      fn <- trimws(gsub("\\s+", " ", fn)); fn <- fn[nzchar(fn) & fn != "."]
+      intro <- switch(ty,
+        growth_rate = paste("Mean replicate slopes of log signal over",smooth_win(),"readings. The dashed line marks zero."),
+        od_rate = paste("Mean replicate slopes over",smooth_win(),"readings. The dashed line marks zero."),
+        normalized = paste("The dashed line marks a ratio of one.",label_plain_text(p$labels$y)),
+        difference = paste("Zero marks no difference.",label_plain_text(p$labels$y)),
+        replicate_overlay = "Thin lines show replicates and thick lines show the sample means.",
+        landmarks = "Symbols mark estimates derived from the mean curves.",
+        phases = "Coloured regions indicate estimated phases of the mean curves.",
+        dose_response = paste("Open circles show replicates and sample symbols show means on a logarithmic dose axis.",
+          if (sel1("error_type","none")!="none") paste("Whiskers show",error_type_words(sel1("error_type"),long=TRUE)) else ""),
+        metric_explorer = paste(label_plain_text(p$labels$y),"versus",label_plain_text(p$labels$x)),
+        fit_overlay = "Lines show model fits to the observations.",
+        time_to_threshold = label_plain_text(p$labels$y),
+        NULL)
+      if (length(intro) && nzchar(intro)) title <- paste0(title,". ",sub("[.]$","",trimws(intro)))
+    }
+    paste0(if (nzchar(title)) paste0(title,". "),main, extra, if (length(dw) == 1L && nzchar(dw)) paste0(" ", dw) else "", if (length(fn)) paste0(" ", paste(fn, collapse = " ")) else "")
   }
   # v2.32.0: what a summary figure draws, in words, for its legend text starter (a published legend has to say what the
   # bar, the whiskers and the circles are and how many replicates there are). NULL for a figure it does not describe.
-  summary_drawn_words <- function(type) {
+  summary_drawn_words <- function(type, counts=NULL, used_boot=NULL) {
     if (!is.character(type) || length(type) != 1L) return(NULL)
     if (identical(type, "treatment_effects")) return(NULL)   # its note says it (the % change and its 95 % CI)
     if (!type %in% c("metric_summary", "auc", "time_to_threshold", "od_at_times")) return(NULL)
@@ -20913,10 +21512,13 @@ server <- function(input, output, session) {
     nr <- if (is.null(rp) || !all(c("variable", "replicate") %in% names(rp))) integer(0)
           else vapply(split(as.character(rp$replicate), as.character(rp$variable)), function(z) length(unique(z)), 1L)
     nr <- nr[names(nr) %in% sel_samples()]
+    if (length(counts)) { nc <- counts[is.finite(counts) & counts > 0]; if (length(nc)) nr <- nc }   # v2.44.1: a sample that never crossed (n = 0) is not "n = 0-3 replicates"
     n_txt <- if (!length(nr)) "the" else if (min(nr) == max(nr)) paste0("n = ", min(nr)) else paste0("n = ", min(nr), "\u2013", max(nr))
     nbr  <- trimws(paste(as.character(input$nb_replicate %||% ""), collapse = " "))
     reps <- paste0(n_txt, " replicates", if (nzchar(nbr)) paste0(" (", nbr, ")") else "", if (length(nr)) " per sample" else "")
     boot <- identical(type, "metric_summary") && identical(input$metric_error_source %||% "replicates", "bootstrap")
+    mixed <- length(used_boot)>0 && any(used_boot) && !all(used_boot)
+    if (length(used_boot)) boot <- all(used_boot)
     err  <- if (boot) "the bootstrap 95% confidence interval of the mean-curve value" else error_type_words(sel1("error_type", "none"), long = TRUE)
     mult <- nin("error_multiplier", 1); if (!boot && !is.null(err) && is.numeric(mult) && mult != 1) err <- paste0(mult, " \u00d7 ", err)
     style <- switch(type, metric_summary = sel1("metric_style", "dot"), auc = if (identical(input$auc_style, "bar")) "bar" else "dot",
@@ -20926,7 +21528,10 @@ server <- function(input, output, session) {
       bar    = paste0("Bars show ", centre, " of ", reps, if (!is.null(err)) paste0("; whiskers indicate ", err) else "", "."),
       box    = paste0("Boxes show the median and interquartile range of ", reps, "; whiskers extend to the most extreme value within 1.5 \u00d7 the interquartile range."),
       violin = paste0("Violins show the spread of ", reps, "; the horizontal line marks the mean."),
-      paste0("Horizontal lines show ", centre, " of ", reps, if (!is.null(err)) paste0("; whiskers indicate ", err) else "", "."))
+      paste0(if (type=="auc" || (type=="metric_summary" && isTRUE(input$metric_horizontal))) "Short lines show " else "Horizontal lines show ", centre, " of ", reps, if (!is.null(err)) paste0("; whiskers indicate ", err) else "", "."))
+    if (mixed && style %in% c("bar","dot"))
+      s <- paste0("Mixed summaries of ", reps, ". Available bootstrap estimates use 95% intervals. Other groups show replicate means",
+                  if (!is.null(err)) paste0(" with ",err), ". Check the individual groups before publication.")
     s <- gsub("s\\.e\\.m\\.\\.", "s.e.m.", gsub("s\\.d\\.\\.", "s.d.", s))   # "s.e.m." already ends with a period
     pts <- if (identical(type, "od_at_times")) isTRUE(input$extract_points %||% TRUE) else TRUE
     if (pts) s <- paste(s, "Open circles show the individual replicate values.")
@@ -20946,7 +21551,27 @@ server <- function(input, output, session) {
     nm <- c(as.character(lab[["A"]]), as.character(lab[["B"]]))[seq_along(tx)]
     paste(paste0(nm, ": ", tx)[nzchar(tx)], collapse = " ")
   }
-  output$analysis_legend_text <- renderUI({ req(rv$data, sel_samples()); key_text_ui(generate_analysis_plot(sel1("analysis_type", "metric_summary"))) })
+  active_analysis <- reactive(generate_analysis_plot(sel1("analysis_type","metric_summary")))
+  # v2.44.1: Edit text needs to know whether the analysis figure is flipped even when no inline SVG (and so no
+  # #kc_afig_data) is on the page: "Edit labels on the figure" off, a figure over the size cap, or just after a switch
+  observe({
+    if (!identical(input$main_tabs, "Analysis figures") || is.null(rv$data) || !length(sel_samples())) return()
+    ty <- sel1("analysis_type", "metric_summary"); pg <- tryCatch(active_analysis(), error = function(e) NULL)
+    session$sendCustomMessage("kcAfigFlip", list(type = ty, flipped = inherits(pg, "ggplot") && inherits(pg$coordinates, "CoordFlip")))
+  })
+  output$analysis_key_state <- renderText({
+    if (!identical(input$main_tabs,"Analysis figures") || is.null(rv$data) || !length(sel_samples())) return("unavailable")
+    pg <- active_analysis()
+    if (is_placeholder_plot(pg) || is.null(attr(pg,"kc_fig_type"))) "unavailable"
+    else if (is.null(legend_key_for(pg))) "labels" else "key"
+  })
+  outputOptions(output,"analysis_key_state",suspendWhenHidden=FALSE)
+  output$analysis_legend_text <- renderUI({
+    req(rv$data,sel_samples())
+    pg <- active_analysis()
+    req(!is_placeholder_plot(pg))
+    key_text_ui(pg)
+  })
   output$fit_legend_text      <- renderUI({ req(rv$data, sel_samples()); key_text_ui(generate_analysis_plot("fit_overlay")) })
   output$compare_legend_text  <- renderUI({ req(rv$data, sel_samples(), rv_cmp$ds); key_text_box(tryCatch(compare_legend_text(), error = function(e) "")) })
   output$compose_legend_text  <- renderUI({ req(rv$data, sel_samples()); key_text_box(tryCatch(compose_legend_text(), error = function(e) "")) })   # v2.29.0: what the composed panels draw
@@ -20969,16 +21594,25 @@ server <- function(input, output, session) {
   # ── v2.21 figure note ── (one output: the lines a v2.21 figure sets as attr "figure_note", shown under its controls)
   output$analysis_figure_note <- renderUI({
     req(rv$data, sel_samples())
-    nt <- attr(generate_analysis_plot(sel1("analysis_type", "metric_summary")), "figure_note")
+    nt <- attr(active_analysis(), "figure_note")
     if (length(nt)) div(lapply(nt, function(n) div(class = "stats-note", n)))
   })
   output$analysis_container <- renderUI(preview_container("analysis_plot", "analysis_img", analysis_size_in))
   register_preview("analysis_plot", "analysis_img", analysis_plot_obj, analysis_size_in)
   
+  require_analysis_figure <- function(pg) {
+    if (is_placeholder_plot(pg)) {
+      msg <- paste("Cannot export this figure.",placeholder_reason(pg))
+      guard_notify("analysis_unavailable",msg,"warning")
+      stop(structure(list(message=msg,call=NULL),class=c("kc_refused","error","condition")))
+    }
+    invisible(pg)
+  }
   output$downloadAnalysisPlot <- output$downloadAnalysisPlotUnder <- downloadHandler(   # v2.37.0: also the button under the figure
     filename = function() analysis_download_name(),
     content  = function(file) {
       refuse_if_empty()
+      require_analysis_figure(active_analysis())
       sz   <- analysis_size_in(); fmt <- sel1("export_format", "svg")
       args <- list(filename = file, plot = analysis_plot_obj(), device = export_device(fmt),
                    width = sz[1], height = sz[2], units = "in", dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
@@ -21080,7 +21714,7 @@ server <- function(input, output, session) {
       w_mm <- attr(g, "size_mm")[1]; h_mm <- attr(g, "size_mm")[2]
       g
     } else if (n >= 1)
-      compose_figure(plots, ncol = ncol, tag_size = nin("compose_tag_size", 8),
+      compose_figure(lapply(plots,fit_cell,mm=c(w_mm/ncol,h_mm/rows)), ncol = ncol, tag_size = nin("compose_tag_size", 8),
                      font = sel1("font_family", "Arial"), tag_case = input$compose_tag_case %||% "a",
                      tags_on = isTRUE(input$compose_tags %||% TRUE))
     else NULL
@@ -21174,11 +21808,11 @@ server <- function(input, output, session) {
     if (!is.null(g) && length(attr(g, "size_mm")) == 2L) return(safe_figure_size_mm(attr(g, "size_mm")[1], attr(g, "size_mm")[2]))
     safe_figure_size_mm(i$width_mm / max(i$ncol, 1L), num_or(input$compose_panel_height_mm, 60, 20, 250))
   }
-  compose_one_figure <- function(i) {
-    k <- compose_one_index(i); nm <- names(i$panels)[k]; p0 <- i$panels[[k]]; ml <- attr(p0, "matrix_legend")
+  compose_one_figure <- function(i, k = compose_one_index(i)) {
+    nm <- names(i$panels)[k]; p0 <- i$panels[[k]]; ml <- attr(p0, "matrix_legend")
     p0 <- p0 + labs(tag = NULL); if (!is.null(ml)) attr(p0, "matrix_legend") <- ml
     if (fixed_mode()) fixed_figure(p0, sub(":.*$", "", nm), dims = panel_dims_mm("main"))   # as in the composed figure: the main figure's panel size
-    else if (!is.null(ml)) drawable_figure(p0) else p0
+    else if (!is.null(ml)) drawable_figure(p0) else fit_cell(p0,compose_one_size_mm(i))
   }
   output$downloadComposedPanel <- downloadHandler(
     filename = function() {
@@ -21197,12 +21831,12 @@ server <- function(input, output, session) {
     })
   # v2.37.0: one analysis figure by its type, whatever the Analysis tab shows (the AUC figure from the Statistics tab)
   analysis_type_download <- function(ty) {
-    obj <- function() { p <- generate_analysis_plot(ty); if (fixed_mode()) fixed_figure(p, ty) else drawable_figure(p) }
+    obj <- function(p=generate_analysis_plot(ty)) if (fixed_mode()) fixed_figure(p, ty) else drawable_figure(p)
     size <- function(g) if (fixed_mode()) size_from_grob(g, ty) else analysis_fit_size_in(ty)
     downloadHandler(
       filename = function() paste0(analysis_file_stem(ty, if (fixed_mode()) size(obj())), ".", sel1("export_format", "svg")),
       content  = function(file) {
-        refuse_if_empty(); g <- obj(); sz <- size(g); fmt <- sel1("export_format", "svg")
+        refuse_if_empty(); g <- obj(require_analysis_figure(generate_analysis_plot(ty))); sz <- size(g); fmt <- sel1("export_format", "svg")
         args <- list(filename = file, plot = g, device = export_device(fmt), width = sz[1], height = sz[2], units = "in",
                      dpi = export_dpi_for(fmt, sz[1], sz[2]), bg = export_bg(fmt), limitsize = FALSE)
         if (identical(fmt, "tiff")) args$compression <- "lzw"
@@ -21212,6 +21846,7 @@ server <- function(input, output, session) {
   output$downloadAUCFigure <- analysis_type_download("auc")
   # v2.37.0: the analysis figure's download, named, right under the figure (the button in the settings was easy to miss)
   output$analysis_dl_under <- renderUI({
+    req(!is_placeholder_plot(active_analysis()))
     req(rv$data, sel_samples()); ty <- sel1("analysis_type", "metric_summary")
     nm <- names(ANALYSIS_FIGURE_CHOICES)[match(ty, ANALYSIS_FIGURE_CHOICES)] %||% "this figure"
     div(style = "margin:6px 0 10px;", downloadButton("downloadAnalysisPlotUnder", paste0("Download this figure alone: ", sub(" \\(.*$", "", nm)),
@@ -21571,7 +22206,7 @@ server <- function(input, output, session) {
   output$fit_container <- renderUI(preview_container("fit_plot", "fit_img", fit_size_in))
   register_preview("fit_plot", "fit_img", fit_plot_obj, fit_size_in)
   output$downloadFitFigure <- downloadHandler(
-    filename = function() paste0(analysis_file_stem("fit_overlay", if (fixed_mode()) fit_size_in()), ".", sel1("export_format", "svg")),
+    filename = function() paste0(analysis_file_stem("fit_overlay", fit_size_in()), ".", sel1("export_format", "svg")),   # v2.44.1: the name gives the size this tab writes
     content  = function(file) {
       refuse_if_empty()          # round 2 (EMP01): like downloadPlot, an empty state is refused, never written as a placeholder
       sz   <- fit_size_in(); fmt <- sel1("export_format", "svg")
@@ -22018,6 +22653,39 @@ server <- function(input, output, session) {
   # per-time / AUC / 4PL / correlation figures and their report, bundle and methods text. Engines: the v2.22 stats and fits
   # blocks; helpers: "v2.22 statistics and fitting UI helpers". Every table has a CSV; every reactive below is computed only
   # when an output (or a report) asks for it. See docs/STATISTICS_AND_FITTING_UI.md.
+  output$canvas_advice <- renderUI({
+    q <- sel1("canvas_question","groups"); design <- sel1("canvas_design","unknown")
+    caution <- switch(design,
+      paired="Paired data need pair identifiers and a paired or blocked analysis. The independent group tests here ignore matching.",
+      technical="Technical repeats measure precision. Do not use them as independent units for group tests.",
+      repeated=if (q=="time") "Verify stable unit IDs across time and check which repeated model actually ran." else "Use one independently defined summary per unit or a repeated-measures model.",
+      independent="Verify that the selected rows represent distinct independent units.",
+      "Identify the independent experimental unit before interpreting p-values.")
+    advice <- switch(q,
+      groups="For independent means with unequal variances, consider Welch comparisons with Holm adjustment or Games–Howell. Tukey assumes common variance. Dunn compares ranks after Kruskal–Wallis.",
+      control="Confirm the reference. Dunnett compares several means with one reference under a common variance model. Check each result row for the test actually used.",
+      time="Use the sample by time interaction for an overall trajectory question. Per-time stars answer separate questions. Adjustments cover times within each comparison.",
+      auc="Use comparable windows and the same baseline. Review excluded curves and the post-hoc choice before comparing areas.",
+      qq="Inspect the residual pattern and group spreads. A large normality p-value cannot establish normality.")
+    ref <- s22_ref()
+    tagList(p(strong(caution)),p(advice),
+      p("Reference ",strong(if (nzchar(ref)) dname(ref) else "not selected")," · Post-hoc setting ",
+        strong(names(S22_POSTHOC_CHOICES)[match(s22_posthoc_method(),S22_POSTHOC_CHOICES)])),
+      if (q %in% c("groups","auc")) p(strong("Check figure annotations. "),
+        if (q=="groups") paste("Metric brackets use all pairs with Holm adjustment and", if (identical(sel1("stats_method","welch"),"nonparametric")) "Mann–Whitney tests." else "Welch tests.")   # v2.44.1: "both" draws Welch brackets
+        else "AUC stars use the treatment comparison settings.",
+        " Changing the post-hoc table does not change these annotations."),
+      p("This guide changes no test settings. Report effect sizes, intervals, independent n and the family of tests adjusted together."))
+  })
+  observeEvent(input$canvas_show_plot, {
+    q <- sel1("canvas_question","groups")
+    if (q == "qq") {
+      session$sendCustomMessage("canvasQQ",TRUE)
+    } else {
+      updateSelectInput(session,"analysis_type", selected=switch(q,control="treatment_effects",time="per_time",auc="auc","metric_summary"))
+      updateTabsetPanel(session,"main_tabs",selected="Analysis figures")
+    }
+  })
   s22_stats_seen <- reactiveVal(FALSE)          # the methods draft and the reports describe the Statistics sections once the tab was visited
   observeEvent(input$main_tabs, { if (identical(input$main_tabs, "Statistics")) s22_stats_seen(TRUE) })
   s22_curves <- reactive({
@@ -22084,6 +22752,7 @@ server <- function(input, output, session) {
     p <- p + figure_theme_layers(xy = xy, n_entries = length(samps), log_y = log_y, label_chars = max(nchar(unname(labs_v)), 1))
     if (!legend) p <- p + theme(legend.position = "none")
     if (isTRUE(input$custom_aspect_ratio)) p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
+    else if (!fixed_mode() && square_boxes()) p <- p + theme(aspect.ratio=1)
     p + coord_cartesian(clip = "off")
   }
   s22_prepend_layers <- function(g, layers) {    # layers drawn first (behind what g already holds)
@@ -22180,11 +22849,11 @@ server <- function(input, output, session) {
   output$s22_posthoc_note <- renderUI({
     req(rv$data, sel_samples()); ph <- s22_posthoc_current()
     s22_note(paste0("Metric: ", metric_label(ph$metric), ". ",
-                    if (nzchar(ph$reference)) paste0("Each sample vs reference '", dname(ph$reference), "'. ") else "All pairs. ",
+                    if (nzchar(ph$reference)) paste0("Each sample vs reference '", dname(ph$reference), "'. ") else if (identical(ph$method,"dunnett")) "Verify the reference before reporting. " else "All pairs. ",
                     "Method: ", names(S22_POSTHOC_CHOICES)[match(s22_posthoc_method(), S22_POSTHOC_CHOICES)], "."),
              relabel(ph$notes), s22_posthoc_sentence(ph),
-             if (!is.null(ph$posthoc) && nrow(ph$posthoc) && any(ph$posthoc$p_adj < 0.05, na.rm = TRUE) && !is.null(ph$n) && min(ph$n, na.rm = TRUE) < 4)
-               "n = 3 per group: every pairwise p is exploratory; prefer the effect size and its CI to the star." else NA_character_)
+             if (length(ph$n) && min(ph$n, na.rm = TRUE) < 4)
+               sprintf("Smallest group has n = %d. Inspect estimates, uncertainty and individual observations.", min(ph$n, na.rm = TRUE)) else NA_character_)
   })
   s22_posthoc_display <- function(ph = s22_posthoc_current()) {
     d <- ph$posthoc; if (is.null(d) || !nrow(d)) return(NULL)
@@ -22213,9 +22882,12 @@ server <- function(input, output, session) {
   })
   output$s22_tc_note <- renderUI({
     req(rv$data, sel_samples()); a <- s22_tc_current()
-    s22_note(paste0("Method: ", a$method, "."), a$note,
+    pt <- s22_pertime_current()
+    s22_note(if (identical(a$model_used,"lm_plain")) "Warning: the fitted model ignores repeated readings. Do not use its p-values for correlated observations.",
+             if (!is.null(pt)) paste(test_count_note(pt, sum(is.finite(pt$p_adj) & pt$p_adj < 0.05)), "Intervals are pointwise. P-values are adjusted within each sample across time."),
+             paste0("Method: ", a$method, "."), a$note,
              if (!nzchar(s22_ref())) "Pick the reference sample under Stats & Reports to see the per-time comparisons." else NA_character_,
-             "The interaction (Sample x Time) tests whether the curves differ in shape; the Sample main effect has only (wells - samples) degrees of freedom and is the weakest.")
+             "The sample by time interaction tests whether group differences vary over time.")
   })
   output$s22_tc_anova_table <- renderTable({
     req(rv$data, sel_samples()); a <- s22_tc_current(); req(a$anova)
@@ -22224,7 +22896,7 @@ server <- function(input, output, session) {
   output$s22_pertime_table <- renderTable({
     req(rv$data, sel_samples()); d <- s22_pertime_current(); req(d)
     d <- s22_order(d); d$n <- as.integer(d$n); d$n_ref <- as.integer(d$n_ref)
-    s22_show(d[c("time", "sample", "diff", "ci_lo", "ci_hi", "t", "df", "p_raw", "p_adj", "stars", "n", "n_ref")])
+    s22_show(d[c("time", "sample", "diff", "ci_lo", "ci_hi", "t", "df", "p_raw", "p_adj", "stars", "n", "n_ref", "note")])
   }, striped = TRUE, spacing = "xs")
   s22_dl("downloadTCAnovaCSV", "timecourse_anova", function() {
     a <- s22_tc_current(); if (is.null(a$anova)) return(NULL)
@@ -22250,7 +22922,7 @@ server <- function(input, output, session) {
     s22_note(paste0("Trapezoid area of max(", input$y_axis_label %||% "OD", " - baseline, 0) ",
                     if (is.null(st)) "over the whole curve" else auc_settings_text(st), ". ",
                     "Units: ", input$y_axis_label %||% "OD", " x ", time_unit_from_label(xlab_now()), "."),
-             if (isTRUE(st$trimmed)) "The samples were read over different times, so every AUC is taken over the range they all share (untick 'Same time range for every curve' to use each curve's own)." else NA_character_,
+             if (isTRUE(st$trimmed)) "The requested window is the overlap of sample ranges. Check individual replicates for clipping." else NA_character_,
              auc_span_warning(st, setNames(vapply(sel_samples(), dname, ""), sel_samples())),
              auc_extend_text(st, setNames(vapply(sel_samples(), dname, ""), sel_samples())),
              "These settings give the AUC everywhere: the metric summary, the curve and per-replicate metrics, relative growth, infection strength and the treatment comparison.",
@@ -23716,6 +24388,277 @@ server <- function(input, output, session) {
     if (identical(fmt, "tiff")) args$compression <- "lzw"
     do.call(ggsave, args)
   }
+  # A snapshot uses the selected figure or panel for its key and description.
+  canvas_stem <- function(kind, target) {
+    label <- if (target != "whole") sub("^main_by_group:", "panel_", target) else
+      switch(kind, main = "curve", analysis = sel1("analysis_type","figure"), compose = "figure", "plot")
+    substr(gsub("[^A-Za-z0-9_-]+", "_", paste(kind, label, sep = "_")), 1, 72)
+  }
+  canvas_snapshot <- function(kind, target = "whole", part = "bundle", plots = NULL) {
+    refuse_if_empty()
+    key <- NULL; desc <- ""; title <- kind; raw <- NULL
+    if (kind == "main" && target == "whole") {
+      raw <- generate_plot(); fig <- main_plot_obj(); sz <- export_size_in()
+      if (part %in% c("key","bundle")) key <- main_legend_key()
+      if (part %in% c("text","bundle")) desc <- figure_legend_string()
+    } else if (kind == "main") {
+      if (is.null(plots)) plots <- main_group_plots(2L)
+      k <- match(target, names(plots)); if (is.na(k)) stop("Select an available panel.")
+      title <- sub("^main_by_group:", "", target); raw <- plots[[k]]
+      pa <- panel_alone(title, plots); if (is.null(pa)) stop("Panel unavailable.")
+      fig <- pa$fig; sz <- pa$size_in
+    } else if (kind == "compose") {
+      i <- compose_info(); if (!length(i$panels)) stop("Choose at least one available panel.")
+      if (target == "whole") {
+        fig <- i$plot; sz <- c(i$width_mm, i$height_mm) / 25.4
+        if (part %in% c("key","bundle")) key <- compose_legend_key()
+        if (part %in% c("text","bundle")) desc <- compose_legend_text()
+        if (length(i$skipped)) {
+          note <- paste("Unavailable panels omitted:", paste(i$skipped, collapse = ", "))
+          desc <- paste(desc, note)
+          showNotification(note,type="warning")
+        }
+      } else {
+        k <- match(target, names(i$panels)); if (is.na(k)) stop("Select an available panel.")
+        title <- compose_one_labels(i)[k]; raw <- i$panels[[k]]
+        fig <- compose_one_figure(i, k); sz <- compose_one_size_mm(i, fig) / 25.4
+      }
+    } else if (kind %in% c("qq","residual","auc")) {
+      aux <- canvas_aux(kind); raw <- aux$build()
+      if (is_placeholder_plot(raw)) stop(placeholder_reason(raw))
+      fig <- aux$obj(); sz <- aux$size()
+    } else if (kind == "compare") {
+      req(rv_cmp$ds); raw <- generate_compare_plot(); fig <- compare_plot_obj()
+      sz <- compare_size_in(); desc <- compare_legend_text()
+    } else {
+      fit <- kind == "fit"
+      title <- if (fit) "fit_overlay" else sel1("analysis_type", "metric_summary")
+      raw <- generate_analysis_plot(title)
+      fig <- if (fit) fit_plot_obj() else analysis_plot_obj()
+      sz <- if (fit) fit_size_in() else analysis_size_in()
+    }
+    if (is_placeholder_plot(raw)) stop(placeholder_reason(raw))
+    if (is.null(fig) || is_placeholder_plot(fig)) stop("This figure is unavailable.")
+    if (part == "image") return(list(fig = fig, size_in = sz))
+    if (!is.null(raw) && !(kind == "main" && target == "whole")) {
+      # v2.44.1: the key laid out as the legend on the figure (wrapped rows of a top/bottom legend), as the sidebar key is
+      lk <- switch(kind, analysis = title, fit = "fit_overlay", compare = "compare", qq = "qq", residual = "fit_residuals", auc = "auc", NULL)
+      if (part != "text") key <- legend_key_for(if (is.null(lk)) raw else tryCatch(legend_as_on_figure(raw, lk), error = function(e) raw))
+      if (part == "key") return(list(key=key))
+      if (!nzchar(desc)) desc <- figure_legend_text_for(raw)
+      if (kind %in% c("analysis","compose","auc","fit")) {
+        notes <- attr(raw, "figure_note")
+        for (note in notes) if (!is.na(note) && !grepl(note,desc,fixed=TRUE)) desc <- paste(desc,note)
+      }
+      if (kind == "qq") desc <- paste("Normal Q-Q plot of pooled within-sample residuals for", metric_label(sel1("s22_qq_metric")), paste0("(",nrow(raw$data)," values)."), desc)
+      if (kind == "residual") desc <- paste("Fit residuals over time.", label_plain_text(raw$labels$y), paste0("(",nrow(raw$data)," observations)."), desc)
+      if (startsWith(target, "main_by_group:") && "n" %in% names(raw$data)) {
+        nr <- range(raw$data$n, na.rm = TRUE)
+        mode <- sel1("error_display_mode","bars")
+        et <- sel1("error_type","none")
+        what <- if (mode == "quantile_bands") "IQR and 2.5–97.5 percentile bands"
+                else if (mode %in% ERROR_MODES_WITHOUT_STAT || et == "none" || isTRUE(panel_cfg_eff(sub("^main_by_group:", "", target))$hide_errors) || nr[2] < 2) ""
+                else paste0(if (mode == "bars") "Error bars" else "Shaded bands", " show ",
+                     if (nin("error_multiplier",1)!=1) paste0(nin("error_multiplier",1)," × "), error_type_words(et),
+                     if (nr[1]<2) " where n ≥ 2", ".")
+        desc <- paste(desc, "Means, n =", paste(unique(nr), collapse = "–"), "per time point.", what)
+      }
+    }
+    if (!nzchar(trimws(desc))) {
+      labels <- if (inherits(raw,"ggplot")) vapply(c("title","x","y"), function(k)
+        tryCatch(label_plain_text(raw$labels[[k]]),error=function(e) ""), "") else character()
+      desc <- paste(c(gsub("_"," ",title),labels[nzchar(labels)],attr(raw,"figure_note")),collapse=" · ")
+    }
+    if (target != "whole") desc <- paste(markup_to_plain(title), desc, sep = "\n")
+    stem <- canvas_stem(kind, target)
+    list(fig = fig, size_in = sz, key = key, text = desc, stem = stem)
+  }
+  canvas_write <- function(x, part, file, fmt, editable = requireNamespace("xml2",quietly=TRUE)) {
+    stopifnot(fmt %in% CANVAS_FORMATS)
+    if (part == "image") {
+      write_panel_alone(x, file, fmt)
+      if (fmt == "svg" && editable) canvas_svg(file)
+      return(invisible(file))
+    }
+    if (part == "text") return(writeLines(enc2utf8(x$text), file, useBytes = TRUE))
+    if (part == "key") {
+      k <- x$key
+      if (is.null(k)) stop("This figure has no separate legend key.")
+      write_legend_key(k, file, fmt, export_dpi_for(fmt, attr(k,"width_in"), attr(k,"height_in")))
+      if (fmt == "svg" && editable) canvas_svg(file)
+      return(invisible(file))
+    }
+    dir <- tempfile("canvas_"); dir.create(dir); on.exit(unlink(dir, recursive = TRUE))
+    canvas_files(x, dir, fmt, editable)
+    canvas_zip(dir, file)
+  }
+  canvas_files <- function(x, dir, fmt, editable) {
+    canvas_write(x, "image", file.path(dir, paste0("figure.", fmt)), fmt, editable)
+    canvas_write(x, "text", file.path(dir,"legend.txt"), fmt)
+    if (!is.null(x$key)) canvas_write(x, "key", file.path(dir,paste0("legend_key.",fmt)),fmt,editable)
+    else showNotification("No separate legend key. Saved image and description.", type = "message")
+  }
+  canvas_zip <- function(dir, file) {
+    paths <- list.files(dir, recursive = TRUE)
+    if (requireNamespace("zip", quietly = TRUE)) zip::zip(file, paths, root = dir, mode = "mirror")
+    else {
+      old <- setwd(dir); on.exit(setwd(old), add = TRUE, after = FALSE)
+      if (utils::zip(file, paths, flags = "-q") != 0) stop("ZIP creation failed.")
+    }
+  }
+  canvas_all <- function(kind, file, fmt, editable = requireNamespace("xml2",quietly=TRUE)) {
+    refuse_if_empty()
+    plots <- if (kind == "main") main_group_plots(2L) else compose_info()$panels
+    if (!length(plots)) stop("No panels available.")
+    dir <- tempfile("canvas_panels_"); dir.create(dir); on.exit(unlink(dir, recursive=TRUE))
+    for (k in seq_along(plots)) {
+      x <- canvas_snapshot(kind, names(plots)[k], plots=plots)
+      folder <- file.path(dir, sprintf("%02d_%s", k, x$stem))
+      dir.create(folder)
+      canvas_files(x, folder, fmt, editable)
+    }
+    canvas_zip(dir, file)
+  }
+  canvas_dir <- tempfile("canvas_session_")
+  session$onSessionEnded(function() unlink(canvas_dir, recursive = TRUE))
+  saved_canvas <- reactiveVal(list())
+  output$canvas_main_check <- renderText({
+    req(rv$data, sel_samples()); mm <- export_size_in() * 25.4; w <- journal_target_width()
+    pd <- prepare_plot_data()
+    pd <- pd[pd$variable %in% panel_samples_now(sel_samples()), , drop=FALSE]
+    sizing <- if (identical(sel1("export_units"),"in") && !fixed_mode())
+      sprintf("%.2f × %.2f in",mm[1]/25.4,mm[2]/25.4)
+    else if (isTRUE(is.finite(w))) sprintf("journal target %.1f mm%s", w, if (isTRUE(mm[1]>w+0.05)) " (too wide)" else "")
+    else "select an available journal width"
+    if (!fixed_mode() && panel_legend_mode() && isTRUE(attr(fit_main_panels(),"kc_separate_key")))
+      sizing <- paste(sizing,"· Separate key required. Use Figure kit or increase page width")
+    sprintf("Whole figure %.1f × %.1f mm · %s · %s y · %s · sample-time points with n < 2 (%d) ",
+            mm[1], mm[2], sizing,
+            sel1("y_scale_type","linear"), {
+              mode <- sel1("error_display_mode","bars")
+              et <- sel1("error_type","none")
+              if (mode %in% ERROR_MODES_WITHOUT_STAT) names(ERROR_DISPLAY_CHOICES)[match(mode,ERROR_DISPLAY_CHOICES)]
+              else if (et == "none") "no intervals" else paste(error_type_words(et), if (mode=="bars") "bars" else "bands")
+            }, sum(pd$n < 2, na.rm = TRUE))
+  })
+  # The same figure objects and dimensions used by the corresponding preview.
+  canvas_aux <- function(kind) switch(kind, qq = s22_qq_fig, residual = s22_resid_fig,
+    auc = list(build = function() generate_analysis_plot("auc"),
+               obj = function() { z <- generate_analysis_plot("auc"); if (fixed_mode()) fixed_figure(z,"auc") else z },
+               size = function() if (fixed_mode()) size_from_grob(fixed_figure(generate_analysis_plot("auc"),"auc"),"auc") else analysis_fit_size_in("auc")))
+  register_canvas <- function(kind) {
+    force(kind)
+    id <- function(s) paste0("canvas_",kind,"_",s)
+    if (kind %in% c("main","analysis")) observeEvent(input[[id("clearbg")]], {
+      updateSelectInput(session,"legend_background",selected="transparent")
+      showNotification("Transparent legend on all figures. Figure Layout lets you restore white.",type="message")
+    })
+    editable <- function() !identical(input[[id("format")]],"plain_svg") && requireNamespace("xml2",quietly=TRUE)
+    fmt <- function() {
+      f <- input[[id("format")]]
+      if (identical(f,"plain_svg")) return("svg")
+      if (is.null(f) || !f %in% CANVAS_FORMATS) sel1("export_format","svg") else f
+    }
+    if (kind != "main") output[[id("check")]] <- renderText({
+      req(rv$data, sel_samples())
+      if (kind == "compare") req(rv_cmp$ds)
+      sz <- switch(kind, analysis=analysis_size_in(), compose=compose_size_in(),
+                   compare=compare_size_in(), fit=fit_size_in(), canvas_aux(kind)$size())
+      w <- if (kind == "compose") compose_width_mm_value() else journal_target_width()
+      box <- if (kind=="analysis" && fixed_mode()) attr(analysis_fixed_info(),"panel_mm")
+      sprintf("Whole figure %.1f × %.1f mm · %s%s%s",sz[1]*25.4,sz[2]*25.4,toupper(fmt()),
+              if (length(box)==2) sprintf(" · Plot box %.1f × %.1f mm",box[1],box[2]) else "",
+              if (isTRUE(is.finite(w)) && (fixed_mode() || identical(sel1("export_units"),"mm")))
+                sprintf(" · Target %.1f mm%s",w,if (sz[1]*25.4>w+0.05) " (too wide)" else "") else "")
+    })
+    if (kind %in% c("main","compose")) output[[id("pick")]] <- renderUI({
+      req(rv$data, sel_samples())
+      choices <- if (kind == "main") {
+        if (!isTRUE(input$facet_by_group)) return(NULL)
+        pm <- panel_membership_now(sel_samples(), resolve_aesthetics(sel_samples()), min_panels = 2L)
+        if (is.null(pm)) return(NULL)
+        setNames(paste0("main_by_group:",pm$levels),pm$levels)
+      } else {
+        i <- compose_info(); if (!length(i$panels)) return(NULL)
+        setNames(names(i$panels),compose_one_labels(i))
+      }
+      cur <- isolate(input[[id("target")]])
+      choices <- c("Whole figure" = "whole",choices)
+      tagList(tags$select(id = id("target"), class = "form-control", style = "width:auto;max-width:240px;",
+                  'aria-label' = "Figure or panel", lapply(seq_along(choices), function(j)
+                    tags$option(value = choices[[j]], selected = if (identical(cur,choices[[j]])) "selected", names(choices)[j]))),
+              downloadButton(id("all"),"Every panel (ZIP)"))
+    })
+    if (kind %in% c("main","compose")) output[[id("all")]] <- downloadHandler(
+      filename=function() paste0(kind,"_panels_",fmt(),".zip"),
+      content=function(file) canvas_all(kind,file,fmt(),editable()))
+    current_target <- function() {
+      target <- input[[id("target")]] %||% "whole"
+      if (kind == "main" && !isTRUE(input$facet_by_group)) target <- "whole"
+      # v2.44.1: a panel that is no longer there (its picker gone with it) means the whole figure, not an error on every
+      # Quick save with nothing left to change
+      if (!identical(target, "whole")) {
+        ok <- tryCatch(if (kind == "main") {
+          pm <- panel_membership_now(sel_samples(), resolve_aesthetics(sel_samples()), min_panels = 2L)
+          !is.null(pm) && target %in% paste0("main_by_group:", pm$levels)
+        } else if (kind == "compose") target %in% names(compose_info()$panels) else TRUE, error = function(e) TRUE)
+        if (!isTRUE(ok)) target <- "whole"
+      }
+      target
+    }
+    snap <- function(part = "bundle") canvas_snapshot(kind, current_target(), part)
+    for (part in c("image","key")) local({
+      what <- part
+      out <- id(paste0("png_",what))
+      output[[out]] <- downloadHandler(filename=paste0(what,".png"), contentType="image/png",
+        content=function(file) canvas_write(snap(what),what,file,"png"))
+      outputOptions(output,out,suspendWhenHidden=FALSE)
+    })
+    for (part in c("image","text","key","bundle")) local({
+      what <- part
+      output[[id(what)]] <- downloadHandler(
+        filename = function() paste0(canvas_stem(kind, current_target()),"_",what,".",switch(what, text="txt",bundle="zip",fmt())),
+        content = function(file) tryCatch(canvas_write(snap(what),what,file,fmt(),editable()), error=function(e) {
+          showNotification(conditionMessage(e), type="error"); stop(e)
+        }))
+    })
+    observeEvent(input[[id("pin")]], {
+      tryCatch({
+        x <- snap(); dir.create(canvas_dir, showWarnings = FALSE)
+        f <- tempfile(tmpdir = canvas_dir, fileext = ".zip")
+        canvas_write(x,"bundle",f,fmt(),editable())
+        preview <- paste0(f, ".png")
+        ggsave(preview, x$fig, device = export_device("png"), width = x$size_in[1], height = x$size_in[2],
+               dpi = min(120, 1000 / max(x$size_in)), units = "in", bg = "white", limitsize = FALSE)
+        item <- list(file=f, preview=preview, name=paste(x$stem,fmt(),format(Sys.time(),"%H%M%S"),sep="_"), text=x$text)
+        saved_canvas(c(list(item),saved_canvas()))
+        showNotification("Saved on canvas for this session. Open Saved on canvas for the ZIP.",type="message")
+      },error=function(e) showNotification(conditionMessage(e),type="error"))
+    })
+    output[[id("shelf")]] <- renderUI({
+      items <- saved_canvas()
+      if (!length(items)) return("No saved figures yet.")
+      tagList(selectInput(id("saved"), "Saved figure", choices=setNames(vapply(items,function(x) basename(x$file),""),vapply(items,function(x) x$name,""))),
+              downloadButton(id("retrieve"),"Download saved ZIP"),actionButton(id("remove"),"Remove selected"),
+              imageOutput(id("preview"), width="100%", height="auto"), textOutput(id("description")))
+    })
+    selected <- function() {
+      items <- saved_canvas(); name <- input[[id("saved")]]; req(name)
+      k <- match(name,vapply(items,function(x) basename(x$file),"")); req(!is.na(k)); k
+    }
+    output[[id("preview")]] <- renderImage({
+      item <- saved_canvas()[[selected()]]
+      list(src=item$preview, alt=item$name, style="display:block;max-width:100%;max-height:310px;margin:8px 0;")
+    }, deleteFile=FALSE)
+    output[[id("description")]] <- renderText(saved_canvas()[[selected()]]$text)
+    output[[id("retrieve")]] <- downloadHandler(filename=function() paste0(saved_canvas()[[selected()]]$name,".zip"),
+      content=function(file) stopifnot(file.copy(saved_canvas()[[selected()]]$file,file,overwrite=TRUE)))
+    observeEvent(input[[id("remove")]], {
+      items <- saved_canvas(); k <- selected(); unlink(c(items[[k]]$file,items[[k]]$preview)); saved_canvas(items[-k])
+    })
+  }
+  for (kind in c("main","compose","analysis","fit","compare","qq","residual","auc")) register_canvas(kind)
+
   output$downloadPanelOne <- downloadHandler(
     filename = function() paste0(panel_file_stem(sel1("panel_one_pick", "")), ".", sel1("export_format", "svg")),
     content  = function(file) {

@@ -1,5 +1,15 @@
 # Lysis Curve OD Visualization App — User Guide
 
+**Edit figure text** — Choose **Edit text** beside Quick save on the main or analysis figure. Edit titles, axes, legend titles and available panel labels together. Sample names are shared across figures. Select characters and use x₂, x², Italic or Bold, also available when clicking a label on the figure. The editor shows formatting marks. Choose Revert for one field, Cancel for all drafts, or Apply changes (Cmd/Ctrl+Enter). Clear an analysis override to restore automatic text.
+
+**Transparent legends** — New figures start with a clear legend. For a project saved with a white background, click Transparent legend in Quick save. Restore white in Figure Layout. Turn on Edit labels on the figure to drag a sample key. Use PNG or SVG for a separate transparent key. JPEG uses a white background.
+
+**Formatting in v2.43** — Open Analysis figures → This figure’s own settings. Choose Open for left and bottom axes, adjust grid lines, ticks and type sizes, or use Match main plot box in fixed mode. Matching copies the current size once. Check the complete page width after adding labels and keys.
+
+**Figure review in v2.42** — [Journal layouts, AUC, legends and checks by figure type](docs/figure-review-2.42.md).
+
+**Quick save in v2.41** — [Copy a figure or one panel, save the matching legend, check statistics and edit SVG text in Inkscape](docs/CANVAS_EXPORT.md).
+
 > **Docs:** [How to label a figure (tutorial)](docs/LABELLING_HOWTO.md) · [Metrics reference (formulas + sources)](docs/METRICS_REFERENCE.md) · [Changelog](CHANGELOG.md) · [Audit (2026-09)](AUDIT-2026-09.md) · Tests: `Rscript tests/test_v28.R` (101 checks), `Rscript tests/test_metrics_parity.R` (reference-free checks always run; reference-comparison checks need a compatible sibling clone of [lysis-curve-app](https://github.com/mbaffour/lysis-curve-app) — see [docs/METRICS_REFERENCE.md](docs/METRICS_REFERENCE.md#tests))
 >
 > **Looking for the full analysis platform** (Analysis tab, 30+ metrics, statistics, heatmaps, curve fitting, virulence metrics)? That's the companion app: [mbaffour/lysis-curve-app](https://github.com/mbaffour/lysis-curve-app). This repo is the lightweight plotter.
@@ -660,4 +670,4 @@ published work, please cite it using that file's metadata (GitHub and Zenodo bot
 
 ---
 
-*Lysis Curve OD Visualization App v2.40.0 (2026-12-11) — Michael Baffour Awuah / Ramsey Lab*
+*Lysis Curve OD Visualization App v2.44.1 (2026-12-12) — Michael Baffour Awuah / Ramsey Lab*

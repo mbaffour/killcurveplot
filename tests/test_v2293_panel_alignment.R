@@ -153,7 +153,7 @@ check("lysis curve + growth rate: 65 x 65 mm, tops in line", nrow(r$c2$p) == 2L 
 check("lysis curve + metric summary (strips above its panels): every top in line", nrow(r$c_strip$p) >= 2L && all65(r$c_strip$p) && same(r$c_strip$p$top))
 check("six different figure kinds on a 2-column grid: rows and columns in line", nrow(r$c6$p) == 6L && rows_ok(r$c6$p, 2) && cols_ok(r$c6$p, 2))
 check("... and every panel is 65 x 65 mm, the phenotype heatmap included", all65(r$c6$p))
-check("the phenotype heatmap on its own keeps its own height (10 mm per row)", isTRUE(all.equal(unname(r$pheno_alone), c(65, 40))))
+check("the phenotype heatmap on its own: a square plotting box (v2.42: Square plotting boxes across figures, on by default)", isTRUE(all.equal(unname(r$pheno_alone), c(65, 65))))
 check("the composed figure's stated size is the size of what is drawn", isTRUE(all.equal(unname(r$c6$size), unname(r$c6$g), tolerance = 1e-6)))
 ix <- function(z, ty) which(sub(":.*$", "", z$names) == ty)
 check("OD at chosen times, three time groups: its key is inside its panel (a corner is free of bars)", identical(unname(r$c6$pos[ix(r$c6, "od_at_times")]), "inside"))

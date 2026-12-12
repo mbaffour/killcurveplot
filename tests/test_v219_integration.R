@@ -314,9 +314,11 @@ testServer(app, {
   session$setInputs(selected_samples = smp)
   # not forced square: the panel is width x height as given
   session$setInputs(panel_size_mode = "fixed", panel_width_mm = 65, panel_height_mm = 40, panel_square = TRUE)
+  fit_sq <- panel_dims_mm("fit_overlay"); ph_sq <- panel_dims_mm("phenotype_heatmap")
+  session$setInputs(panel_square = FALSE)   # v2.42: square boxes act on the phenotype heatmap too; with them off its height follows the rows
   dims <- panel_dims_mm("phenotype_heatmap")
-  check("phenotype_heatmap is a non-curve kind: panel 65 x max(25, 10 x samples) = 65 x 30 mm (3 samples) even with 'square panel' on; fit_overlay stays square",
-        identical(dims, c(65, 30)) && identical(panel_dims_mm("fit_overlay"), c(65, 65)))
+  check("phenotype_heatmap is a non-curve kind: panel 65 x max(25, 10 x samples) = 65 x 30 mm (3 samples) with square boxes off; with them on it and fit_overlay are square",
+        identical(dims, c(65, 30)) && identical(fit_sq, c(65, 65)) && identical(ph_sq, c(65, 65)))
   fgp <- fixed_figure(generate_analysis_plot("phenotype_heatmap"), "phenotype_heatmap")
   pcp <- fgp$layout[grepl("^panel", fgp$layout$name), ]
   check("fixed panel: the heatmap panel is 65 x 30 mm",

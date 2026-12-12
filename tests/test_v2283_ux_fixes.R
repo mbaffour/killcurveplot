@@ -28,7 +28,7 @@ check("Analysis, Curve fitting, Compose and Compare each have a 'Place the key o
                    grepl(paste0('id="', k, '_legend_text"'), h, fixed = TRUE), NA)))
 check("the four switches are appended to APP_DEFAULTS, on (then 'lysis complete at OD' 0.1, only-complete off; v2.29.1 appends after them)", { nm <- names(env$APP_DEFAULTS); i <- match("analysis_key_on_figure", nm)
       identical(nm[i:(i + 5L)], c("analysis_key_on_figure", "fit_key_on_figure", "compose_key_on_figure", "compare_key_on_figure", "lysis_complete_od", "lysis_require_complete")) &&
-        all(nm[-seq_len(i + 5L)] %in% c("analysis_key_on_axis_figure", "auc_common_window", "tcmp_metrics", "tcmp_method", "tcmp_adjust_across", "lysis_min_drop_pct", "tcmp_censor", "auc_extend_last", "event_marks")) } &&
+        all(nm[-seq_len(i + 5L)] %in% c("analysis_key_on_axis_figure", "auc_common_window", "tcmp_metrics", "tcmp_method", "tcmp_adjust_across", "lysis_min_drop_pct", "tcmp_censor", "auc_extend_last", "event_marks", "legend_background", "float_with_key", "legend_ncol", "figure_background")) } &&
         all(vapply(env$APP_DEFAULTS[c("analysis_key_on_figure", "fit_key_on_figure", "compose_key_on_figure", "compare_key_on_figure")], isTRUE, NA)) && identical(env$APP_DEFAULTS$lysis_complete_od, 0.1) && identical(env$APP_DEFAULTS$lysis_require_complete, FALSE))
 
 cat("\n--- statistics ---\n")

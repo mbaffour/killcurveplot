@@ -43,7 +43,7 @@ check("inside the panel the copy is kept within the frame (2 % margin) and the d
       has("0.02 * Math.max(pw - lwI, 0)", "* 1000) / 1000"))
 check("outside the panel a label names the side and says the figure grows there", has("hint.className = 'kc-leg-hint'", "(the figure grows on that side)"))
 check("the copy stays until the redrawn figure arrives (no jump back), with a time limit when no redraw comes",
-      has("if (kcGhostSvg && kcGhostSvg !== svg) kcDropGhost();", "}, 6000);"))
+      has("if (kcGhostSvg && !kcGhostSvg.isConnected) kcDropGhost();", "}, 6000);"))
 check("a click on the overlay without a drag does not close the rename editor it has just opened",
       has("ev.target.classList.contains('kc-leg-drag') || ev.target.classList.contains('kc-lab-drag'))) return;"))   # v2.25.0: the label handles too
 check("a row legend dropped into the panel is anchored at the dragged centre with its column size estimated", has("var horiz = pos === 'top' || pos === 'bottom'"))
@@ -185,7 +185,7 @@ testServer(app, {
   r1$load_status <<- paste(rv$settings_status$msg, rv$settings_status$details %||% "")
 })
 check("a figure of solid lines keeps the standard legend key (the default figure is unchanged)", is.na(r1$kw_solid) || r1$kw_solid < 6)
-check("a dashed line gives a 9 mm key, long enough to show the pattern beside the marker", isTRUE(all.equal(r1$kw_dashed, 9, tolerance = 1e-6)))
+check("a dashed line gives a 9 mm key, long enough to show the pattern beside the marker", isTRUE(r1$kw_dashed >= 9 - 1e-6 && r1$kw_dashed <= 30))   # v2.40.0: long enough for two dash cycles beside the marker, 9 to 30 mm
 check("with the lines hidden the key stays standard", is.na(r1$kw_hidden) || r1$kw_hidden < 6)
 check("Clear & Reset asks first: the click alone changes nothing", isTRUE(r1$after_click))
 check("confirming resets a figure styled by hand (no settings file needed) and says so",

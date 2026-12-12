@@ -193,8 +193,8 @@ Open **Axis Settings**:
   every metric label. `A550` and `OD600` are typeset with subscripts automatically.
 * **Y scale**: log10 (the default for OD) or linear. **Custom axis limits** and **tick intervals** for both axes.
 * **Advanced ticks**: log decades and minor ticks. (The **axis frame**, box or L-shaped, is at the end of the **Panels** section.)
-* **Figure Layout** (same section): legend box border, **Legend background** (white, or transparent so the figure shows
-  through), the sample order (legend, panels), the legend key size, the legend title and text style, and label wrapping.
+* **Figure Layout** (same section): legend box border, **Legend background** (transparent by default, so the figure shows
+  through, or white; a file saved before the choice existed opens white, as it was), the sample order (legend, panels), the legend key size, the legend title and text style, and label wrapping.
 
 **Transforms** (left column, top). For example *0-100 % of each sample's own maximum* puts every curve on the same
 scale, on a linear axis with the title "A550 (% of maximum)":
@@ -516,6 +516,18 @@ Open **Plot Dimensions & Export**:
   key, the legend text and the methods.
 * **Batch export** (same section): tick the outputs you want (figures, the legend key, CSV tables, notes) and one format
   and size for all.
+* **Quick save** (the bar above the main figure, each analysis figure, the composed figure, Compare and the fit, Q-Q,
+  area and residual views): **Image**, **Legend key** and **Legend TXT** in the format chosen there, **Copy image**,
+  **Copy key** and **Copy legend text**, a **Figure kit (ZIP)** (the figure, its key and its legend text together) and
+  **Every panel (ZIP)**. On a figure split into panels, pick **Whole figure** or one panel first: the image, key and
+  text are then that panel's own. Quick downloads save straight away under the usual name; the download buttons in
+  the sidebar still ask for a name. **Save to canvas** keeps a frozen copy (preview, caption, ZIP) for this session
+  under **Saved on canvas**. Details: [Copy, save and edit figures](CANVAS_EXPORT.md).
+* **SVG · Inkscape** (Quick save, when the R package xml2 is installed): an SVG whose text edits as text in Inkscape at
+  the same point sizes; **SVG · standard** is the usual one.
+* **Edit text** (beside Quick save): every title, axis title, legend title, panel label, panel text and sample name of
+  the figure in one dialog. **Revert** undoes one field, **Cancel** all of them; **Apply changes** (or Cmd/Ctrl+Enter)
+  sets them. Select characters and use the buttons (or Cmd/Ctrl+B, Cmd/Ctrl+I) for bold, italic, sub- and superscript.
 
 **On-screen Preview**: *True export size* shows the figure exactly as it will print (recommended); *Fit the preview to
 the panel width* scales it to the screen.
@@ -582,6 +594,16 @@ They share the main figure's fonts, colours and size, so panels from here line u
 **Copy figure**, **Download figure**, **Download legend key** and **Download statistics (CSV)**. For the metric summary:
 pick the **Metrics**, the **Statistics** test (Welch t / ANOVA + Tukey and others), significance marks against the
 reference sample, the style (dot plot, bars, box, violin) and optional significance brackets.
+
+Each analysis figure has its own **frame** (open L, boxed, bottom only, left only or none, or the main figure's),
+**grid** direction, **ticks** (direction, length, shown or not), axis and curve weights and text sizes; they apply to
+that figure only. **Match main plot box** (fixed size) gives it the plotting box of one main panel, so it lines up in a
+layout. **Square plotting boxes across figures** (Axis Settings) keeps every plotting box square, in either size mode.
+The **AUC** figure starts with one dot per replicate, the mean and the interval (bars stay if a file saved them), keeps
+its page at the journal size unless you untick **Keep the whole AUC figure at journal width and height**, and puts the
+sample names on the left from six samples (**Sample labels**: Automatic, On the left, Below). When a replicate's AUC window
+is clipped (a time window you set runs past its readings, or it stops before the end of the run), the stars are hidden
+and the note under the figure says which.
 
 ---
 

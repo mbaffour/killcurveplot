@@ -152,7 +152,7 @@ testServer(app, {
   g <- generate_analysis_plot("per_time")
   check("per-time figure builds (not the placeholder), with stars and no legend",
         inherits(g, "ggplot") && any(vapply(g$layers, function(l) inherits(l$geom, "GeomText"), TRUE)) && identical(g$theme$legend.position, "none") && !is_placeholder_plot(g))
-  check("per-time figure: a note says how many time points are marked", any(grepl("marked", attr(g, "figure_note"))))
+  check("per-time figure: a note says how many time points are significant (v2.41: tested, skipped, significant)", any(grepl("significant", attr(g, "figure_note"))))
   fixed <- fixed_figure(g, "per_time")
   check("per-time figure: a fixed panel of the set size", inherits(fixed, "gtable") && !is.null(attr(fixed, "size_mm")))
   session$setInputs(metrics_ref_sample = "")
