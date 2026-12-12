@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.42.1"
+APP_VERSION <- "2.43.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -9927,11 +9927,21 @@ PANEL_CFG_LEGEND_CHOICES <- c("As the figure" = "", "Right (outside)" = "right",
 # v2.34.0: each analysis figure's own settings (Analysis figures > This figure's own settings). Blank = the figure's own
 # default, so a figure nobody has touched is drawn exactly as before. Stored per figure type (rv$afig_cfg), so the composed
 # figure, Download all and the reports draw every figure with its own settings, not the one on screen.
-AFIG_FIELDS <- c("title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y",
+FRAME_OPTIONS <- c("Box · four sides"="box","Open · left and bottom"="L","Bottom only"="bottom","Left only"="left","No frame"="none")
+FRAME_EDIT <- c("frame","grid","ticks")
+FONT_EDIT <- c("axis_pt","tick_pt","label_pt","title_pt","key_pt","tick_mm")
+frame_theme <- function(frame, lw) {
+  line <- element_line(colour="black",linewidth=lw)
+  theme(panel.border=if (frame=="box") element_rect(fill=NA,colour="black",linewidth=lw) else element_blank(),
+        axis.line=if (frame=="L") line else element_blank(),
+        axis.line.x.bottom=if (frame %in% c("L","bottom")) line else element_blank(),
+        axis.line.y.left=if (frame %in% c("L","left")) line else element_blank())
+}
+AFIG_FIELDS <- c(FRAME_EDIT,FONT_EDIT,"curve_pt","title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y",
                  "xmin", "xmax", "ymin", "ymax", "xstep", "ystep",
                  "panel_w", "panel_h", "export_w", "export_h",
                  "point_size", "bar_width", "cap_width", "sort")
-AFIG_NUM_FIELDS <- c("legend_x", "legend_y", "xmin", "xmax", "ymin", "ymax", "xstep", "ystep",
+AFIG_NUM_FIELDS <- c(FONT_EDIT,"curve_pt","legend_x", "legend_y", "xmin", "xmax", "ymin", "ymax", "xstep", "ystep",
                      "panel_w", "panel_h", "export_w", "export_h", "point_size", "bar_width", "cap_width")
 AFIG_SORT_CHOICES <- c("As the legend order" = "", "Alphabetical" = "alpha", "By value, low to high" = "asc", "By value, high to low" = "desc")
 # What each figure type can take: a control it cannot use is not shown (and not applied)
@@ -9940,7 +9950,8 @@ afig_caps <- function(type) {
   time_x <- c("growth_rate", "od_rate", "normalized", "difference", "replicate_overlay", "landmarks", "phases",
               "fit_overlay", "lysed_fraction", "per_time", "replicate_facets", "metric_explorer")
   no_y   <- c("heatmap", "phenotype_heatmap", "treatment_effects", "metric_summary")   # a sample / metric axis, or one free y per facet
-  out <- c("title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y", "panel_w", "panel_h", "export_w", "export_h")
+  out <- c(FRAME_EDIT,FONT_EDIT,"title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y", "panel_w", "panel_h", "export_w", "export_h")
+  if (type %in% setdiff(time_x,"metric_explorer")) out <- c(out,"curve_pt")
   if (type %in% time_x) out <- c(out, "xmin", "xmax", "xstep")
   if (!(type %in% no_y)) out <- c(out, "ymin", "ymax", "ystep")
   if (!(type %in% c("heatmap", "phenotype_heatmap"))) out <- c(out, "point_size")
@@ -12610,11 +12621,10 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                    div(class = "panel-section",
                        h4("Axis frame", class = "panel-title"),
                        selectInput("axis_frame", "Frame around the panel:",
-                                   choices = c("Automatic (follows the Advanced Tick Customization box)" = "auto", "Box (four sides)" = "box",
-                                               "L-shaped (left and bottom)" = "L", "None (tick marks only)" = "none"),
+                                   choices = c("Automatic"="auto",FRAME_OPTIONS),
                                    selected = APP_DEFAULTS$axis_frame),
                        p(style = "font-size:.78em;color:#777;margin-top:-6px;",
-                         "Automatic is the frame the figure has always had (a box). L and None remove the top and right lines; the tick marks stay.")
+                         "Open keeps the left and bottom axes. Tick marks are independent. Analysis figures can override this setting.")
                    )
                  ),
 
@@ -17347,13 +17357,7 @@ server <- function(input, output, session) {
     if (identical(frame, "auto")) {
       if (!isTRUE(input$use_advanced_ticks))          # theme_pubr draws axis lines
         layers <- c(layers, list(theme(axis.line = element_line(linewidth = axis_lw))))
-    } else if (identical(frame, "box")) {
-      layers <- c(layers, list(theme(axis.line = element_blank())))
-    } else if (identical(frame, "L")) {
-      layers <- c(layers, list(theme(panel.border = element_blank(), axis.line = element_line(color = "black", linewidth = axis_lw))))
-    } else if (identical(frame, "none")) {
-      layers <- c(layers, list(theme(panel.border = element_blank(), axis.line = element_blank())))
-    }
+    } else if (frame %in% FRAME_OPTIONS) layers <- c(layers,list(frame_theme(frame,axis_lw)))
     if (is.numeric(leg_key) && is.finite(leg_key) && leg_key > 0)
       layers <- c(layers, list(theme(legend.key.size = unit(leg_key, "mm"))))
     if (identical(sel1("figure_background", "white"), "transparent"))   # v2.40.0: a see-through figure (the page and the panel)
@@ -17495,7 +17499,7 @@ server <- function(input, output, session) {
       if (!is.null(types) && !(ty %in% types)) next
       v <- rv$afig_cfg[[ty]][[f]]
       tryCatch(if (f %in% AFIG_NUM_FIELDS) updateNumericInput(session, nm, value = if (is.null(v)) NA else v)
-               else if (f %in% c("legend", "sort")) updateSelectInput(session, nm, selected = v %||% "")
+               else if (f %in% c("legend", "sort", FRAME_EDIT)) updateSelectInput(session, nm, selected = v %||% "")
                else updateTextInput(session, nm, value = v %||% ""), error = function(e) NULL)
     }
   }
@@ -17517,6 +17521,13 @@ server <- function(input, output, session) {
       p(style = "font-size:.75em;color:#777;margin:2px 0 6px;",
         "Kept for this figure only and saved in the project. Blank = automatic. Click a title, an axis title or a name on the ",
         "figure to edit it there; drag the key to move it."),
+      selectInput(afig_id(ty,"frame"),"Axis frame",c("Use global frame"="",FRAME_OPTIONS),selected=val("frame"),selectize=FALSE),
+      two(selectInput(afig_id(ty,"grid"),"Grid lines",c("Inherit"="","Off"="off","Horizontal"="y","Vertical"="x","Both"="both"),selected=val("grid"),selectize=FALSE),
+          selectInput(afig_id(ty,"ticks"),"Tick marks",c("Inherit"="","Outside"="out","Inside"="in","Hidden"="off"),selected=val("ticks"),selectize=FALSE)),
+      two(num("axis_pt","Axis weight (pt)",0.1,4,0.1),num("tick_mm","Tick length (mm)",0,8,0.2)),
+      two(num("tick_pt","Tick text (pt)",4,48,0.5),num("label_pt","Axis titles (pt)",4,48,0.5)),
+      two(num("title_pt","Title (pt)",4,48,0.5),num("key_pt","Legend (pt)",4,48,0.5)),
+      num("curve_pt","Curve weight (pt)",0.1,8,0.1),
       txt("title", "Title:", "none"),
       two(txt("xlab", "X-axis title:"), txt("ylab", "Y-axis title:")),
       two(if ("legend" %in% caps) selectInput(leg_id, "Legend:", setNames(unname(PANEL_CFG_LEGEND_CHOICES), sub("^As the figure$", "Automatic", names(PANEL_CFG_LEGEND_CHOICES))), selected = val("legend")),
@@ -17526,6 +17537,8 @@ server <- function(input, output, session) {
       three(num("xmin", "X min:"), num("xmax", "X max:"), num("xstep", "X tick every:", 0)),
       three(num("ymin", "Y min:"), num("ymax", "Y max:"), num("ystep", "Y tick every:", 0)),
       conditionalPanel("input.panel_size_mode == 'fixed'",
+        actionButton("afig_match_main","Match main plot box",class="btn-xs"),
+        helpText("Copies one plotting area. The page grows around its labels and key. This overrides the AUC page lock."),
         two(num("panel_w", "Panel width (mm):", 10, 400, 1), num("panel_h", "Panel height (mm):", 10, 400, 1))),
       conditionalPanel("input.panel_size_mode != 'fixed'",
         two(num("export_w", "Figure width (mm):", 20, 600, 1), num("export_h", "Figure height (mm):", 20, 600, 1))),
@@ -17533,12 +17546,19 @@ server <- function(input, output, session) {
       if ("sort" %in% caps) selectInput(afig_id(ty, "sort"), "Sample order:", AFIG_SORT_CHOICES, selected = val("sort")),
       actionButton("afig_reset", "Reset this figure", class = "btn-xs", style = "margin-bottom:6px;"))
   })
+  observeEvent(input$afig_match_main, {
+    req(fixed_mode(),rv$data,sel_samples())
+    ty <- sel1("analysis_type","metric_summary")
+    mm <- attr(main_fixed_info(),"panel_mm")
+    req(length(mm)==2,all(is.finite(mm)))
+    for (i in 1:2) updateNumericInput(session,afig_id(ty,c("panel_w","panel_h")[i]),value=round(mm[i],3))
+  },ignoreInit=TRUE)
   observeEvent(input$afig_reset, {
     ty <- sel1("analysis_type", "metric_summary")
     rv$afig_cfg[[ty]] <- NULL
     for (f in AFIG_FIELDS) { nm <- afig_id(ty, f); if (!is.null(input[[nm]]))
       tryCatch(if (f %in% AFIG_NUM_FIELDS) updateNumericInput(session, nm, value = NA)
-               else if (f %in% c("legend", "sort")) updateSelectInput(session, nm, selected = "")
+               else if (f %in% c("legend", "sort", FRAME_EDIT)) updateSelectInput(session, nm, selected = "")
                else updateTextInput(session, nm, value = ""), error = function(e) NULL) }
   })
   # The key of an analysis figure dragged on the figure (the page script's kc_afig_legend_drop): inside its panel = that place,
@@ -20012,6 +20032,7 @@ server <- function(input, output, session) {
     afc    <- afig_cfg_get(type); afcaps <- afig_caps(type)
     af_n   <- function(f) if (f %in% afcaps) afig_num(afc[[f]]) else NA_real_
     af_t   <- function(f) if (f %in% afcaps) afig_text(afc[[f]]) else ""
+    if (is.finite(af_n("curve_pt"))) lw <- pt2lw(max(0.1,min(8,af_n("curve_pt"))))
     if (is.finite(af_n("point_size")) && af_n("point_size") > 0) ptsz <- af_n("point_size")
     af_order <- function(smp, vals) {          # the sample order of a figure with its samples on the x axis
       mode <- af_t("sort"); if (!nzchar(mode) || length(smp) < 2L) return(smp)
@@ -21157,6 +21178,33 @@ server <- function(input, output, session) {
     p <- p + (if (af_flip) coord_flip(xlim = af_x, ylim = af_y, expand = af_exp, clip = if (af_has) "on" else "off")
               else coord_cartesian(xlim = af_x, ylim = af_y, expand = af_exp, clip = if (af_has) "on" else "off")) +
       labs(tag = if (nzchar(tag)) tag else NULL)
+    # Apply the active type's settings after the shared theme, including in Compose.
+    frame <- af_t("frame"); grid_mode <- af_t("grid"); ticks <- af_t("ticks")
+    bounded <- function(k,lo,hi,default) {
+      z <- af_n(k)
+      if (is.finite(z)) max(lo,min(hi,z)) else default
+    }
+    aw <- pt2lw(bounded("axis_pt",0.1,4,nin("axis_line_pt",0.5)))
+    if (frame %in% FRAME_OPTIONS || is.finite(af_n("axis_pt"))) {
+      if (!frame %in% FRAME_OPTIONS) frame <- sel1("axis_frame","auto")
+      p <- p + frame_theme(if (frame=="auto") "box" else frame,aw) + theme(axis.ticks=element_line(colour="black",linewidth=aw))
+    }
+    if (ticks=="off") p <- p + theme(axis.ticks=element_blank(),axis.ticks.length=grid::unit(0,"mm"))
+    else if (ticks %in% c("in","out") || is.finite(af_n("tick_mm"))) {
+      len <- bounded("tick_mm",0,8,nin("tick_length_mm",1.2))
+      p <- p + theme(axis.ticks=element_line(colour="black",linewidth=aw),axis.ticks.length=grid::unit(if (ticks=="in") -len else len,"mm"))
+    }
+    if (grid_mode %in% c("off","x","y","both")) {
+      rule <- element_line(colour="grey85",linewidth=pt2lw(0.35))
+      p <- p + theme(panel.grid.minor=element_blank(),
+        panel.grid.major.x=if (grid_mode %in% c("x","both")) rule else element_blank(),
+        panel.grid.major.y=if (grid_mode %in% c("y","both")) rule else element_blank())
+    }
+    sizes <- c(axis.text="tick_pt",axis.title="label_pt",plot.title="title_pt",legend.text="key_pt",legend.title="key_pt")
+    for (el in names(sizes)) {
+      fs <- bounded(sizes[[el]],4,48,NA_real_)
+      if (is.finite(fs)) p <- p + do.call(theme,setNames(list(element_text(size=fs)),el))
+    }
     if (type=="auc") {
       if (auc_left) p <- p + theme(plot.margin=margin(2,2,2,4,unit="mm"))
       if (clipped) p <- p + labs(caption="AUC windows clipped to observed readings") +
@@ -24281,8 +24329,11 @@ server <- function(input, output, session) {
       sz <- switch(kind, analysis=analysis_size_in(), compose=compose_size_in(),
                    compare=compare_size_in(), fit=fit_size_in(), canvas_aux(kind)$size())
       w <- if (kind == "compose") compose_width_mm_value() else journal_target_width()
-      sprintf("Whole figure %.1f × %.1f mm · %s%s",sz[1]*25.4,sz[2]*25.4,toupper(fmt()),
-              if (isTRUE(sz[1]*25.4 > w + 0.05) && identical(sel1("export_units"),"mm")) " · wider than target" else "")
+      box <- if (kind=="analysis" && fixed_mode()) attr(analysis_fixed_info(),"panel_mm")
+      sprintf("Whole figure %.1f × %.1f mm · %s%s%s",sz[1]*25.4,sz[2]*25.4,toupper(fmt()),
+              if (length(box)==2) sprintf(" · Plot box %.1f × %.1f mm",box[1],box[2]) else "",
+              if (isTRUE(is.finite(w)) && (fixed_mode() || identical(sel1("export_units"),"mm")))
+                sprintf(" · Target %.1f mm%s",w,if (sz[1]*25.4>w+0.05) " (too wide)" else "") else "")
     })
     if (kind %in% c("main","compose")) output[[id("pick")]] <- renderUI({
       req(rv$data, sel_samples())

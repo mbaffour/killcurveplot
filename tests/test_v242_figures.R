@@ -52,6 +52,20 @@ testServer(app,{
   preview(analysis_plot_obj(),paste0("auc",n))
   cat(n,"samples",analysis_size_in()*25.4,"mm\n")
  }
+ S(selected_samples=rv$od_vars[1:6],afig_auc__tick_pt=7,afig_auc__grid="y",afig_auc__ticks="in",afig_auc__axis_pt=0.7)
+ for(frame in unname(env$FRAME_OPTIONS)) {
+  S(afig_auc__frame=frame)
+  p <- generate_analysis_plot("auc")
+  stopifnot(!is_placeholder_plot(p),p$theme$axis.text$size==7,
+            inherits(p$theme$panel.border,"element_rect")==(frame=="box"),
+            inherits(p$theme$axis.line.x.bottom,"element_line")==(frame %in% c("L","bottom")),
+            inherits(p$theme$axis.line.y.left,"element_line")==(frame %in% c("L","left")),
+            as.numeric(p$theme$axis.ticks.length)<0,
+            identical(afig_cfg_all()$auc$frame,frame))
+  preview(analysis_plot_obj(),paste0("frame-",frame))
+ }
+ stopifnot(is.null(afig_cfg_all()$normalized))
+ cat("Frame settings passed\n")
  S(auc_to="30",stats_mark=TRUE)
  txt <- figure_legend_text_for(generate_analysis_plot("auc"))
  stopifnot(grepl("clipped",txt),!grepl("Stars: AUC",txt))

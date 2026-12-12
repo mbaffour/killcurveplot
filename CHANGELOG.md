@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.43.0 — 2026-12-11
+
+- Added bottom-only and left-only axes alongside open L, boxed and frameless options. An analysis figure can inherit the global frame or override it.
+- Added independent analysis settings for major grid direction, tick direction and visibility, tick length, axis and curve weights, and text sizes for ticks, titles, axes and legends. These use the existing per-type save, load and reset controls.
+- Added Match main plot box in fixed mode. It copies the current measured dimensions of one main panel. Explicit sizes override the AUC page lock. Quick save reports the measured plot size and the outer dimensions against the journal target.
+- Added regression checks for five frame choices, grid and tick controls, and per-type isolation.
+
 ## v2.42.1 — 2026-12-11
 
 - Make the square plotting box control visible in both size modes. Apply it to analysis figures, heatmaps, diagnostics and main panels. Shared fixed grids use the smaller available dimension. Custom aspect ratios in fit mode and explicit analysis heights remain available.

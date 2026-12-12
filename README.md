@@ -1,5 +1,7 @@
 # Lysis Curve OD Visualization App — User Guide
 
+**Formatting in v2.43** — Open Analysis figures → This figure’s own settings. Choose Open for left and bottom axes, adjust grid lines, ticks and type sizes, or use Match main plot box in fixed mode. Matching copies the current size once. Check the complete page width after adding labels and keys.
+
 **Figure review in v2.42** — [Journal layouts, AUC, legends and checks by figure type](docs/figure-review-2.42.md).
 
 **Quick save in v2.41** — [Copy a figure or one panel, save the matching legend, check statistics and edit SVG text in Inkscape](docs/CANVAS_EXPORT.md).
