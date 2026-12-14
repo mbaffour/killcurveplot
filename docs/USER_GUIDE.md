@@ -72,6 +72,8 @@ If CFU Plot Studio saved a paper style (`paper_style.json`) beside this app, the
 
 **Colour map (CSV).** The Legend text tab downloads **Download colour map (CSV)**: `"Sample","Hex","Colour_Name"`, one row per drawn sample. **Load colour map (CSV)** (Save / Load Settings) reads that file, or one you write with the same Sample and Hex columns, and gives each named sample its colour; it beats the paper style, a colour you pick yourself still wins, and **Clear colour map** takes it away.
 
+**Palettes and colour schemes on a coloured figure** (v2.44.3). Picking a palette under **Color Palettes** gives every sample the palette's colours in order, in every panel, replacing the colours the samples had (a colour scheme's, colours picked by hand, colours picked inside a panel); markers, lines and names stay. **Use on these samples** (a colour scheme) likewise replaces colours picked inside a panel. A palette that a settings file, a project or Clear & Reset sets does not recolour samples that have colours.
+
 ## 4. A multi-panel figure
 
 **One dataset split into panels (v2.26.0).** Open **Panels** (after Axis Settings) and tick **Split the lysis curve into panels**.

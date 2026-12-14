@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.44.2"
+APP_VERSION <- "2.44.3"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -10872,6 +10872,18 @@ ui <- fluidPage(lang = "en",
            }
            else if (ev.name === 'quick_edit_open') qeLabel(!!ev.value);
          });
+         // v2.44.3: a palette the user picks in Color Palettes (a click or key in the menu just before it changes; a file,
+         // a project or Clear & Reset setting the menu sends nothing) gives every sample its colours: kc_palette_pick
+         (function() {
+           var touched = 0;
+           function mark(e) { if (e.target && e.target.closest && e.target.closest('.kc-pal-pick')) touched = Date.now(); }
+           document.addEventListener('pointerdown', mark, true); document.addEventListener('keydown', mark, true);
+           if (window.jQuery) jQuery(document).on('shiny:inputchanged', function(ev) {
+             if (ev.name !== 'color_palette' || !touched || Date.now() - touched > 20000) return;
+             touched = 0;
+             if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue('kc_palette_pick', { value: ev.value, n: Date.now() }, { priority: 'event' });
+           });
+         })();
          // colour pickers of the strip: an <input type=color> reports to Shiny (debounced) only when the user picks
          var timers = {};
          document.addEventListener('input', function(ev) {
@@ -12950,7 +12962,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                  
                  # ── Color Palettes ────────────────────────────────────────────────────────
                  kc_section("Color Palettes",
-                   div(class = "panel-section",
+                   div(class = "panel-section kc-pal-pick",
                        selectInput("color_palette", "Color Palette:",
                                    choices  = c("Custom"              = "custom",
                                                 "Viridis"             = "viridis",
@@ -15069,12 +15081,28 @@ server <- function(input, output, session) {
                        type = "message", duration = 10)
   })
   
+  # v2.44.3: a palette picked by the user gives every sample its colours, in order, replacing the colours they had (a
+  # colour scheme's, colours picked by hand, colours picked inside a panel); markers, lines and names stay. A palette set
+  # by a file, a project or Clear & Reset changes only samples without colours of their own, as before.
+  observeEvent(input$kc_palette_pick, {
+    d <- input$kc_palette_pick; pal <- as.character(unlist(if (is.list(d)) d$value else d))[1]
+    if (is.na(pal) || !(pal %in% SELECT_INPUT_CHOICES$color_palette) || identical(pal, "custom")) return()
+    vars <- rv$od_vars; if (is.null(vars) || !length(vars)) return()
+    cols <- get_palette_colors(pal, length(vars)); if (length(cols) < length(vars)) return()
+    rv$palette_colors <- cols
+    cols <- tryCatch(grDevices::rgb(t(grDevices::col2rgb(cols)), maxColorValue = 255), error = function(e) toupper(substr(cols, 1L, 7L)))   # plain #RRGGBB (viridis gives #RRGGBBFF)
+    k <- apply_sample_aes(setNames(lapply(cols[seq_along(vars)], function(cc) list(color = cc)), vars), vars, via_qe = TRUE)
+    pc <- panel_colours_clear(vars)
+    showNotification(paste0(sprintf("Palette applied: %d samples took its colours, in order", k),
+                            if (pc > 0L) sprintf("; %d colour%s picked inside a panel now follow%s it", pc, if (pc == 1L) "" else "s", if (pc == 1L) "s" else "") else "",
+                            ". Markers, lines and names are unchanged."), type = "message", duration = 6)
+  })
   output$palette_preview <- renderUI({
     pal <- palette_in()
     sc <- tryCatch(scheme_now(), error = function(e) NULL)
     note <- if (!is.null(sc) && !is.null(rv$od_vars) && length(rv$qe_colors))   # v2.29.0: say why the menu seems to do nothing
-      p(class = "kc-qe-note", style = "margin-top:6px;", "A colour scheme is in use: the samples have its colours, which win over this menu. ",
-        "To use a palette instead, choose None as the colour scheme and press Clear & Reset (or pick the colours by hand).")
+      p(class = "kc-qe-note", style = "margin-top:6px;", "A colour scheme is in use. Picking a palette here gives every sample the palette's colours, in order ",
+        "(in every panel); Save colours to scheme keeps them in the scheme.")
     if (pal == "custom" || is.null(rv$od_vars)) return(note)
     cols <- get_palette_colors(pal, min(24, length(rv$od_vars)))   # v2.26.1: every sample's colour (up to 24), not just the first 8
     div(note, p("Preview:"),
@@ -25132,7 +25160,7 @@ server <- function(input, output, session) {
     }), error = function(e) id)
   }
   normalize_hex_color_vec <- function(x) vapply(x, function(v) tryCatch(grDevices::rgb(t(grDevices::col2rgb(v)), maxColorValue = 255), error = function(e) "#000000"), "", USE.NAMES = FALSE)
-  scheme_last <- new.env(parent = emptyenv()); scheme_last$filled <- 0L
+  scheme_last <- new.env(parent = emptyenv()); scheme_last$filled <- 0L; scheme_last$panel_cleared <- 0L
   refresh_theme_choices()
   # the style of each loaded sample: colour (the quick-edit colour wins), shape, filled, line type, display name
   collect_sample_aesthetics <- function(samps) {
@@ -25170,6 +25198,30 @@ server <- function(input, output, session) {
     scheme_rev(isolate(scheme_rev()) + 1L)
     key
   }
+  # v2.44.3: a colour picked for a sample inside one panel ("A legend in each panel") wins over the figure's colour, so a
+  # scheme applied afterwards changed nothing in that panel. Applying a scheme clears those panel colours for the samples
+  # it colours (the panel's own marker, line and name stay); the number of panel colours cleared.
+  panel_colours_clear <- function(samples) {
+    samples <- intersect(as.character(samples), isolate(rv$od_vars) %||% character(0)); if (!length(samples)) return(0L)
+    cfg <- isolate(rv$panel_cfg) %||% list()
+    lv <- tryCatch({ sm <- isolate(sel_samples()); isolate(panel_membership_now(sm, resolve_aesthetics(sm)))$levels }, error = function(e) NULL)
+    keys <- unique(c(names(cfg), vapply(as.character(lv), function(g) isolate(pkey(g)), "")))
+    n <- 0L; changed <- FALSE
+    for (k in keys) for (x in samples) {
+      id <- smp_id_k(k, x, "color"); box <- isolate(input[[id]])
+      hit_box <- is.character(box) && length(box) == 1L && !is.na(box) && nzchar(trimws(box))
+      st <- cfg[[k]]$samples[[x]]$color
+      hit_st <- !is.null(st) && nzchar(trimws(as.character(st)[1]))
+      if (hit_box) updateTextInput(session, id, value = "")
+      if (hit_st) { cfg[[k]]$samples[[x]]$color <- NULL
+                    if (!length(cfg[[k]]$samples[[x]])) cfg[[k]]$samples[[x]] <- NULL
+                    if (!length(cfg[[k]]$samples)) cfg[[k]]$samples <- NULL
+                    changed <- TRUE }
+      if (hit_box || hit_st) n <- n + 1L
+    }
+    if (changed) rv$panel_cfg <- cfg
+    n
+  }
   # Apply a saved theme to the samples whose names match; the number of samples styled
   theme_apply_named <- function(name, samps = rv$od_vars) {
     th <- theme_read(name)
@@ -25180,7 +25232,7 @@ server <- function(input, output, session) {
     k <- apply_sample_aes(aes_map, samps, via_qe = TRUE)
     # v2.29.0: loaded samples the scheme does not know take its next free colours (a scheme with its own colours only:
     # a theme saved before v2.29 styles the names it knows and nothing else, as it always did)
-    scheme_last$filled <- 0L
+    scheme_last$filled <- 0L; scheme_last$panel_cleared <- 0L; scheme_last$coloured <- character(0)
     rest <- setdiff(intersect(as.character(samps), isolate(rv$od_vars)), m$matched)
     if (isTRUE(th$has_palette) && length(rest)) {
       # a sample that is drawn in its match's colour (matched panels) takes no colour of the scheme: it gets its match's,
@@ -25192,13 +25244,16 @@ server <- function(input, output, session) {
       fill <- c(cols, folc)
       scheme_last$filled <- if (length(fill)) apply_sample_aes(lapply(fill, function(cc) list(color = unname(cc))), names(fill), via_qe = TRUE) else 0L
     }
+    # v2.44.3: the samples now in the scheme's colours (scheme_apply_active clears their colours picked inside a panel)
+    scheme_last$coloured <- intersect(c(names(Filter(function(a) !is.null(a$color), aes_map)), if (isTRUE(th$has_palette)) rest), as.character(samps))
     k
   }
   # what an apply did, in one sentence (k samples matched by name, scheme_last$filled given the scheme's free colours)
   scheme_applied_message <- function(key, k) {
     nm <- unname(theme_display_names(key)); f <- scheme_last$filled %||% 0L
     paste0(sprintf("Colour scheme '%s': %d of %d samples matched by name", nm, k, length(rv$od_vars)),
-           if (f > 0L) sprintf("; %d the scheme does not know took its next free colours (Save colours to scheme keeps them)", f) else "", ".")
+           if (f > 0L) sprintf("; %d the scheme does not know took its next free colours (Save colours to scheme keeps them)", f) else "",
+           if ((pc <- scheme_last$panel_cleared %||% 0L) > 0L) sprintf("; %d colour%s picked inside a panel now follow%s the scheme", pc, if (pc == 1L) "" else "s", if (pc == 1L) "s" else "") else "", ".")
   }
   theme_autoapply_on_load <- function() {
     key <- isolate(sel1("active_theme", ""))
@@ -25227,6 +25282,7 @@ server <- function(input, output, session) {
     key <- sel1("active_theme", "")          # round 4: a saved theme only ("../../x" or a list is not one: it used to reach another theme's file)
     if (!nzchar(key)) { showNotification("Choose a colour scheme first (or save the colours in use as one).", type = "warning"); return(invisible(NULL)) }
     k <- theme_apply_named(key, rv$od_vars)
+    if (!is.na(k)) scheme_last$panel_cleared <- panel_colours_clear(scheme_last$coloured %||% character(0))   # v2.44.3: in every panel too
     if (is.na(k)) showNotification(theme_problem_message(key), type = "warning")
     else showNotification(scheme_applied_message(key, k), type = "message")
     invisible(k)
