@@ -159,7 +159,8 @@ figure:
 3. **Load the next experiment.** With the scheme chosen in **Colour scheme:** it is applied by itself: samples it
    knows by name get their colours back (capitals and spacing do not matter: `ev` is `EV`), and samples it has never
    seen take its **next free colours**, so a new strain never borrows the colour of a strain from another figure.
-   **Use on these samples** applies it again at any time (it also puts back a colour you changed by hand).
+   **Use on these samples** applies it again at any time (it also puts back a colour you changed by hand, and a colour
+   picked for a sample inside one panel, section 9, follows the scheme too; that panel's own marker, line and name stay).
 4. **Save colours to scheme** again: the new samples are **added** to the scheme. After a few files it knows every
    sample of the paper.
 
@@ -176,7 +177,10 @@ along. With matched panels (section 9.7) a sample in a later panel is drawn in t
 panel; the colour box says so when you open it for such a sample. Schemes saved as *themes* before v2.29 keep working
 as they did (they style the names they know and nothing else) until they are saved again.
 
-**Whole palettes** are under **Color Palettes** (the default is the colour-blind-safe Okabe-Ito set). **Line & Point
+**Whole palettes** are under **Color Palettes** (the default is the colour-blind-safe Okabe-Ito set). Picking a palette
+there gives every sample its colours in order, in every panel, replacing the colours the samples had (a scheme's,
+colours picked by hand or inside a panel); markers, lines and names stay. To keep the result for the paper, press
+**Save colours to scheme** afterwards. **Line & Point
 Settings** sets the line width, marker size and stroke for all samples, and **Hide lines** for points-only figures:
 
 ![Line & Point Settings](tutorial/08_line_point.jpg)

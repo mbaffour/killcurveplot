@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.44.3 — 2026-12-14
+
+**Colours apply to a figure whose samples already have colours.**
+- **Picking a palette** in Color Palettes now gives every sample its colours, in order, in every panel. Before, a
+  palette changed only samples that had never had a colour of their own: after a colour scheme, a colour picked by hand
+  or a colour picked inside a panel, nothing happened. Markers, lines and names stay. A palette set by a settings file,
+  a project or Clear & Reset changes nothing that had a colour, as before (only a palette picked from the menu
+  recolours).
+- **Use on these samples / Apply** (colour scheme): colours picked for a sample inside one panel ("A legend in each
+  panel") now follow the scheme too; that panel's own marker, line and name stay. The message says how many panel
+  colours changed. The automatic apply when a file is loaded keeps the colours a project picked inside its panels.
+- So a palette picked, then **Save colours to scheme**, keeps the palette's colours for each sample (a scheme saved
+  while the menu did nothing held the old colours, often all black, and applying it gave them back).
+- `tests/test_v2443_colour_apply.R` (16 checks).
+
 ## v2.44.2 — 2026-12-13
 
 **Review fixes for v2.35–v2.40.**
