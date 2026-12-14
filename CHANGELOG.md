@@ -8,14 +8,16 @@
   replicate lines, points and bands with the mean line. The hold time and the order stay when the controls redraw
   (unticking one sample kept nothing of the order). GIF settings in a settings file or project are kept when the GIF
   section has not been opened yet. Frame axes follow the finished figure (a panel hiding its error bars; range and IQR
-  bars; replicates drawn). A progress bar shows while the frames are made.
+  bars; replicates drawn). A progress bar shows while the frames are made, and each set of samples' replicates is
+  read once per GIF rather than once per frame.
 - **Panels with a legend in each**: a panel with its lines hidden and markers off keeps its legend (the error bars give
   the key a point). The standalone key is the panels' own keys when a panel has its own legend columns or a clear-spot
-  legend. "Download this panel alone" has the panel's legend key and legend text starter beside it, and the panel ZIP
+  legend, including panels that take the figure's "Inside: a clear spot". "Download this panel alone" has the panel's legend key and legend text starter beside it, and the panel ZIP
   holds each panel's legend key and legend text; panels whose names differ only in capitals no longer overwrite each
   other in the ZIP. In the composed figure's panel list, each panel of the split lysis curve is named by its panel.
 - **Time point markers in some panels**: the panels chosen for a marker are kept while the figure is not split, come
-  back from a file opened before its panels arrived, follow a picked panel that is renamed, and no longer give a
+  back from a file opened before its panels arrived, follow a picked panel that is renamed (a file whose panels come
+  in another order is not taken as a rename; two panels renamed at once never swap markers), and no longer give a
   "wrong type" warning when blank. Clear & Reset puts every marker back in every panel.
 - **Floating names**: a split figure that ends up with one panel keeps its names draggable; in a split figure a name is
   kept inside its own panel (its per-panel name and the panel's width); a name dragged over a curve stays there and the
@@ -23,8 +25,10 @@
   entries are drawn as the key draws them (a see-through colour at full strength, a point when only error bars show).
   A name given in one panel only can be clicked on the figure to edit it.
 - **Compare and slides**: Compare and the cumulative PowerPoint slides no longer move the main figure's floating names or
-  its clear-spot legend; the slides place their legend as the finished figure does (its columns no longer change
-  partway through the deck).
+  its clear-spot legend. Each slide and GIF frame places its legend and end-of-line labels as the finished figure does:
+  a legend that ends up outside (or in two columns) on the finished figure is outside (or in two columns) from the first
+  slide, instead of jumping partway through the deck. Slides with the legend at the side, at the bottom or floating are
+  unchanged.
 - **Inside: a clear spot** with columns set (often dragged on a legend at the side) uses fewer columns inside before
   moving the legend outside. The legend's corner grip counts the columns actually drawn.
 - **Composed figure**: see-through in "fit the export size" when Transparent is chosen (patchwork drew a white page).
