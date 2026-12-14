@@ -59,7 +59,14 @@ suppressWarnings(testServer(app, {
   # a panel's own legend columns: the key is the panels' keys, with those columns
   S1(panel_cfg_id("Panel 1", "legend_ncol"), 2)
   r$key_cols <- tryCatch(env$legend_key_labels(main_legend_key()), error = function(e) character(0))
+  r$key_w2 <- attr(main_legend_key(), "width_in"); r$key_p1_w <- attr(env$legend_key_grob(main_group_plots(min_panels = 2L)[["main_by_group:Panel 1"]]), "width_in")
   S1(panel_cfg_id("Panel 1", "legend_ncol"), NA)
+  # every panel taking the figure's "Inside: a clear spot": the key is the panels' own keys too
+  S(legend_position = "inside-clear"); r$key_clear <- tryCatch(env$legend_key_labels(main_legend_key()), error = function(e) character(0))
+  S(legend_position = "right")
+  # a long name in a narrow panel ("fit the export size"): kept inside that panel, not the whole page
+  S(panel_size_mode = "fit"); r$fit_main <- float_fit_x(0.95, strrep("W", 20)); r$fit_panel <- float_fit_x(0.95, strrep("W", 20), panel = "Panel 1")
+  S(panel_size_mode = "fixed")
   # a name given in one panel only reaches the page, so it can be clicked
   S1(panel_smp_id("Panel 2", v[3], "name"), "Only here")
   r$pll <- panel_legend_layout()
@@ -127,11 +134,11 @@ r3 <- new.env()
 suppressWarnings(testServer(app, {
   S <- session$setInputs
   ingest_data(env$make_demo_data("lysis"), "Demo"); do.call(S, env$APP_DEFAULTS)
-  v <- rv$od_vars; S(selected_samples = v)
+  v <- rv$od_vars; S(selected_samples = v); r3$v3 <- v[3]; r3$v1 <- v[1]
   # a file with a marker in Panel 2 and GIF settings, opened while the figure is one panel and the GIF section never drawn
   f <- tempfile(fileext = ".json")
   writeLines(jsonlite::toJSON(list(global_settings = list(enable_time_markers = TRUE, marker_count = 2, marker_time_1 = 45, marker_panels_1 = list("Panel 2"),
-                                                          marker_panels_2 = list(), gif_hold = 2, gif_draw = "time")), auto_unbox = TRUE), f)
+                                                          marker_panels_2 = list(), gif_hold = 2, gif_draw = "time", gif_order = list(v[3], v[1]))), auto_unbox = TRUE), f)
   S(loadSettings = list(datapath = f, name = "s.json"))
   r3$status <- paste(unlist(rv$settings_status %||% rv$load_status %||% ""), collapse = " ")
   r3$want <- marker_want()
@@ -142,6 +149,14 @@ suppressWarnings(testServer(app, {
   r3$gif_ui <- as.character(output$gif_controls_ui$html)
   r3$saved <- settings_json_list()$global_settings
   r3$labels <- compose_one_labels(list(panels = list(`main_by_group:Panel 1` = 1, `main_by_group:Panel 2` = 2)))
+  # a file whose panels come in another order is not a rename: its marker keeps the panel the file names
+  f2 <- tempfile(fileext = ".json")
+  writeLines(jsonlite::toJSON(list(global_settings = list(enable_time_markers = TRUE, marker_count = 1, marker_panels_1 = list("Panel 1")),
+                                   panel_picks = list(list(name = "Panel 2", samples = list(v[1], v[3])), list(name = "Panel 1", samples = list(v[1], v[2])))),
+                              auto_unbox = TRUE), f2)
+  S(loadSettings = list(datapath = f2, name = "s2.json"))
+  S(panelpick_1_name = "Panel 2", panelpick_2_name = "Panel 1")   # the boxes showing the file's names (the browser's echo)
+  r3$want_swapped <- marker_want()[["marker_panels_1"]]
 }))
 
 cat("\n--- GIF ---\n")
@@ -156,6 +171,8 @@ if (has_gif) {
 }
 check("GIF settings in a file opened before the GIF section was shown are kept", grepl("value=\"2\"", r3$gif_ui, fixed = TRUE) &&
       grepl("value=\"time\" checked", r3$gif_ui, fixed = TRUE))
+check("including the order of two samples", grepl(sprintf("<option value=\"%s\" selected>", r3$v3), r3$gif_ui, fixed = TRUE) &&
+      grepl(sprintf("<option value=\"%s\" selected>", r3$v1), r3$gif_ui, fixed = TRUE))
 check("and are written again when the file is saved", identical(as.numeric(unlist(r3$saved$gif_hold)), 2))
 
 cat("\n--- markers in some panels ---\n")
@@ -163,11 +180,15 @@ check("a marker's panels from a file opened before the figure was split are kept
 check("its box shows them once the figure is split", grepl("<option value=\"Panel 2\" selected>", r3$ui, fixed = TRUE))
 check("a blank panel box in the file is no 'wrong type' warning", !grepl("marker_panels_2", r3$status, fixed = TRUE))
 check("a marker follows its panel when the panel is renamed", identical(r$want_renamed, "Infected") && identical(r$want_back, "Panel 2"))
+check("a file with its panels in another order is not a rename", identical(r3$want_swapped, "Panel 1"))
 check("saved from what it is meant for", identical(as.character(unlist(r3$saved$marker_panels_1)), "Panel 2") && is.null(r3$saved$marker_panels_2))
 
 cat("\n--- legends and keys ---\n")
 check("a panel with its lines hidden and markers off keeps its legend", !is.null(r$key_p2))
 check("a panel's own legend columns: the key is the panels' own keys", any(grepl("Panel 1", r$key_cols, fixed = TRUE)))
+check("with that panel's two columns (the key is at least as wide as its two-column legend)", is.numeric(r$key_w2) && is.numeric(r$key_p1_w) && r$key_w2 >= r$key_p1_w - 1e-6)
+check("panels taking the figure's clear spot: the key is the panels' own keys", any(grepl("Panel 1", r$key_clear, fixed = TRUE)))
+check("a long floating name in a narrow fit-mode panel is kept further in than on the whole page", is.numeric(r$fit_panel) && r$fit_panel < r$fit_main)
 check("a name given in one panel only is sent to the page with its sample", any(vapply(r$pll$panels[[2]]$names, function(q) identical(q$name, "Only here"), NA)))
 check("the panel's own legend key downloads", is.numeric(r$one_key) && r$one_key > 500)
 check("and its legend text starter is shown", grepl("Legend text starter", r$one_text, fixed = TRUE))

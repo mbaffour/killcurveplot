@@ -14586,13 +14586,18 @@ server <- function(input, output, session) {
   }
   # v2.40.0: a legend inside the panel with more columns than fit across it (columns set on another figure, a panel
   # made narrower) drops columns until it fits; the setting itself is kept, so a wider panel shows them all again
-  legend_ncol_fit <- function(p, panel = NULL) {
+  # v2.44.2: `frame` = a GIF frame or cumulative slide (a part of the legend): the columns the finished figure got
+  ncol_fit_seen <- new.env()
+  legend_ncol_fit <- function(p, panel = NULL, frame = FALSE) {
     k <- legend_ncol_now(panel); if (is.null(k) || k < 2L) return(p)
     pos <- tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], error = function(e) "")
     if (!identical(pos, "inside")) return(p)
+    k0 <- as.integer(k); slot <- float_kw_slot(panel)
+    if (isTRUE(frame) && !is.null(hit <- ncol_fit_seen[[slot]]) && identical(hit$k0, k0)) return(if (hit$k == k0) p else p + legend_ncol_guides(hit$k))
     pw <- tryCatch(panel_mm_for(panel)[1], error = function(e) NA_real_); if (!is.finite(pw) || pw <= 0) return(p)
-    k0 <- as.integer(k); k <- k0
+    k <- k0
     while (k > 1L) { sz <- legend_box_mm(p, k); if (is.null(sz) || sz[1] <= 0.96 * pw) break; k <- k - 1L }
+    if (!isTRUE(frame)) assign(slot, list(k0 = k0, k = k), envir = ncol_fit_seen)
     if (k == k0) p else p + legend_ncol_guides(k)
   }
   # the size (mm) of the plotting panel: fixed panel size, or about the export size less its axes (per panel when split)
@@ -16199,6 +16204,9 @@ server <- function(input, output, session) {
       rv$panel_picks[[k]] <- list(name = if (is.character(nm) && !is.na(nm)) substr(nm, 1L, 200L) else "",
                                   samples = if (is.character(sm)) utils::head(sm[!is.na(sm)], 500L) else character(0))
     }
+    # v2.44.2: the names the file brings are not renames (the markers keep the panels the file names)
+    pick_file_names <<- { pf <- vapply(rv$panel_picks, function(q) trimws(as.character(q$name %||% "")[1]), ""); pf[is.na(pf)] <- ""
+                          if (!length(pf)) NULL else make.unique(ifelse(nzchar(pf), gsub(";", ",", pf, fixed = TRUE), paste("Panel", seq_along(pf))), sep = " ") }
     for (k in seq_along(rv$panel_picks)) tryCatch({
       if (!is.null(input[[paste0("panelpick_", k, "_name")]])) updateTextInput(session, paste0("panelpick_", k, "_name"), value = rv$panel_picks[[k]]$name)
       if (!is.null(input[[paste0("panelpick_", k, "_name")]])) updateSelectizeInput(session, paste0("panelpick_", k, "_samples"), selected = rv$panel_picks[[k]]$samples)
@@ -16920,14 +16928,20 @@ server <- function(input, output, session) {
       marker_want_set(id, c(v, setdiff(old, plv)))
     }) })
   # A picked panel renamed in "Pick the samples for each panel": its markers follow it
-  pick_names_seen <- reactiveVal(NULL)
+  # (a file's own names, pick_file_names, arriving in the boxes are not a rename: they are recorded, nothing is moved)
+  pick_names_seen <- reactiveVal(NULL); pick_file_names <- NULL
   observe({
     nn <- if (pick_mode()) tryCatch(vapply(panel_picks_now(), `[[`, "", "name"), error = function(e) NULL) else NULL
     old <- isolate(pick_names_seen()); pick_names_seen(nn)
     if (is.null(nn) || is.null(old)) return()
     k <- seq_len(min(length(nn), length(old))); ch <- k[old[k] != nn[k]]
+    if (length(pf <- pick_file_names)) {
+      ch <- ch[!(ch <= length(pf) & nn[ch] == pf[pmin(ch, length(pf))])]                       # the file's names arriving
+      if (length(nn) >= length(pf) && all(nn[seq_along(pf)] == pf)) pick_file_names <<- NULL   # all here: typing again counts
+    }
     if (!length(ch)) return()
-    w <- isolate(marker_want()); w2 <- lapply(w, function(v) { for (j in ch) v[v == old[j]] <- nn[j]; unique(v) })
+    # one pass from the names as they were (two panels renamed at once never chain into each other)
+    w <- isolate(marker_want()); w2 <- lapply(w, function(v) { m <- match(v, old[ch]); v[!is.na(m)] <- nn[ch][m[!is.na(m)]]; unique(v) })
     if (!identical(w, w2)) {
       marker_want(w2)
       for (id in names(w2)) if (!is.null(isolate(input[[id]]))) updateSelectizeInput(session, id, selected = w2[[id]])
@@ -18181,11 +18195,18 @@ server <- function(input, output, session) {
   # v2.39.0: the y range a finished figure needs (curves and their error bars), so a GIF frame keeps the finished axes
   # v2.44.2: as the finished figure draws it: no error bars in a panel that hides them; the range and IQR bars from the
   # replicates (they used to be taken as SEM); the replicates themselves when they are drawn (spaghetti, jitter, bands)
+  frame_rep_cache <- NULL   # v2.44.2: while a GIF is made, the replicates fetched once per set of samples (not per frame)
   frame_y_range <- function(pd_all, panel = NULL) {
     et <- sel1("error_type", "sem"); dm <- sel1("error_display_mode", "bars"); em <- nin("error_multiplier", 1)
     hide <- !is.null(panel) && isTRUE(tryCatch({ v <- panel_cfg_eff(panel)$hide_errors; isTRUE(v) || identical(toupper(as.character(v)[1]), "TRUE") }, error = function(e) FALSE))
     yv <- pd_all$mean_value
-    reps <- function() tryCatch(prepare_replicate_data(samples = unique(as.character(pd_all$variable))), error = function(e) NULL)
+    reps <- function() {
+      sm <- unique(as.character(pd_all$variable)); key <- paste(sort(sm), collapse = "\u001f")
+      if (!is.null(frame_rep_cache) && exists(key, envir = frame_rep_cache, inherits = FALSE)) return(get(key, envir = frame_rep_cache))
+      r <- tryCatch(prepare_replicate_data(samples = sm), error = function(e) NULL)
+      if (!is.null(frame_rep_cache)) assign(key, r, envir = frame_rep_cache)
+      r
+    }
     if (!hide && et != "none" && !(dm %in% ERROR_MODES_WITHOUT_STAT)) {
       if (et %in% c("range", "iqr")) {
         ab <- tryCatch(curve_intervals(pd_all, et, em, reps()), error = function(e) NULL)
@@ -19040,7 +19061,7 @@ server <- function(input, output, session) {
     if (is.null(grp_map) && identical(sel1("legend_position"), "inside-clear") &&
         (is.null(panel) || !nzchar(as.character(panel_cfg_get(panel)$legend %||% "")[1] %||% "")))
       p <- legend_clear_place(p, n_vars, panel, frame = !is.null(frame_full))
-    if (is.null(grp_map) && is.null(panel)) p <- legend_ncol_fit(p)   # v2.40.0: a legend inside never wider than the panel
+    if (is.null(grp_map) && is.null(panel)) p <- legend_ncol_fit(p, frame = !is.null(frame_full))   # v2.40.0: a legend inside never wider than the panel
     if (direct_w_pt > 0) {                                  # v2.22: room outside the panel for the direct labels (the figure grows in the fixed panel size)
       lpos <- tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], error = function(e) "right")
       if (identical(lpos, "right")) {                       # v2.40.0: a legend on the right moves out by the labels' width (they sit between)
@@ -19167,7 +19188,7 @@ server <- function(input, output, session) {
                  cfg_g <- panel_cfg_eff(g)
                  pg <- apply_panel_cfg(pg, cfg_g, isTRUE(input$axis_subscripts))   # v2.26.0: the panel's own settings
                  if (identical(as.character(cfg_g$legend %||% "")[1], "inside-clear")) pg <- legend_clear_place(pg, length(gs), g, frame = !is.null(frame))   # v2.40.0
-                 else pg <- legend_ncol_fit(pg, g)                                 # v2.40.0: a legend inside never wider than its panel
+                 else pg <- legend_ncol_fit(pg, g, frame = !is.null(frame))        # v2.40.0: a legend inside never wider than its panel (v2.44.2: a GIF frame: as finished)
                  if (!is.null(ax <- attr(pg, "kc_cfg_note")))
                    guard_notify(paste0("panel_log_", g), paste0("Panel '", g, "': a ", paste(ax, collapse = " / "), " range limit of 0 or below cannot be drawn on a log axis, so it is left automatic."), "message")
                  pg },
@@ -20214,7 +20235,8 @@ server <- function(input, output, session) {
       own_legend <- function(g) { cf <- panel_cfg_get(g); yes <- function(v) isTRUE(v) || identical(toupper(as.character(v)[1]), "TRUE")
         length(panel_smp_get(g, sm)) > 0L || yes(cf$hide_points) || yes(cf$hide_lines) || yes(cf$hide_errors) || nzchar(trimws(as.character(cf$legend_title %||% "")[1])) ||
           # v2.44.2: or legend columns of its own (set, dragged, or picked by "Inside: a clear spot"): the key then has them too
-          !is.null(legend_ncol_now(g)) || identical(as.character(cf$legend %||% "")[1], "inside-clear") }
+          !is.null(legend_ncol_now(g)) || identical({ lg <- as.character(panel_cfg_eff(g)$legend %||% "")[1]
+                                                      if (is.na(lg) || !nzchar(lg)) sel1("legend_position", "right") else lg }, "inside-clear") }
       separated <- !fixed_mode() && isTRUE(attr(fit_main_panels(),"kc_separate_key"))
       if (!is.null(pm) && (separated || any(vapply(pm$levels, own_legend, NA)))) {
         pl <- main_group_plots(min_panels = 2L); lv <- sub("^main_by_group:", "", names(pl))
@@ -24923,6 +24945,7 @@ server <- function(input, output, session) {
           # v2.44.2: the canvas is the largest frame (a panel's legend outside or end labels make later frames wider), and
           # every frame is drawn at its own size from the top-left corner, so nothing is cut off and the panels stay put
           frame_files <- character(0)
+          frame_rep_cache <<- new.env(); on.exit(frame_rep_cache <<- NULL, add = TRUE)
           nfr <- length(g$spec)
           figs <- withProgress(message = "Making the GIF", detail = sprintf("%d frames", nfr), value = 0, lapply(seq_along(g$spec), function(k) {   # v2.44.2: progress
             incProgress(1 / max(1L, nfr))
