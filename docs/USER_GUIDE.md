@@ -91,8 +91,8 @@ Any number of panels works; with 3, 5 or 7 the last row has a gap. **Panels per 
 - **Height of each panel row (mm):** 60 by default. The preview warns if the total exceeds the journal maximum.
 - **Add panel letters** is on by default. Untick it for no letters, and set the letter size and case beside it.
 - **Download composed figure** writes the file in the format chosen under **Format:**.
-- **Split into panels (a legend in each)** (v2.39.0): under **Download Image**, **One panel on its own** + **Download this panel alone**, or **Every panel as its own file (ZIP)**.
-- **Animated GIF** (v2.39.0): the order the samples appear in, each line whole or drawn along time, a hold at the end; split into panels, the whole figure or one panel, filled all at once or panel by panel.
+- **Split into panels (a legend in each)** (v2.39.0): under **Download Image**, **One panel on its own** + **Download this panel alone**, or **Every panel as its own file (ZIP)**. The panel picked has its own **legend key** download and legend text starter beside it, and the ZIP holds each panel with its legend key and legend text (v2.44.2).
+- **Animated GIF** (v2.39.0): the order the samples appear in, each line whole or drawn along time, a hold at the end; split into panels, the whole figure or one panel, filled all at once or panel by panel. The GIF is as large as its largest frame, so a legend or end labels that widen later frames are never cut off; drawn along time cuts the replicate lines, points and bands too (v2.44.2).
 - **One panel on its own** + **Download this panel alone** (v2.37.0) saves one panel of it (e.g. the AUC panel) by itself, at its composed size and without its letter.
 
 Panels render at native size, so text stays at 6 to 8 pt. Apply the journal preset first. A panel that is not available for the selection, such as the dose-response with one MOI level, is left out and listed. The composer needs the `patchwork` package.

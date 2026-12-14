@@ -205,6 +205,8 @@ scale, on a linear axis with the title "A550 (% of maximum)":
 line, e.g. "phage added") are their own sections. When the figure is split into panels, each marker has a **Show in
 panels** box: pick the panels it belongs in (e.g. "phage added" only in the infected panels); blank draws it in every
 panel. It works with a legend in each panel and with one legend for all panels, and the label goes with its line.
+The choice is kept while the figure is not split, comes back from a settings file or project even when the panels
+arrive after it, and follows a panel you rename under **Pick the samples for each panel**.
 
 ---
 
@@ -713,8 +715,11 @@ replicates). It feeds the legend text, the methods text and the reports, and dow
 * **Download Animated GIF**: the samples appear one after another. Click them in **Order the samples appear in** (the
   rest follow in legend order); **Each line** appears whole or is drawn along time; **Hold the finished figure** pauses
   at the end. With the figure split into panels (a legend in each), the GIF is that figure as exported, or one panel of
-  it, filled one sample at a time in every panel or panel by panel. Each panel can also be downloaded on its own under
-  **Download Image** (**One panel on its own**, or every panel as its own file in a ZIP).
+  it, filled one sample at a time in every panel or panel by panel. The GIF is as large as its largest frame, so later
+  frames are never cut off, and a line drawn along time takes its replicates with it. Each panel can also be downloaded
+  on its own under **Download Image** (**One panel on its own**, with that panel's legend key and legend text starter
+  beside it, or every panel as its own file in a ZIP that also holds each panel's key and legend text). GIF settings in
+  a settings file or project are kept even if the GIF section has not been opened yet.
 
 ---
 

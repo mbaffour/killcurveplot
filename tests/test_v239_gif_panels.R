@@ -82,7 +82,10 @@ check("no per-panel download while the figure is one panel", isTRUE(r$no_panel_u
 check("split into panels: a panel can be picked and downloaded, or all as a ZIP", grepl("panel_one_pick", r$panel_ui) && grepl("downloadPanelsZip", r$panel_ui))
 check("Panel 2 alone: its own file, with its samples only", r$one_name == "panel_Panel_2.svg" && any(grepl("Phage MOI 0.1", r$one)) && !any(grepl("Phage MOI 10<", r$one, fixed = TRUE)) &&
       length(r$one) < length(r$full))
-check("the ZIP holds every panel as its own file", setequal(r$zip, c("panel_Panel_1.svg", "panel_Panel_2.svg")))
+# v2.44.2: and, for the legend-key rule, each panel's legend key and legend text
+check("the ZIP holds every panel as its own file, with its legend key and legend text",
+      setequal(r$zip, c("panel_Panel_1.svg", "panel_Panel_2.svg", "panel_Panel_1_legend_key.svg", "panel_Panel_2_legend_key.svg",
+                        "panel_Panel_1_legend.txt", "panel_Panel_2_legend.txt")))
 check("the panel pick is not saved in settings", !isTRUE(r$saved_pick))
 
 cat("\n--- the GIF of a figure split into panels ---\n")
