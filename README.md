@@ -670,4 +670,4 @@ published work, please cite it using that file's metadata (GitHub and Zenodo bot
 
 ---
 
-*Lysis Curve OD Visualization App v2.44.3 (2026-12-14) — Michael Baffour Awuah / Ramsey Lab*
+*Lysis Curve OD Visualization App v2.45.0 (2026-12-17) — Michael Baffour Awuah / Ramsey Lab*

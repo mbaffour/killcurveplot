@@ -102,7 +102,8 @@ suppressWarnings(testServer(app, {
   S(afig_reset = 1)
   r$after_reset <- rv$afig_cfg$auc
 }))
-check("Legacy bar and unlocked panel: the AUC figure as before (startup size from the golden table, 77.9 x 75.6 mm)", length(r$auc_size0) == 2L && all(abs(r$auc_size0 - c(77.9, 75.6)) < 0.2))
+# v2.45.0: 3.1 mm less tall than the golden 75.6 mm: the sample names are on one row (they were staggered on two)
+check("Legacy bar and unlocked panel: the AUC figure at its own size (77.9 x 72.5 mm, the names on one row)", length(r$auc_size0) == 2L && all(abs(r$auc_size0 - c(77.9, 72.5)) < 0.2))
 check("title on the figure", identical(as.character(r$title), "Area under the curve"))
 check("its own y-axis title (with the subscript markup)", !is.null(r$ylab) && grepl("AUC", paste(deparse(r$ylab), collapse = "")))
 check("its own y range (0 to 120)", isTRUE(all.equal(r$ylim, c(0, 120))))

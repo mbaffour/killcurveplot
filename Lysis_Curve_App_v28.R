@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.44.3"
+APP_VERSION <- "2.45.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3368,6 +3368,29 @@ csv_safe <- function(x) {
   x
 }
 write_csv_safe <- function(x, file, ...) utils::write.csv(csv_safe(x), file, ...)
+# v2.45.0: a table as tab-separated text, the way Excel, Prism and Sheets paste it into columns: a header row, then one
+# line per row; numbers at full precision, empty cells for missing values, tabs and line breaks in text made spaces.
+# A list of tables becomes blocks with their name on a line above and a blank line between them. The data itself is copied
+# at full precision; a figure's computed numbers (means, errors) at 6 significant digits.
+kc_tsv <- function(x, digits = 15) {
+  if (is.data.frame(x)) x <- list(x)
+  blocks <- character(0)
+  for (k in seq_along(x)) {
+    d <- x[[k]]; if (!is.data.frame(d) || !ncol(d)) next
+    d <- csv_safe(as.data.frame(d, stringsAsFactors = FALSE))
+    cell <- function(v) {
+      if (is.numeric(v)) return(vapply(v, function(z) if (is.finite(z)) format(signif(z, digits), digits = digits, trim = TRUE, drop0trailing = TRUE) else "", ""))
+      gsub("[\t\r\n]+", " ", ifelse(is.na(v), "", as.character(v)))
+    }
+    cols <- lapply(d, cell)
+    lines <- c(paste(gsub("[\t\r\n]+", " ", names(d)), collapse = "\t"),
+               if (nrow(d)) do.call(paste, c(cols, sep = "\t")))
+    nm <- names(x)[k]
+    blocks <- c(blocks, paste(c(if (length(x) > 1L && !is.null(nm) && nzchar(nm)) nm, lines), collapse = "\n"))
+  }
+  paste0(paste(blocks, collapse = "\n\n"), "\n")
+}
+write_tsv_text <- function(x, file, digits = 15) writeLines(enc2utf8(sub("\n$", "", kc_tsv(x, digits))), file, useBytes = TRUE)
 # A typed number read safely: NULL / NA / non-numeric / below `min` -> `default`, above `max` (Inf included) -> `max`.
 # The numericInput min / max are UI-only: a typed -1 or a cleared box reaches the server as-is.
 num_or <- function(x, default, min = 0, max = Inf) {
@@ -4095,7 +4118,7 @@ LEGACY_BASE <- list(
   s22_metrics = c("lysis_time", "od_drop", "mu_max", "auc"), s22_qq_metric = "lysis_time",
   posthoc_method = "holm_welch",
   tc_adjust = "sidak", tc_repeated = TRUE,
-  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "dot", auc_lock_size = TRUE, auc_orientation = "auto",
+  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "dot", auc_lock_size = TRUE, auc_orientation = "auto", auc_zero = TRUE, analysis_panels = TRUE, metric_label_axis = TRUE,
  
   outlier_method = "grubbs", onesample_text = "",
   explorer_stats = "none", explorer_line = FALSE, explorer_band = "confidence",
@@ -7709,9 +7732,52 @@ METRIC_STYLE_CHOICES <- c("Dot plot (replicates, mean bar)"         = "dot",
 # which would vanish inside a same-coloured bar), replicates as open circles, the y axis starting at 0; box: one box
 # per sample (outliers as open circles) with the replicates; violin: untrimmed, equal-width densities with the
 # replicates and a mean bar. facet = FALSE draws one panel (used by the time-to-threshold figure).
+# v2.45.0: how the sample names under a figure are laid out so that they never run into each other, from their measured
+# widths (not their character counts). `slot_mm` is the room one sample has along the axis. Returns the names as drawn
+# (a long name wrapped at a space onto two lines), the angle (0, 45 or 90) and whether they fit horizontally.
+# mode: "auto" / "below" = horizontal when they fit (wrapped if need be), else 45 degrees; "angled" = 45; "vertical" = 90.
+# A name with markup (*italic*, ^sup^) is never wrapped.
+text_width_mm <- function(x, font_pt = 7, family = "", face = "bold") {   # bold: the widest the tick text is drawn
+  x <- as.character(x); if (!length(x)) return(numeric(0))
+  est <- nchar(x) * font_pt * 0.3528 * 0.52
+  w <- tryCatch(kc_with_measure_device(vapply(x, function(z)
+    grid::convertWidth(grid::grobWidth(grid::textGrob(z, gp = grid::gpar(fontsize = font_pt, fontfamily = family, fontface = face))), "mm", valueOnly = TRUE), 0)),
+    error = function(e) NULL)
+  if (is.null(w) || length(w) != length(x) || any(!is.finite(w)) || any(w <= 0 & nzchar(x)))
+    w <- tryCatch(kc_with_measure_device(vapply(x, function(z)
+      grid::convertWidth(grid::grobWidth(grid::textGrob(z, gp = grid::gpar(fontsize = font_pt, fontface = face))), "mm", valueOnly = TRUE), 0)), error = function(e) est)
+  if (length(w) != length(x) || any(!is.finite(w))) w <- est
+  unname(w)
+}
+wrap_name_two_lines <- function(x, font_pt = 7, family = "") {
+  words <- strsplit(trimws(x), "\\s+")[[1]]
+  if (length(words) < 2L) return(x)
+  cand <- vapply(seq_len(length(words) - 1L), function(k) paste(paste(words[seq_len(k)], collapse = " "), paste(words[-seq_len(k)], collapse = " "), sep = "\n"), "")
+  wd <- vapply(cand, function(cc) max(text_width_mm(strsplit(cc, "\n", fixed = TRUE)[[1]], font_pt, family)), 0)
+  cand[[which.min(wd)]]
+}
+axis_name_layout <- function(labels, slot_mm, font_pt = 7, family = "", mode = "auto", gap_mm = 1) {
+  labels <- as.character(labels); out <- setNames(labels, labels)
+  if (!length(labels)) return(list(labels = out, angle = 0, fits = TRUE))
+  if (identical(mode, "angled"))   return(list(labels = out, angle = 45, fits = FALSE))
+  if (identical(mode, "vertical")) return(list(labels = out, angle = 90, fits = FALSE))
+  room <- slot_mm - gap_mm
+  plain <- vapply(labels, function(z) tryCatch(markup_to_plain(z), error = function(e) z), "")
+  marked <- tryCatch(markup_has(labels), error = function(e) rep(FALSE, length(labels)))
+  w1 <- text_width_mm(plain, font_pt, family)
+  if (is.finite(room) && all(w1 <= room)) return(list(labels = out, angle = 0, fits = TRUE))
+  wrapped <- labels
+  for (k in which(w1 > room & !marked)) wrapped[k] <- wrap_name_two_lines(labels[k], font_pt, family)
+  w2 <- vapply(seq_along(wrapped), function(k) if (marked[k]) w1[k] else max(text_width_mm(strsplit(wrapped[k], "\n", fixed = TRUE)[[1]], font_pt, family)), 0)
+  if (is.finite(room) && all(w2 <= room)) return(list(labels = setNames(wrapped, labels), angle = 0, fits = TRUE))
+  list(labels = out, angle = 45, fits = FALSE)
+}
 metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long, summ, cols_by_label,
                                   eb_col = "sample", ptsz = 3, x_guide = ggplot2::waiver(),
-                                  y_exp = c(0.08, 0.18), facet = TRUE, x_drop = TRUE, key = FALSE, mark_scale = 1, cap_scale = mark_scale, auc_dots = FALSE, reverse_rows = FALSE) {
+                                  y_exp = c(0.08, 0.18), facet = TRUE, x_drop = TRUE, key = FALSE, mark_scale = 1, cap_scale = mark_scale, auc_dots = FALSE, reverse_rows = FALSE,
+                                  x_labels = NULL,       # v2.45.0: the names as drawn (a level -> its wrapped name)
+                                  strip_position = "top",     # v2.45.0: where a facet's metric name goes ("left" = as the y-axis title)
+                                  strip_labeller = NULL) {
   style <- match.arg(style); kg <- if (isTRUE(key)) "legend" else "none"   # v2.29.1: the key on the figure when asked for
   err_col <- if (identical(eb_col, "sample")) "grey15" else eb_col
   pt_col  <- if (identical(style, "bar")) "grey15" else NULL   # circles on a coloured bar are drawn dark
@@ -7759,10 +7825,13 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
     geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)   # v2.33.0: replicate circles at the default point size (were 0.6 x)
   else
     geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)
-  if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)))   # v2.22: markup in a facet title
+  if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = strip_labeller %||% facet_strip_labeller(levels(long$metric)), strip.position = strip_position)   # v2.22: markup in a facet title
   g + scale_color_manual(values = cols_by_label, limits = function(x) intersect(x, names(cols_by_label)), guide = if (style == "bar") "none" else kg, name = NULL) +     # (bars map fill only, dots colour only:
     scale_fill_manual(values = cols_by_label, limits = function(x) intersect(x, names(cols_by_label)), guide = if (style == "dot") "none" else kg, name = NULL) +        #  a key only for the scale that has data)
-    scale_x_discrete(guide = x_guide, drop = x_drop, limits = if (reverse_rows) rev else NULL, labels = if (any(markup_has(levels(long$sample)))) markup_labels else waiver()) +
+    scale_x_discrete(guide = x_guide, drop = x_drop, limits = if (reverse_rows) rev else NULL,
+                     labels = if (any(markup_has(levels(long$sample)))) markup_labels
+                              else if (!is.null(x_labels)) function(b) { v <- unname(x_labels[b]); ifelse(is.na(v), b, v) }
+                              else waiver()) +
     scale_y_continuous(expand = expansion(mult = y_exp)) +
     labs(x = NULL, y = NULL)
 }
@@ -10754,7 +10823,7 @@ canvas_tools <- function(kind) {
       div(style = "display:flex;align-items:center;flex-wrap:wrap;gap:6px;",
           strong("Quick save"),
           if (kind %in% c("main","analysis")) tags$button(type="button", class="btn btn-default", onclick=sprintf("kcEditText('%s')",kind), "Edit text"),
-          if (kind %in% c("main","compose")) uiOutput(id("pick"), inline = TRUE),
+          if (kind %in% c("main","compose","analysis","auc")) uiOutput(id("pick"), inline = TRUE),   # v2.45.0: the AUC figure's panels too
           tags$select(id = id("format"), class = "form-control", style = "width:auto;", 'aria-label' = "Download format",
                       tags$option(value = "current", "Current format"),
                       lapply(CANVAS_FORMATS, function(x) tags$option(value = x, if (x=="svg" && requireNamespace("xml2",quietly=TRUE)) "SVG · Inkscape" else toupper(x))),
@@ -10763,12 +10832,14 @@ canvas_tools <- function(kind) {
           tags$button(id=id("copy"), type="button", class="btn btn-primary", onclick=sprintf("kcCanvasCopy('%s','image')",kind), "Copy image"),
           has_key(tags$button(id=id("copykey"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','key')",kind), "Copy key")),
           tags$button(id=id("copytext"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','text')",kind), "Copy legend text"),
+          tags$button(id=id("copydata"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','data')",kind),   # v2.45.0
+                      title="The numbers this figure draws, as a table to paste into Excel, Prism or Sheets", "Copy data"),
           downloadButton(id("image"), "Image"),
           has_key(downloadButton(id("key"), "Legend key")),
           downloadButton(id("text"), "Legend TXT"),
           downloadButton(id("bundle"), "Figure kit (ZIP)"),
           actionButton(id("pin"), "Save to canvas")),
-      div(style="display:none;",downloadLink(id("png_image"),"PNG"),downloadLink(id("png_key"),"PNG key")),
+      div(style="display:none;",downloadLink(id("png_image"),"PNG"),downloadLink(id("png_key"),"PNG key"),downloadLink(id("tsv_data"),"Data")),
       div(style = "margin-top:6px;", textOutput(id("check"), inline = TRUE),
           if (kind == "main") actionButton("fit_target", "Fit journal target", class = "btn-xs")),
       tags$details(tags$summary(style="cursor:pointer;", "Print and slide checks"),
@@ -11924,10 +11995,12 @@ ui <- fluidPage(lang = "en",
            var m = e && (e.message || e.name); return m ? String(m).slice(0, 100) : 'unknown error';
          }
          // Ask for the selected export, not a crop of the multi-panel preview.
+         // v2.45.0: part 'data' = the figure's numbers as tab-separated text (canvas_<kind>_tsv_data)
          window.kcCanvasCopy = function(kind, part) {
-           var text = part === 'text', type = text ? 'text/plain' : 'image/png';
-           var link = document.getElementById('canvas_' + kind + '_' + (text ? part : 'png_' + part));
-           var label = text ? 'legend_text' : kind, w, h;
+           var tab = part === 'data', text = part === 'text' || tab, type = text ? 'text/plain' : 'image/png';
+           var link = document.getElementById('canvas_' + kind + '_' + (tab ? 'tsv_data' : text ? part : 'png_' + part));
+           var label = tab ? 'figure_data' : text ? 'legend_text' : kind, w, h;
+           if (tab) { window.kcCopyLink(link, label); return; }
            if (!navigator.clipboard || !navigator.clipboard.write || !window.ClipboardItem || !link || !link.getAttribute('href')) {
              report(label, false, 0, 0, 'clipboard unavailable or figure still loading'); return;
            }
@@ -11969,6 +12042,77 @@ ui <- fluidPage(lang = "en",
            catch (e) { done = p.then(function(b) { return navigator.clipboard.write([new ClipboardItem({'image/png': b})]); }); }
            done.then(function() { report(kind, true, dims.w, dims.h); }, function(e) { report(kind, false, 0, 0, why(e)); });
          };
+         // v2.45.0: copy text the server makes (a download link: the loaded data, a figure's numbers, a large table) or a table
+         // on the page, as tab-separated text that pastes into columns. The clipboard is asked inside the click (a promise
+         // for the text), which Safari needs; where that is not possible the text is written once it arrives.
+         var TAB = String.fromCharCode(9), NL = String.fromCharCode(10);
+         function rowsOf(t) { var n = t.split(NL).filter(function(l) { return l.trim() !== ''; }).length; return Math.max(0, n - 1); }
+         function plainCopy(txt) {
+           var ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', '');
+           ta.style.position = 'fixed'; ta.style.top = '-1000px'; document.body.appendChild(ta); ta.select();
+           var ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+           document.body.removeChild(ta); return ok;
+         }
+         window.kcCopyLink = function(link, label) {
+           if (typeof link === 'string') link = document.getElementById(link);
+           if (!link || !link.getAttribute('href') || link.getAttribute('href') === '#') { report(label, false, 0, 0, 'the data is still loading, try again in a moment'); return; }
+           var got = '';
+           var txt = fetch(link.href, {cache: 'no-store'}).then(async function(r) {
+             var ct = r.headers.get('content-type') || '';
+             if (!r.ok || ct.indexOf('text/html') >= 0) throw new Error('there is nothing to copy yet');
+             var t = await r.text(); if (!t.trim()) throw new Error('there is nothing to copy yet');
+             got = t; return t;
+           });
+           txt.catch(function() {});
+           var done = function() { report(label, true, rowsOf(got), 0); };
+           var later = function() { return txt.then(function(t) { return navigator.clipboard.writeText(t); }); };
+           var p;
+           try {
+             if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem)
+               p = navigator.clipboard.write([new ClipboardItem({'text/plain': txt.then(function(t) { return new Blob([t], {type: 'text/plain'}); })})]).catch(function(e) {
+                 return got ? later() : Promise.reject(e); });
+             else if (navigator.clipboard && navigator.clipboard.writeText) p = later();
+             else p = txt.then(function(t) { if (!plainCopy(t)) throw new Error('this browser has no clipboard access'); });
+           } catch (e) { p = later(); }
+           p.then(done, function(e) { report(label, false, 0, 0, why(e)); });
+         };
+         window.kcTableText = function(tb) {
+           var out = [];
+           Array.prototype.forEach.call(tb.querySelectorAll('tr'), function(tr) {
+             var cells = [];
+             Array.prototype.forEach.call(tr.querySelectorAll('th, td'), function(c) { cells.push((c.innerText || c.textContent || '').replace(/\\s+/g, ' ').trim()); });
+             if (cells.length) out.push(cells.join(TAB));
+           });
+           return out.join(NL) + NL;
+         };
+         window.kcCopyTable = function(id) {
+           var host = document.getElementById(id), tb = host && host.querySelector('table');
+           if (!tb) { report('table', false, 0, 0, 'the table is empty'); return; }
+           var t = window.kcTableText(tb), n = rowsOf(t);
+           if (navigator.clipboard && navigator.clipboard.writeText)
+             navigator.clipboard.writeText(t).then(function() { report('table', true, n, 0); },
+               function(e) { if (plainCopy(t)) report('table', true, n, 0); else report('table', false, 0, 0, why(e)); });
+           else if (plainCopy(t)) report('table', true, n, 0);
+           else report('table', false, 0, 0, 'this browser has no clipboard access');
+         };
+         // Every table drawn on the page gets a small Copy table button above it (a table the server sends in full, such as
+         // the loaded data, has its own button instead)
+         var NO_TABLE_BUTTON = {data_view_table: 1, stats_tab_summary: 1, data_entry_preview: 1};
+         if (window.jQuery) jQuery(document).on('shiny:value', function(ev) {
+           var el = ev.target, id = ev.name;
+           if (!el || !id || NO_TABLE_BUTTON[id] || !el.classList || !el.classList.contains('shiny-html-output')) return;
+           var has = typeof ev.value === 'string' ? ev.value.indexOf('<table') >= 0 : !!(ev.value && ev.value.html && String(ev.value.html).indexOf('<table') >= 0);
+           var b = document.getElementById('kc_copytab_' + id);
+           if (!has) { if (b) b.style.display = 'none'; return; }
+           if (!b) {
+             b = document.createElement('button'); b.type = 'button'; b.id = 'kc_copytab_' + id; b.className = 'btn btn-default btn-xs kc-copy-table';
+             b.title = 'Copy this table as it is shown, to paste into Excel, Prism or Sheets'; b.textContent = 'Copy table';
+             b.style.margin = '2px 0 4px'; b.setAttribute('aria-label', 'Copy table');
+             b.addEventListener('click', function() { window.kcCopyTable(id); });
+             el.parentNode.insertBefore(b, el);
+           }
+           b.style.display = '';
+         });
          // v2.23.3: Copy text -- the legend text draft (output figure_legend_text) as plain text
          window.kcCopyLegendText = function() {
            var el = document.getElementById('figure_legend_text'), txt = el ? (el.innerText || el.textContent || '').trim() : '';
@@ -13513,7 +13657,11 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                                     column(3, br(), actionButton("data_cell_set", "Set cell")))),
               div(style = "margin-top:10px;",
                   actionButton("data_edit_reset", "Revert to loaded", icon = icon("undo")),
-                  downloadButton("download_current_data_csv", "Download current data (CSV)"))),
+                  downloadButton("download_current_data_csv", "Download current data (CSV)"),
+                  # v2.45.0: the whole table (every row, with your edits) as tab-separated text, to paste into Excel or Prism
+                  tags$button(type = "button", class = "btn btn-default", id = "kc_copy_od_data", onclick = "kcCopyLink('copy_od_tsv','od_data')",
+                              icon("copy"), " Copy data"),
+                  div(style = "display:none;", downloadLink("copy_od_tsv", "Data")))),
             tabPanel("Enter data", br(),
               p(style = "font-size:.85em;color:#555;",
                 "Paste a table copied from Excel or a text file: a header row (Time, then one column per sample; repeat a name for replicates) and one row per time point. ",
@@ -13545,6 +13693,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                   selectInput("metric_sort", "Sample order:", choices = METRIC_SORT_CHOICES, selected = APP_DEFAULTS$metric_sort),
                   checkboxInput("metric_horizontal", "Horizontal bars", APP_DEFAULTS$metric_horizontal),
                   checkboxInput("metric_single_large", "One metric: draw it large", APP_DEFAULTS$metric_single_large),
+                  checkboxInput("metric_label_axis", "Metric name on its value axis (not above the panel)", APP_DEFAULTS$metric_label_axis),
                   textAreaInput("metric_custom_colors", "Custom bar colours (optional):", APP_DEFAULTS$metric_custom_colors, rows = 2,
                                 placeholder = "Uninfected = #000000; Phage = #D55E00"),
                   radioButtons("metric_error_source", "Whiskers:",
@@ -13588,13 +13737,24 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 conditionalPanel("input.analysis_type == 'auc'",
                   selectInput("auc_style", "Style:", choices = c("Dot plot (replicates, mean bar)" = "dot", "Bar (mean \u00b1 error, replicates as points)" = "bar"),
                               selected = APP_DEFAULTS$auc_style),
-                  selectInput("auc_orientation","Sample labels",c("Automatic"="auto","On the left"="left","Below"="below")),
+                  selectInput("auc_orientation","Sample names",   # v2.45.0: measured, never staggered
+                              c("Automatic (below; on the left for many or very long names)"="auto","Below (long names wrapped or turned 45\u00b0)"="below",
+                                "Below, turned 45\u00b0"="angled","Below, vertical"="vertical","On the left"="left")),
+                  checkboxInput("auc_zero", "Start the area axis at 0", APP_DEFAULTS$auc_zero),
+
+                  tags$button(type = "button", class = "btn btn-link btn-xs", style = "padding:0 0 6px;white-space:normal;text-align:left;",
+                              onclick = "var d = document.querySelector('.kc-afig'); if (d) { d.open = true; d.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }",
+                              "Axis title, range, tick step and text size: This figure's own settings"),
                   conditionalPanel("input.panel_size_mode == 'fixed'",
                     checkboxInput("auc_lock_size","Keep the whole AUC figure at journal width and height",TRUE),
                     helpText("An explicit AUC panel size takes priority. In fit mode the export dimensions set the page.")),
                   p(style = "font-size:.78em;color:#777;",
                     "The area under each replicate curve (baseline and window as set under Statistics > Area under the curve), the mean and the main ",
                     "figure's error measure. The table with the relative AUC and the comparisons is on the Statistics tab.")),
+                # v2.45.0: the AUC figure and a metric summary of one metric follow the main figure's panels
+                conditionalPanel("input.analysis_type == 'auc' || input.analysis_type == 'metric_summary'",
+                  checkboxInput("analysis_panels", "Draw the main figure's panels (one panel of this figure for each)", APP_DEFAULTS$analysis_panels),
+                  helpText("Applies when the lysis curve is split into panels (Panels section); the metric summary needs one metric. Quick save above the figure then offers the whole figure, one panel, or every panel. Each panel's title is the panel's name (this figure's own Title is not drawn then); its Panel label is the label of the set.")),
                 conditionalPanel("input.analysis_type == 'normalized'",
                   radioButtons("analysis_norm_mode", "Relative to:",
                                c("Reference sample" = "reference", "Own t = 0 value" = "t0"),
@@ -13931,6 +14091,9 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
             tags$summary(tags$b("Summary statistics")),
             div(class = "panel-section",
               uiOutput("stats_tab_summary_note"),
+              tags$button(type = "button", class = "btn btn-default btn-xs", id = "kc_copy_stats_summary", style = "margin:2px 0 4px;",   # v2.45.0: every row, not one page
+                          onclick = "kcCopyLink('copy_stats_summary_tsv','table')", "Copy table"),
+              div(style = "display:none;", downloadLink("copy_stats_summary_tsv", "Table")),
               if (has_DT) DT::DTOutput("stats_tab_summary") else div(style = "overflow-x:auto;", tableOutput("stats_tab_summary")),
               p(style = "font-size:.78em;color:#777;margin-top:6px;", STATS_N_NOTE),
               downloadButton("downloadStatsCSV_tab", "Summary statistics (CSV)"))),
@@ -15678,6 +15841,10 @@ server <- function(input, output, session) {
   output$download_current_data_csv <- downloadHandler(
     filename = function() paste0("data_current_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".csv"),
     content  = function(file) { req(rv$data); write_csv_safe(rv$data, file, row.names = FALSE, na = "") })
+  # v2.45.0: Copy data: the same table as tab-separated text (the page asks for it when the button is clicked)
+  output$copy_od_tsv <- downloadHandler(filename = "data.tsv", contentType = "text/plain; charset=utf-8",
+    content = function(file) { req(rv$data); write_tsv_text(rv$data, file) })
+  outputOptions(output, "copy_od_tsv", suspendWhenHidden = FALSE)
 
   # Enter data: pasted text -> the same ingest as a file
   entry_msg <- reactiveVal(NULL)
@@ -16356,12 +16523,13 @@ server <- function(input, output, session) {
     pre242_fit <- !("auc_lock_size" %in% names(global)) &&
       identical(as.character(unlist(global[["panel_size_mode"]]))[1], "fit")
     # v2.44.2: and one saved before names could carry their line and marker (v2.37) has plain names
-    for (nm in c(setdiff(c("legend_ncol", "figure_background", "legend_background", "auc_orientation", "auc_lock_size", "float_with_key"), names(global)),
+    # v2.45.0: and one saved before the AUC figure started its axis at 0 or followed the main figure's panels keeps both off
+    for (nm in c(setdiff(c("auc_zero", "analysis_panels", "legend_ncol", "figure_background", "legend_background", "auc_orientation", "auc_lock_size", "float_with_key"), names(global)),
                  if (pre242_fit) "panel_square")) tryCatch({
       if (identical(nm, "legend_background")) updateSelectInput(session, nm, selected = "white")
       else if (identical(nm, "auc_orientation")) updateSelectInput(session, nm, selected = "below")
       else if (identical(nm, "auc_lock_size")) updateCheckboxInput(session, nm, value = FALSE)
-      else if (nm %in% c("panel_square", "float_with_key")) updateCheckboxInput(session, nm, value = FALSE)
+      else if (nm %in% c("panel_square", "float_with_key", "auc_zero", "analysis_panels")) updateCheckboxInput(session, nm, value = FALSE)
       else if (identical(nm, "figure_background")) updateRadioButtons(session, nm, selected = APP_DEFAULTS[[nm]])
       else updateNumericInput(session, nm, value = APP_DEFAULTS[[nm]]) }, error = function(e) invisible(NULL))
     
@@ -18167,22 +18335,25 @@ server <- function(input, output, session) {
     }
     pg
   }
-  panel_composite <- function(plots = main_group_plots(min_panels = 2L)) {   # v2.39.0: or the panels of one GIF frame
+  # v2.45.0: kind = "auc": the panels of the AUC figure, laid out as the main figure's are (its own panel size where set)
+  panel_composite <- function(plots = main_group_plots(min_panels = 2L), kind = "main") {   # v2.39.0: or the panels of one GIF frame
     n <- length(plots); if (n < 2L) return(NULL)
+    whole_in <- function() if (identical(kind, "main")) export_size_in() else analysis_fit_size_in(kind)
+    set_label <- if (identical(kind, "main")) input$panel_label else input$analysis_panel_label   # an analysis figure carries its own panel label
     let <- sel1("facet_letters", "none"); tags_on <- let %in% FACET_LETTER_STYLES; tag_case <- if (identical(let, "upper")) "A" else "a"
-    tag_labels <- if (tags_on) panel_letter(seq_len(n), let, input$panel_label) else NULL
-    whole <- trimws(input$panel_label %||% ""); if (identical(let, "prefixed") || is.na(whole)) whole <- ""   # one letter for the whole set (Panel label)
+    tag_labels <- if (tags_on) panel_letter(seq_len(n), let, set_label) else NULL
+    whole <- trimws(set_label %||% ""); if (identical(let, "prefixed") || is.na(whole)) whole <- ""   # one letter for the whole set (Panel label)
     fnc <- suppressWarnings(as.numeric(input$facet_ncol)); nc <- if (length(fnc) == 1L && is.finite(fnc) && fnc >= 1) min(as.integer(fnc), n) else ggplot2::wrap_dims(n)[2]
     nr <- ceiling(n / nc)
     tsz <- nin("compose_tag_size", 8); fnt <- sel1("font_family", "Arial")
     if (!fixed_mode()) {
-      plots <- lapply(plots,fit_cell,mm=export_size_in()*25.4/c(nc,nr))
+      plots <- lapply(plots,fit_cell,mm=whole_in()*25.4/c(nc,nr))
       cmp <- compose_figure(plots, ncol = nc, tag_size = tsz, font = fnt, tag_case = tag_case, tags_on = tags_on,
                                              tag_labels = tag_labels, whole_tag = whole, whole_size = nin("panel_label_size", 8))
       attr(cmp,"kc_separate_key") <- any(vapply(plots,function(pg) isTRUE(attr(pg,"kc_separate_key")),logical(1)))
       return(cmp)
     }
-    d <- panel_dims_mm("main"); fsm <- sel1("facet_size_mode", "share")
+    d <- panel_dims_mm(kind); fsm <- sel1("facet_size_mode", "share")
     pd <- if (identical(fsm, "each")) d else if (identical(fsm, "share")) pmax(10, d / c(nc, nr)) else d
     if (square_boxes()) pd <- rep(min(pd),2)
     items <- lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2]))
@@ -18204,16 +18375,17 @@ server <- function(input, output, session) {
   }
   # v2.39.0: one panel of the figure split into panels (a legend in each), on its own, as it is in the figure: the drawable
   # (a gtable with its size, or a ggplot in "fit the export size") and its size in inches. `plots` = main_group_plots(2).
-  panel_alone <- function(g, plots = main_group_plots(min_panels = 2L)) {
+  panel_alone <- function(g, plots = main_group_plots(min_panels = 2L), kind = "main") {
     k <- match(paste0("main_by_group:", g), names(plots)); if (is.na(k)) return(NULL)
     if (fixed_mode()) {
-      cmp <- panel_composite(plots); it <- attr(cmp, "items")[[k]]
+      cmp <- panel_composite(plots, kind); it <- attr(cmp, "items")[[k]]
       if (is.null(it)) return(NULL)
       sz <- attr(it, "size_mm"); return(list(fig = it, size_in = c(safe_figure_size_in(sz[1] / 25.4, sz[2] / 25.4))))
     }
     n <- length(plots); fnc <- suppressWarnings(as.numeric(input$facet_ncol))
     nc <- if (length(fnc) == 1L && is.finite(fnc) && fnc >= 1) min(as.integer(fnc), n) else ggplot2::wrap_dims(n)[2]
-    es <- export_size_in(); list(fig = fit_cell(plots[[k]],es*25.4/c(nc,ceiling(n/nc))) + labs(tag = NULL), size_in = c(safe_figure_size_in(es[1] / nc, es[2] / ceiling(n / nc))))
+    es <- if (identical(kind, "main")) export_size_in() else analysis_fit_size_in(kind)
+    list(fig = fit_cell(plots[[k]],es*25.4/c(nc,ceiling(n/nc))) + labs(tag = NULL), size_in = c(safe_figure_size_in(es[1] / nc, es[2] / ceiling(n / nc))))
   }
   panel_names_now <- function() {
     if (!isTRUE(input$facet_by_group) || !panel_legend_mode()) return(character(0))
@@ -19330,6 +19502,8 @@ server <- function(input, output, session) {
   # v2.29.3: dims = the panel size to use instead of the kind's own (Compose: every panel the size of the main figure's)
   fixed_figure <- function(p, kind = "main", dims = NULL) {
     d <- if (is.numeric(dims) && length(dims) == 2L && all(is.finite(dims))) dims else panel_dims_mm(kind)
+    # v2.45.0: the AUC figure in the main figure's panels (not as a panel of a composed figure, which passes dims)
+    if (kind %in% c("auc", "metric_summary") && is.null(dims) && inherits(p, "ggplot") && isTRUE(attr(p, "kc_auc_split"))) { pc <- auc_composite(kind); if (!is.null(pc)) return(pc) }
     if (identical(kind,"auc") && is.null(dims) && isTRUE(input$auc_lock_size %||% TRUE)) {
       cf <- afig_cfg_get(kind)
       page <- c(journal_target_width(),nin("journal_height_mm",65))
@@ -19374,6 +19548,7 @@ server <- function(input, output, session) {
   # what the main / analysis figure is drawn as: the fixed-panel gtable, or the plain ggplot (fit mode)
   # v2.22: with a matrix legend even the fit-mode figure is a gtable (the legend is attached in the grob pipeline)
   drawable_figure   <- function(p) {
+    if (inherits(p, "ggplot") && isTRUE(attr(p, "kc_auc_split"))) { pc <- auc_composite(split_type_of(p)); if (!is.null(pc)) return(pc) }   # v2.45.0
     ml <- attr(p, "matrix_legend")
     if (is.null(ml)) return(p)
     tryCatch(attach_matrix_legend(kc_with_measure_device(ggplot2::ggplotGrob(p)), ml$grob, ml$placement), error = function(e) p)
@@ -19385,7 +19560,7 @@ server <- function(input, output, session) {
     drawable_figure(generate_plot())
   }
   analysis_plot_obj <- function() if (fixed_mode()) analysis_fixed_info()
-                                  else active_analysis()
+                                  else drawable_figure(active_analysis())
   size_from_grob <- function(g, kind) {
     sz <- tryCatch(attr(g, "size_mm"), error = function(e) NULL)
     if (is.null(sz)) { d <- panel_dims_mm(kind); sz <- d + c(13, 12) }
@@ -19751,7 +19926,16 @@ server <- function(input, output, session) {
     x <- input$kc_copy_result
     req(is.list(x), is.logical(x$ok), length(x$ok) == 1L, !is.na(x$ok))
     px <- function(v) { v <- suppressWarnings(as.numeric(v)); if (length(v) == 1L && is.finite(v) && v > 0) format(round(v), scientific = FALSE) else "?" }
-    if (isTRUE(x$ok) && identical(x$kind, "legend_text")) {
+    tab_kind <- c(figure_data = "the figure's data", od_data = "the data", table = "the table")   # v2.45.0
+    if (is.character(x$kind) && length(x$kind) == 1L && x$kind %in% names(tab_kind)) {
+      if (isTRUE(x$ok)) {
+        n <- suppressWarnings(as.numeric(x$w)); n <- if (length(n) == 1L && is.finite(n) && n > 0) sprintf(" (%s row%s)", format(round(n), big.mark = ","), if (round(n) == 1) "" else "s") else ""
+        showNotification(paste0("Copied ", tab_kind[[x$kind]], n, ", tab-separated: paste it into Excel, Prism or Sheets."), type = "message", duration = 4)
+      } else {
+        why <- if (is.character(x$reason) && length(x$reason) == 1L && !is.na(x$reason) && nzchar(x$reason)) substr(x$reason, 1, 120) else "unknown reason"
+        showNotification(paste0("Could not copy ", tab_kind[[x$kind]], ": ", why, ". The CSV download has the same numbers."), type = "warning")
+      }
+    } else if (isTRUE(x$ok) && identical(x$kind, "legend_text")) {
       showNotification("Legend text copied.", type = "message", duration = 3)
     } else if (!isTRUE(x$ok) && identical(x$kind, "legend_text")) {
       why <- if (is.character(x$reason) && length(x$reason) == 1L && !is.na(x$reason) && nzchar(x$reason)) substr(x$reason, 1, 120) else "unknown reason"
@@ -19849,7 +20033,7 @@ server <- function(input, output, session) {
     p0 <- tryCatch(generate_analysis_plot(ty), error = function(e) NULL)
     cd <- if (inherits(p0, "ggplot") && !is_placeholder_plot(p0)) tryCatch(afig_click_data(ty, p0), error = function(e) NULL) else NULL
     # the key can be dragged when it lists the samples (not a colour bar) and the figure is one panel
-    pll <- if (!is.null(cd) && isTRUE(cd$legend) && !isTRUE(cd$faceted) && !(ty %in% c("heatmap", "phenotype_heatmap")))
+    pll <- if (!is.null(cd) && isTRUE(cd$legend) && !isTRUE(cd$faceted) && !(ty %in% c("heatmap", "phenotype_heatmap")) && !isTRUE(attr(p0, "kc_auc_split")))
       list(panels = list(list(name = ty, pos = { lp <- afig_text(afig_cfg_get(ty)$legend); if (nzchar(lp)) lp else sel1("legend_position", "right") })))
     tagList(HTML(sv),
             if (!is.null(cd)) tags$script(type = "application/json", id = "kc_afig_data", HTML(as.character(jsonlite::toJSON(cd, auto_unbox = TRUE)))),
@@ -20133,6 +20317,9 @@ server <- function(input, output, session) {
   }
   legend_key_for <- function(p) {
     if (inherits(p, "gtable") && !is.null(attr(p, "width_in"))) return(p)   # v2.26.0: already a key (main_legend_key)
+    if (inherits(p, "ggplot") && isTRUE(attr(p, "kc_auc_split"))) {          # v2.45.0: the AUC figure in panels: each panel's key under its name
+      k <- tryCatch(auc_split_key(split_type_of(p)), error = function(e) NULL); if (!is.null(k)) return(k)
+    }
     k <- tryCatch(legend_key_grob(p), error = function(e) NULL)
     # v2.29.0 (audit gap 1): a figure with no legend of its own (the metric summary, AUC, time to threshold ...) used to get
     # the MAIN figure's key: samples the figure had dropped, filled markers and lines it does not draw, another order, other
@@ -20141,7 +20328,7 @@ server <- function(input, output, session) {
     # "Place the key on the figure" is ticked for it, so the key on the figure and the downloaded key are the same thing
     ty <- if (inherits(p, "ggplot")) attr(p, "kc_axis_type") else NULL
     if (is.null(k) && is.character(ty) && length(ty) == 1L)
-      k <- tryCatch(legend_key_grob(legend_as_on_figure(build_analysis_plot(ty, force_key = TRUE), ty)), error = function(e) NULL)
+      k <- tryCatch(legend_key_grob(legend_as_on_figure(do.call(build_analysis_plot, c(list(ty, force_key = TRUE), attr(p, "kc_panel_args") %||% list())), ty)), error = function(e) NULL)
     if (is.null(k)) k <- tryCatch(key_from_entries(figure_key_entries(p)), error = function(e) NULL)
     # v2.44.2: a white legend (Legend background: White, the figure not see-through) gives a white key, also for figures
     # whose legend has no box of its own (landmarks, phases, OD at times: their key files lost the white behind them)
@@ -20432,7 +20619,29 @@ server <- function(input, output, session) {
   
   # One builder for every analysis figure. Each returns a ggplot that then gets
   # figure_theme_layers(), so it matches the main figure exactly.
-  build_analysis_plot <- function(type, force_key = FALSE) {
+  # v2.45.0: the width of the AUC figure's plotting area (mm), to see whether the sample names fit under it
+  figure_panel_width_mm <- function(type, n_facets = 1L) {   # a facet of another sample-named figure
+    tryCatch({
+      if (fixed_mode()) return(panel_dims_mm(type)[1])
+      max(10, analysis_fit_size_in(type)[1] * 25.4 / ggplot2::wrap_dims(max(1L, n_facets))[2] - 22)
+    }, error = function(e) 65)
+  }
+  auc_panel_width_mm <- function() {
+    tryCatch({
+      if (!fixed_mode()) return(analysis_fit_size_in("auc")[1] * 25.4 - 24)
+      d <- panel_dims_mm("auc"); cf <- afig_cfg_get("auc")
+      if (isTRUE(input$auc_lock_size %||% TRUE) && !any(is.finite(c(afig_num(cf$panel_w), afig_num(cf$panel_h))))) {
+        page <- c(journal_target_width(), nin("journal_height_mm", 65))
+        if (length(page) == 2L && all(is.finite(page) & page > 0))
+          return(if (square_boxes()) max(10, min(d[1], page[1] - 28, page[2] - 19)) else max(10, page[1] - 24))
+      }
+      d[1]
+    }, error = function(e) 65)
+  }
+  # samples / aes_over / panel / panel_w_mm / y_share / orient_over (v2.45.0): one panel of a figure split into the main
+  # figure's panels (the AUC figure, a metric summary of one metric): its samples, their styles in that panel, its width,
+  # the value range the panels share, and where the names go ("left", "below" or "angled") so every panel is drawn alike
+  build_analysis_plot <- function(type, force_key = FALSE, samples = NULL, aes_over = NULL, panel = NULL, panel_w_mm = NULL, y_share = NULL, orient_over = NULL) {
     # v2.29.1: a figure that names its samples on the axis shows its key when its switch is on (force_key: for the
     # standalone key, which is cut from that same legend whether or not it is on the figure)
     axis_key <- type %in% AXIS_NAMED_FIGURES && (isTRUE(force_key) || isTRUE(input$analysis_key_on_axis_figure))
@@ -20444,8 +20653,8 @@ server <- function(input, output, session) {
     ehw    <- error_half_width()
     used_boot <- NULL
     eb_col <- sel1("error_bar_color", "sample")
-    samps  <- sel_samples()
-    aes_v  <- resolve_aesthetics(samps)
+    samps  <- if (is.null(samples)) sel_samples() else samples
+    aes_v  <- if (is.null(aes_over)) resolve_aesthetics(samps) else aes_over
     cols   <- setNames(aes_v$colors, samps); labs_v <- aes_v$leg_labels
     labs_m <- markup_labels(labs_v)   # v2.26.1: legend keys draw *italic* / ^sup^ markup as the main figure does (labs_v stays the plain text)
     lts    <- aes_v$line_types;              shp    <- aes_v$shapes
@@ -20464,7 +20673,7 @@ server <- function(input, output, session) {
       m <- vapply(smp, function(x) { v <- vals[[x]]; v <- v[is.finite(v)]; if (length(v)) mean(v) else NA_real_ }, 0)
       smp[order(m, decreasing = identical(mode, "desc"), na.last = TRUE)]
     }
-    tag    <- trimws(input$analysis_panel_label %||% "")
+    tag    <- if (is.null(panel)) trimws(input$analysis_panel_label %||% "") else ""   # v2.45.0: a panel of the split AUC figure: the set carries the letters
     ref    <- sel1("metrics_ref_sample", "")
     base_scales <- list(scale_color_manual(   values = cols, labels = labs_m, name = NULL),
                         # Fills are matched on the RAW sample key (names(cols)). The default limits function warns "No shared
@@ -20478,6 +20687,7 @@ server <- function(input, output, session) {
     p <- switch(type,
       metric_summary = {
         rm   <- replicate_metric_rows_current()
+        if (!is.null(rm) && !is.null(samples)) rm <- rm[rm$sample %in% samps, , drop = FALSE]   # v2.45.0: one panel's samples
         mets <- intersect(sel_multi("analysis_metrics", d = c("lysis_time", "od_drop")), names(rm))
         if (is.null(rm) || !length(mets)) stop("No per-replicate metrics for the selected samples.")
         if (any(c("auc", "relative_growth", "infection_strength") %in% mets)) {   # v2.30.0: say which AUC when it is not the whole curve
@@ -20511,12 +20721,16 @@ server <- function(input, output, session) {
         mlarge <- isTRUE(input$metric_single_large) && length(mets) == 1L
         if (mlarge) ptsz <- ptsz * 1.4
         long$sample <- factor(long$sample, levels = s_lv, labels = unname(labs_v[s_lv]))
-        x_guide <- if (mflip) waiver()
-          else if (x_angle_in() != 0) waiver()
-          else if (nlevels(long$sample) >= 5 || max(nchar(levels(long$sample))) > 16)
-            guide_axis(angle = 45)      # 5+ samples (or names too long for two rows in a 44 mm facet): angle, not stagger
-          else if (max(nchar(levels(long$sample))) > 6) guide_axis(n.dodge = 2)   # 3-4 long names: two staggered rows
-          else waiver()
+        # v2.45.0: the names from their measured widths: horizontal when they fit their facet (a long name on two lines),
+        # else turned 45 degrees; never staggered onto two rows
+        ms_w   <- if (is.numeric(panel_w_mm) && length(panel_w_mm) == 1L && is.finite(panel_w_mm)) panel_w_mm else figure_panel_width_mm("metric_summary", length(mets))
+        ms_lay <- axis_name_layout(levels(long$sample), ms_w / (nlevels(long$sample) + 0.2), nin("axis_text_font_size", 7),
+                                   { f <- sel1("font_family", "Arial"); if (f %in% c("sans", "serif", "mono")) "" else f },
+                                   if (identical(orient_over, "angled")) "angled" else "auto")
+        ms_fits <- isTRUE(ms_lay$fits)
+        x_guide <- if (mflip || x_angle_in() != 0 || ms_lay$angle == 0) waiver() else guide_axis(angle = ms_lay$angle)
+        x_names <- if (!mflip && x_angle_in() == 0 && ms_lay$angle == 0 && !any(markup_has(levels(long$sample)))) ms_lay$labels else NULL
+        x_namer <- if (is.null(x_names)) NULL else function(b) { v <- unname(x_names[b]); ifelse(is.na(v), b, v) }
         summ <- long %>% group_by(metric, sample) %>%
           summarise(mean = mean(value), sd = ehw(value), sd_lo = ehw(value, "lower"), sd_hi = ehw(value, "upper"), n = n(), .groups = "drop")
         summ$lo <- summ$mean - summ$sd_lo; summ$hi <- summ$mean + summ$sd_hi          # v2.22: range / iqr whiskers are asymmetric
@@ -20549,6 +20763,13 @@ server <- function(input, output, session) {
         # v2.21: the summary style (dot = the v2.11 look, the default) and optional significance brackets
         mstyle   <- sel1("metric_style", "dot")
         if (!mstyle %in% c("bar", "box", "violin")) mstyle <- "dot"
+        # v2.45.0: each metric's name is the title of its value axis (on the left; at the bottom of horizontal bars), as a
+        # figure in a paper has it, not a strip above the panel
+        on_axis   <- isTRUE(input$metric_label_axis %||% TRUE)
+        strip_pos <- if (!on_axis) "top" else if (mflip) "bottom" else "left"
+        # beside the axis the name is written as an axis title is (A550 with its subscript, markup as typed)
+        strip_lab <- if (on_axis) function(labels) lapply(labels, function(v) lapply(as.character(v), function(z) {
+          l <- axis_y_label(z); if (is.character(l)) l else as.expression(l) })) else NULL
         brk      <- isTRUE(input$metric_brackets)
         y_exp    <- if (brk) c(0.08, 0.04) else c(0.08, 0.18)      # brackets bring their own headroom
         cols_lab <- setNames(unname(cols), unname(labs_v[names(cols)]))
@@ -20559,7 +20780,7 @@ server <- function(input, output, session) {
         }
         if (mstyle != "dot") {
           g <- metric_summary_styled(mstyle, long, summ, cols_lab, eb_col = eb_col, ptsz = ptsz,
-                                     x_guide = x_guide, y_exp = y_exp, key = axis_key)
+                                     x_guide = x_guide, y_exp = y_exp, key = axis_key, x_labels = x_names, strip_position = strip_pos, strip_labeller = strip_lab)
         } else {
         g <- ggplot(long, aes(x = sample, y = value))
         if (eb_col == "sample")
@@ -20573,9 +20794,9 @@ server <- function(input, output, session) {
                         width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path") +
           geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz,
                      stroke = pt2lw(0.5), position = position_jitter(width = 0.12, height = 0, seed = 1)) +
-          facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric))) +
+          facet_wrap(~ metric, scales = "free_y", labeller = strip_lab %||% facet_strip_labeller(levels(long$metric)), strip.position = strip_pos) +
           scale_color_manual(values = setNames(unname(cols), unname(labs_v[names(cols)])), guide = if (axis_key) "legend" else "none", name = NULL) +
-          scale_x_discrete(guide = x_guide, labels = if (any(markup_has(levels(long$sample)))) markup_labels else waiver()) +
+          scale_x_discrete(guide = x_guide, labels = if (any(markup_has(levels(long$sample)))) markup_labels else if (!is.null(x_namer)) x_namer else waiver()) +
           scale_y_continuous(expand = expansion(mult = y_exp)) +   # headroom for marks
           labs(x = NULL, y = NULL)
         }
@@ -21259,12 +21480,13 @@ server <- function(input, output, session) {
           data.frame(metric = "t", sample = factor(s, levels = levels(long$sample)),
                      mean = if (length(v)) mean(v) else NA_real_, lo = mean(v) - ehw(v,"lower"), hi = mean(v) + ehw(v,"upper"), n = length(v),
                      stringsAsFactors = FALSE) }))
-        x_guide <- if (x_angle_in() != 0) waiver()
-          else if (nlevels(long$sample) >= 5 || max(nchar(levels(long$sample))) > 16) guide_axis(angle = 45)
-          else if (max(nchar(levels(long$sample))) > 6) guide_axis(n.dodge = 2)
-          else waiver()
+        # v2.45.0: measured names: horizontal when they fit (a long name on two lines), else 45 degrees; never staggered
+        tt_lay <- axis_name_layout(levels(long$sample), figure_panel_width_mm("time_to_threshold") / (nlevels(long$sample) + 0.2), nin("axis_text_font_size", 7),
+                                   { f <- sel1("font_family", "Arial"); if (f %in% c("sans", "serif", "mono")) "" else f })
+        x_guide <- if (x_angle_in() != 0 || tt_lay$angle == 0) waiver() else guide_axis(angle = tt_lay$angle)
+        tt_names <- if (x_angle_in() == 0 && tt_lay$angle == 0) tt_lay$labels else NULL
         metric_summary_styled("dot", long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col,
-                              ptsz = ptsz, x_guide = x_guide, facet = FALSE, x_drop = FALSE, key = axis_key) +
+                              ptsz = ptsz, x_guide = x_guide, facet = FALSE, x_drop = FALSE, key = axis_key, x_labels = tt_names) +
           labs(x = NULL, y = axis_y_label(paste0("Time to ", input$y_axis_label %||% "OD", " ", format(th, trim = TRUE), " (", tunit, ")")))   # v2.32.0: says what crosses 0.5
       },
       replicate_facets = {
@@ -21406,6 +21628,7 @@ server <- function(input, output, session) {
         # v2.22: the area under each replicate curve per sample (Statistics > Area under the curve: baseline, window), in the dot / bar
         # look of the metric summary: replicates as open circles, the mean, whiskers = the main figure's error measure.
         au <- s22_auc_current(); rep_df <- au$replicates
+        if (!is.null(rep_df)) rep_df <- rep_df[rep_df$sample %in% samps, , drop = FALSE]   # v2.45.0: one panel's samples
         if (is.null(rep_df) || nrow(rep_df) == 0 || !any(is.finite(rep_df$auc))) stop("No area under the curve could be computed.")
         smp  <- sample_levels(samps); smp <- smp[smp %in% unique(rep_df$sample)]
         smp  <- af_order(smp, split(rep_df$auc, rep_df$sample))   # v2.34.0: the figure's own sample order
@@ -21415,15 +21638,25 @@ server <- function(input, output, session) {
           v <- long$value[long$sample == s]
           data.frame(metric = "AUC", sample = factor(s, levels = levels(long$sample)), mean = if (length(v)) mean(v) else NA_real_,
                      lo = mean(v) - ehw(v,"lower"), hi = mean(v) + ehw(v,"upper"), n = length(v), stringsAsFactors = FALSE) }))
-        x_guide <- if (x_angle_in() != 0) waiver()
-          else if (nlevels(long$sample) >= 5 || max(nchar(levels(long$sample))) > 16) guide_axis(angle = 45)
-          else if (max(nchar(levels(long$sample))) > 6) guide_axis(n.dodge = 2)
-          else waiver()
+        # v2.45.0: the sample names are laid out from their measured widths: horizontal below the figure when they fit
+        # (a long name on two lines), never staggered onto two rows. Automatic puts names that do not fit on the left,
+        # where they stay horizontal; "Below" turns them 45 degrees instead. A typed axis-text angle is kept as it is.
         ast <- if (identical(input$auc_style, "bar")) "bar" else "dot"
         orient <- sel1("auc_orientation","auto")
-        auc_left <- orient=="left" || (orient=="auto" && x_angle_in()==0 &&
-                      (length(smp)>=6 || max(nchar(levels(long$sample)))>16))
-        if (auc_left) x_guide <- waiver()
+        tick_pt <- if (is.finite(af_n("tick_pt"))) max(4, min(48, af_n("tick_pt"))) else nin("axis_text_font_size", 7)
+        fam <- sel1("font_family", "Arial"); if (fam %in% c("sans", "serif", "mono")) fam <- ""
+        slot <- (if (is.numeric(panel_w_mm) && length(panel_w_mm) == 1L && is.finite(panel_w_mm)) panel_w_mm else auc_panel_width_mm()) / (nlevels(long$sample) + 0.2)
+        lay <- axis_name_layout(levels(long$sample), slot, tick_pt, fam,
+                                if (identical(orient_over, "angled")) "angled" else if (orient %in% c("angled", "vertical")) orient else "auto")
+        # Automatic keeps the area on the y-axis: names below (as they are, on two lines, or turned 45 degrees). They go on
+        # the left only where they always did (six or more samples, or a name over 16 characters) and still do not fit.
+        auc_left <- orient=="left" || (orient=="auto" && x_angle_in()==0 && !isTRUE(lay$fits) &&
+                      (nlevels(long$sample) >= 6 || max(nchar(levels(long$sample))) > 16))
+        if (!is.null(orient_over)) auc_left <- identical(orient_over, "left")   # the panels of one figure are drawn the same way
+        auc_fits <- isTRUE(lay$fits)
+        x_guide <- if (auc_left || x_angle_in() != 0 || lay$angle == 0) waiver() else guide_axis(angle = lay$angle)
+        x_names <- if (!auc_left && x_angle_in() == 0 && lay$angle == 0) lay$labels else NULL
+        from_zero <- isTRUE(input$auc_zero %||% TRUE)       # the area axis starts at 0 (an area has a true zero)
         st_auc <- auc_settings_current()   # v2.30.0: the settings in words (the shared time range included)
         fig_notes <- c(fig_notes, paste0("AUC ", if (is.null(st_auc)) "over the whole curve, no baseline" else auc_settings_text(st_auc), " (Statistics > Area under the curve)."),
                        auc_span_warning(st_auc, labs_v), auc_extend_text(st_auc, labs_v))
@@ -21442,8 +21675,10 @@ server <- function(input, output, session) {
         spread <- if (ast=="dot") min(1,(length(smp)+0.2)/12.2) else 1
         ga <- metric_summary_styled(ast, long, summ, setNames(unname(cols[smp]), unname(labs_v[smp])), eb_col = eb_col, ptsz = ptsz, x_guide = x_guide,
                               auc_dots = ast=="dot", reverse_rows = auc_left, mark_scale = spread, cap_scale = if (is.finite(af_n("cap_width"))) 1 else spread,
-                              y_exp = if (ast == "bar") c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE, key = axis_key) +
+                              y_exp = if (ast == "bar" || from_zero) c(0, 0.18) else c(0.08, 0.18), facet = FALSE, x_drop = FALSE, key = axis_key,
+                              x_labels = x_names) +
           labs(x = NULL, y = axis_y_label(paste0("AUC (", input$y_axis_label %||% "OD", " × ", tunit, ")")))
+        if (from_zero) ga <- ga + expand_limits(y = 0)
         # v2.31.0: stars vs the control, from the Treatment comparison (the same AUCs: one AUC everywhere)
         if (!clipped && isTRUE(input$stats_mark) && nzchar(s22_ref())) {
           sa_all <- tcmp_stars("auc"); sa <- if (is.null(sa_all)) NULL else sa_all[sa_all$stars %in% c("*", "**", "***") & sa_all$sample %in% smp, , drop = FALSE]
@@ -21455,6 +21690,8 @@ server <- function(input, output, session) {
           fig_notes <- c(fig_notes, paste0("Stars: AUC vs the control '", dname(s22_ref()), "', Treatment comparison (",
                                            if (identical(input$tcmp_method, "nonparametric")) "Mann-Whitney" else "Welch t",
                                            ", Holm-adjusted): * p < 0.05, ** p < 0.01, *** p < 0.001."))
+          if (!is.null(panel) && !(s22_ref() %in% samps))   # v2.45.0
+            fig_notes <- c(fig_notes, paste0("Panel '", markup_to_plain(panel), "': the control '", dname(s22_ref()), "' is drawn in another panel; the stars compare with it all the same."))
           ns_note <- if (is.null(sa_all)) NULL else tcmp_no_star_note(sa_all[sa_all$sample %in% smp, , drop = FALSE], function(m) metric_label(m))   # v2.32.0
           if (!is.null(ns_note)) fig_notes <- c(fig_notes, ns_note)
         }
@@ -21521,6 +21758,7 @@ server <- function(input, output, session) {
       l
     }
     af_xl <- af_lim("x"); af_yl <- af_lim("y")
+    if (is.numeric(y_share) && any(is.finite(y_share))) p <- p + expand_limits(y = y_share[is.finite(y_share)])   # v2.45.0: the panels share one value axis
     p <- p + figure_theme_layers(xy = leg_xy, n_entries = length(samps), log_y = leg_log_y,
                                  label_chars = max(nchar(unname(labs_v)), 1),
                                  yrange = if (all(is.finite(af_yl))) af_yl else NULL, xrange = if (all(is.finite(af_xl))) af_xl else NULL)
@@ -21557,6 +21795,15 @@ server <- function(input, output, session) {
       p <- p + theme(strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
       if (!axis_key) p <- p + theme(legend.position = "none")   # v2.29.1: the key stays where the legend setting puts it when its switch is on
+      # v2.45.0: the metric's name on its value axis. One metric: a real axis title (it can be clicked and edited, and
+      # "Y-axis title" replaces it). Several: each facet's name beside its own axis.
+      if (on_axis && nlevels(long$metric) == 1L)
+        p <- p + theme(strip.text = element_blank()) + labs(y = axis_y_label(levels(long$metric)[1]))
+      else if (on_axis)
+        p <- p + theme(strip.placement = "outside",   # the margins keep the name clear of the tick numbers, as an axis title is
+                       strip.text.y.left = element_text(size = nin("axis_label_font_size"), face = "plain", angle = 90, margin = margin(0, 2.5, 0, 0.5, unit = "mm")),
+                       strip.text.x.bottom = element_text(size = nin("axis_label_font_size"), face = "plain", margin = margin(2, 0, 0.5, 0, unit = "mm")),
+                       strip.switch.pad.wrap = grid::unit(1, "mm"))
     }
     if (type == "heatmap")        p <- p + theme(legend.position = "right")
     if (type == "phenotype_heatmap")   # v2.19: a tile figure: the colour key sits outside, no grid
@@ -21580,6 +21827,7 @@ server <- function(input, output, session) {
     # v2.34.0: this figure's own titles, legend, widths and ticks, after every per-type default above (the user's choice wins)
     sub_on <- isTRUE(input$axis_subscripts)
     if (nzchar(af_t("title"))) p <- p + labs(title = text_label(af_t("title")))
+    if (!is.null(panel)) p <- p + labs(title = if (!identical(sel1("facet_strip_style", "plain"), "none")) text_label(panel) else NULL)   # v2.45.0: the panel's name, as on the main figure
     if (nzchar(af_t("xlab")))  p <- p + labs(x = text_label(af_t("xlab"), sub_on))
     if (nzchar(af_t("ylab")))  p <- p + labs(y = text_label(af_t("ylab"), sub_on))
     if (nzchar(af_t("legend_title"))) {        # the scales carry the legend title (name = NULL above), so each one is renamed
@@ -21645,6 +21893,10 @@ server <- function(input, output, session) {
     }
     if (length(fig_notes)) attr(p, "figure_note") <- fig_notes   # v2.21: shown by output$analysis_figure_note
     if (type %in% AXIS_NAMED_FIGURES) attr(p, "kc_axis_type") <- type   # v2.29.1: legend_key_for() cuts its key from the legend this figure shows when its switch is on
+    if (type == "auc") { attr(p, "kc_auc_left") <- auc_left; attr(p, "kc_auc_fits") <- auc_fits }
+    if (type == "metric_summary") { attr(p, "kc_auc_left") <- FALSE; attr(p, "kc_auc_fits") <- isTRUE(ms_fits) }
+    # v2.45.0: one panel of the split AUC figure: what it was built from, so its key is cut from the same samples and styles
+    if (!is.null(panel)) attr(p, "kc_panel_args") <- list(samples = samples, aes_over = aes_over, panel = panel, panel_w_mm = panel_w_mm, y_share = y_share, orient_over = orient_over)
     if (inherits(p$facet, c("FacetWrap", "FacetGrid"))) attr(p, "kc_panel_each") <- TRUE   # v2.27.3: every panel at the full panel size (the figure grows)
     p
   }
@@ -21684,6 +21936,15 @@ server <- function(input, output, session) {
     pts <- isTRUE(attr(en, "has_point")); lns <- isTRUE(attr(en, "has_line"))
     main <- paste0(paste(vapply(seq_len(nrow(en)), function(i) legend_sample_text(en$label[i], en$colour[i], en$shape[i], en$filled[i], en$linetype[i],
                                                                                  show_points = pts, show_lines = lns, word = cw[i]), ""), collapse = "; "), ".")
+    if (isTRUE(attr(p, "kc_auc_split"))) {   # v2.45.0: the AUC figure in panels: each panel's samples as that panel draws them
+      si <- tryCatch(auc_split_info(split_type_of(p)), error = function(e) NULL)
+      per <- if (is.null(si)) NULL else vapply(seq_along(si$plots), function(k) {
+        e2 <- tryCatch(figure_key_entries(si$plots[[k]]), error = function(e) NULL); if (is.null(e2) || !nrow(e2)) return("")
+        c2 <- colour_words(e2$colour)
+        paste0(markup_to_plain(si$levels[k]), ": ", paste(vapply(seq_len(nrow(e2)), function(i) legend_sample_text(e2$label[i], e2$colour[i], e2$shape[i], e2$filled[i], e2$linetype[i],
+                 show_points = isTRUE(attr(e2, "has_point")), show_lines = isTRUE(attr(e2, "has_line")), word = c2[i]), ""), collapse = "; "), ".") }, "")
+      if (length(per) && all(nzchar(per))) main <- paste(per, collapse = " ")
+    }
     # a line type that tells something else apart (the two files of a Compare overlay)
     extra <- tryCatch({
       b <- kc_with_scratch_device(function() ggplot2::ggplot_build(p)); sc <- b$plot$scales$get_scales("linetype")
@@ -21796,13 +22057,84 @@ server <- function(input, output, session) {
   output$fit_legend_text      <- renderUI({ req(rv$data, sel_samples()); key_text_ui(generate_analysis_plot("fit_overlay")) })
   output$compare_legend_text  <- renderUI({ req(rv$data, sel_samples(), rv_cmp$ds); key_text_box(tryCatch(compare_legend_text(), error = function(e) "")) })
   output$compose_legend_text  <- renderUI({ req(rv$data, sel_samples()); key_text_box(tryCatch(compose_legend_text(), error = function(e) "")) })   # v2.29.0: what the composed panels draw
+  # ── v2.45.0: a per-sample figure in the main figure's panels ────────────────────────────────────────────────────
+  # With the main figure split into panels (and "Draw the main figure's panels" ticked) the AUC figure, and a metric
+  # summary of one metric, have the same panels: each with its samples under their names and colours in that panel, one
+  # value axis shared by all, the panel's name as its title, laid out as the main figure's panels are. The whole figure
+  # or one panel is downloaded (Quick save). Elsewhere (a composed figure, the reports) the figure is one panel.
+  SPLIT_FIGURES <- c("auc", "metric_summary")
+  auc_split_membership <- function(type = "auc") {
+    if (!(type %in% SPLIT_FIGURES) || !isTRUE(input$analysis_panels %||% TRUE) || !isTRUE(input$facet_by_group)) return(NULL)
+    if (identical(type, "metric_summary") && length(sel_multi("analysis_metrics", d = c("lysis_time", "od_drop"))) != 1L) return(NULL)
+    samps <- sel_samples(); if (!length(samps)) return(NULL)
+    aes_v <- resolve_aesthetics_drawn(samps)
+    gm <- tryCatch(panel_membership_now(samps, aes_v, min_panels = 2L), error = function(e) NULL)
+    if (is.null(gm)) NULL else list(gm = gm, samps = samps, aes = aes_v)
+  }
+  auc_split_cell_mm <- function(n, type = "auc") {     # the width of one panel's plotting area
+    fnc <- suppressWarnings(as.numeric(input$facet_ncol)); nc <- if (length(fnc) == 1L && is.finite(fnc) && fnc >= 1) min(as.integer(fnc), n) else ggplot2::wrap_dims(n)[2]
+    nr <- ceiling(n / nc)
+    if (!fixed_mode()) return(max(10, analysis_fit_size_in(type)[1] * 25.4 / nc - 22))
+    d <- panel_dims_mm(type); fsm <- sel1("facet_size_mode", "share")
+    pd <- if (identical(fsm, "share")) pmax(10, d / c(nc, nr)) else d
+    if (square_boxes()) pd <- rep(min(pd), 2)
+    pd[1]
+  }
+  make_split <- function(type) {
+    m <- auc_split_membership(type); if (is.null(m)) return(NULL)
+    gm <- m$gm; samps <- m$samps; lv <- gm$levels
+    part <- function(a, gs) list(shapes = a$shapes[gs], colors = a$colors[gs], line_types = a$line_types[gs], leg_labels = a$leg_labels[gs], filled_map = a$filled_map[gs])
+    drawn <- samps[vapply(samps, function(x) any(gm$map[[x]] %in% lv), NA)]
+    w <- auc_split_cell_mm(length(lv), type)
+    one <- function(g, orient_over = NULL, y_share = NULL) {
+      gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
+      if (!length(gs)) return(NULL)
+      aes_g <- apply_panel_samples(part(m$aes, gs), panel_smp_get(g, gs))   # the samples' names and colours in this panel
+      tryCatch(build_analysis_plot(type, samples = gs, aes_over = aes_g, panel = g, panel_w_mm = w, y_share = y_share, orient_over = orient_over),
+               error = function(e) NULL)
+    }
+    nm <- paste0("main_by_group:", lv)
+    plots <- setNames(lapply(lv, one), nm)
+    ok <- !vapply(plots, is.null, NA); if (sum(ok) < 2L) return(NULL)
+    left <- vapply(plots[ok], function(z) isTRUE(attr(z, "kc_auc_left")), NA); fits <- vapply(plots[ok], function(z) isTRUE(attr(z, "kc_auc_fits")), NA)
+    # every panel is drawn the same way: names on the left in all of them when one needs it; turned in all when one needs it
+    over <- if (length(unique(left)) > 1L) "left"
+            else if (!any(left) && x_angle_in() == 0 && (type != "auc" || sel1("auc_orientation", "auto") %in% c("auto", "below")) && length(unique(fits)) > 1L) "angled"
+            else NULL
+    # one value axis for all the panels: the range every panel's own marks (points, whiskers, stars, brackets) reach
+    rng <- range(unlist(lapply(plots[ok], function(z) tryCatch(
+      kc_with_scratch_device(function() ggplot2::ggplot_build(z))$layout$panel_scales_y[[1]]$range$range, error = function(e) NULL))), na.rm = TRUE)
+    if (!all(is.finite(rng))) rng <- NULL
+    if (!is.null(over) || !is.null(rng)) { plots <- setNames(lapply(lv, one, orient_over = over, y_share = rng), nm); ok <- !vapply(plots, is.null, NA) }
+    plots <- plots[ok]; if (length(plots) < 2L) return(NULL)
+    list(type = type, plots = plots, levels = sub("^main_by_group:", "", names(plots)), samples = drawn, aes = part(m$aes, drawn),
+         orient = if (!is.null(over)) over else if (any(left)) "left" else if (type == "auc" && identical(sel1("auc_orientation", "auto"), "angled")) "angled" else "below")
+  }
+  split_reactives <- setNames(lapply(SPLIT_FIGURES, function(ty) { force(ty); reactive(make_split(ty)) }), SPLIT_FIGURES)
+  auc_split_info <- function(type = "auc") { r <- split_reactives[[as.character(type)[1]]]; if (is.null(r)) NULL else r() }
+  split_type_of <- function(p) if (inherits(p, "ggplot") && isTRUE(attr(p, "kc_auc_split"))) (attr(p, "kc_fig_type") %||% "auc") else NULL
+  auc_composite <- function(type = "auc") {
+    si <- tryCatch(auc_split_info(type), error = function(e) NULL); if (is.null(si)) return(NULL)
+    tryCatch(panel_composite(si$plots, kind = type), error = function(e) NULL)
+  }
+  # the key of the split figure: each panel's key under its name (and letter), as the main figure's panels have it
+  auc_split_key <- function(type = "auc") {
+    si <- auc_split_info(type); if (is.null(si)) return(NULL)
+    let <- sel1("facet_letters", "none")
+    L <- if (let %in% FACET_LETTER_STYLES) panel_letter(seq_along(si$levels), let, input$analysis_panel_label) else rep("", length(si$levels))
+    stack_legend_keys(lapply(si$plots, function(z) tryCatch(legend_key_for(legend_as_on_figure(z, type)), error = function(e) NULL)),
+                      trimws(paste(L, markup_to_plain(si$levels))), font = sel1("font_family", "sans"), size = nin("legend_font_size", 7))
+  }
   generate_analysis_plot <- function(type = sel1("analysis_type", "metric_summary")) {
     req(rv$data, sel_samples())
     tryCatch({
       if (plot_data_is_empty(plot_data_or_empty())) return(empty_state_figure())    # hardening: nothing left after the filters
-      p <- if (type %in% AXIS_NAMED_FIGURES) build_analysis_plot(type)   # v2.29.1: its own switch (analysis_key_on_axis_figure), read where the figure is built
+      si <- if (type %in% SPLIT_FIGURES) tryCatch(auc_split_info(type), error = function(e) NULL) else NULL
+      p <- if (!is.null(si)) build_analysis_plot(type, samples = si$samples, aes_over = si$aes, orient_over = si$orient)   # v2.45.0: what the panels draw, as one figure (its notes, text and data)
+           else if (type %in% AXIS_NAMED_FIGURES) build_analysis_plot(type)   # v2.29.1: its own switch (analysis_key_on_axis_figure), read where the figure is built
            else key_switch(build_analysis_plot(type), if (identical(type, "fit_overlay")) "fit" else "analysis")   # v2.28.3
       attr(p, "kc_fig_type") <- type   # v2.32.0: the legend text starter says what this kind of figure draws
+      if (!is.null(si)) attr(p, "kc_auc_split") <- TRUE
       p
     }, error = function(e) {
       ggplot() +
@@ -21911,6 +22243,7 @@ server <- function(input, output, session) {
       if (identical(ty, "compare")) { pl <- tryCatch(compare_facet_plots(), error = function(e) NULL); if (length(pl)) return(pl) }
       p <- tryCatch(if (identical(ty, "main")) generate_plot() else if (identical(ty, "compare")) generate_compare_plot() else generate_analysis_plot(ty),
                     error = function(e) NULL)
+      if (!is.null(p)) attr(p, "kc_auc_split") <- NULL   # v2.45.0: as a panel of a composed figure it is one panel
       if (!is.null(p) && is_placeholder_plot(p)) why[[ty]] <- tryCatch(placeholder_reason(p), error = function(e) NULL)
       if (is.null(p) || is_placeholder_plot(p)) list() else setNames(list(p), ty)
     }))
@@ -22348,6 +22681,9 @@ server <- function(input, output, session) {
       p(class = "stats-note", sprintf("The first %s of %s rows are shown; the CSV has all of them.",
                                       STATS_TAB_MAX_ROWS, format(n, big.mark = ",")))
   })
+  output$copy_stats_summary_tsv <- downloadHandler(filename = "summary.tsv", contentType = "text/plain; charset=utf-8",   # v2.45.0
+    content = function(file) write_tsv_text(stats_tab_summary_df(), file, digits = 6))
+  outputOptions(output, "copy_stats_summary_tsv", suspendWhenHidden = FALSE)
   if (has_DT) {
     output$stats_tab_summary <- DT::renderDT({
       df <- utils::head(stats_tab_summary_df(), STATS_TAB_MAX_ROWS)
@@ -24125,7 +24461,7 @@ server <- function(input, output, session) {
             skipped <- c(skipped, paste0(lab, " [", ty, "]: ", placeholder_reason(p)))
           } else {
             if (fixed_mode()) { g <- fixed_figure(p, ty); sz <- size_from_grob(g, ty); obj <- g }
-            else { sz <- analysis_fit_size_in(ty); obj <- p }   # v2.34.0: the figure's own size
+            else { sz <- analysis_fit_size_in(ty); obj <- drawable_figure(p) }   # v2.34.0: the figure's own size
             write_pair(obj, analysis_file_stem(ty, if (fixed_mode()) sz), sz[1], sz[2])
             key_pair(p, analysis_file_stem(ty, if (fixed_mode()) sz), kind = ty)
           }
@@ -24639,9 +24975,123 @@ server <- function(input, output, session) {
       switch(kind, main = "curve", analysis = sel1("analysis_type","figure"), compose = "figure", "plot")
     substr(gsub("[^A-Za-z0-9_-]+", "_", paste(kind, label, sep = "_")), 1, 72)
   }
+  # ── v2.45.0: Copy data: the numbers a figure draws, as tables (kc_tsv) ──────────────────────────────────────────
+  # The main figure: one row per sample and time point (with its panel when split): the mean, SD, SEM, n and the error
+  # bar's ends as drawn. The AUC figure: the area of each replicate (one column per sample, as a Prism column table) and
+  # the mean with the error drawn. Any other figure: the table it is drawn from, with display names.
+  time_col_name <- function() { x <- trimws(as.character(xlab_now() %||% "")[1]); if (is.na(x) || !nzchar(x)) "Time" else x }
+  curve_data_table <- function(samps, labels = NULL, panel = NULL) {
+    pd <- prepare_plot_data(samps); pd <- pd[pd$variable %in% samps, , drop = FALSE]
+    if (!nrow(pd)) return(NULL)
+    pd <- pd[order(match(pd$variable, samps), pd$time), , drop = FALSE]
+    nm <- if (is.null(labels)) vapply(as.character(pd$variable), dname, "") else markup_to_plain(unname(labels[as.character(pd$variable)]))
+    out <- data.frame(Sample = nm, Time = pd$time, Mean = pd$mean_value, SD = pd$sd_value, SEM = pd$sem_value, n = pd$n,
+                      stringsAsFactors = FALSE, check.names = FALSE)
+    et <- sel1("error_type", "sem"); em <- nin("error_multiplier", 1)
+    if (!identical(et, "none")) {
+      iv <- tryCatch(curve_intervals(pd, et, em, if (et %in% c("range", "iqr")) prepare_replicate_data(samples = samps) else NULL), error = function(e) NULL)
+      if (!is.null(iv)) {
+        w <- paste0(if (em != 1) paste0(format(em), " x "), error_type_words(et))
+        out[[paste0("Low (mean - ", w, ")")]] <- iv$lo; out[[paste0("High (mean + ", w, ")")]] <- iv$hi
+      }
+    }
+    names(out)[2] <- time_col_name()
+    if (!is.null(panel)) out <- cbind(data.frame(Panel = markup_to_plain(panel), stringsAsFactors = FALSE), out)
+    out
+  }
+  main_data_table <- function(target = "whole") {
+    samps <- sel_samples(); aes_v <- resolve_aesthetics_drawn(samps)
+    gm <- if (isTRUE(input$facet_by_group)) panel_membership_now(samps, aes_v, min_panels = 2L) else NULL
+    if (is.null(gm)) return(curve_data_table(samps, aes_v$leg_labels))
+    lv <- gm$levels
+    if (!identical(target, "whole")) { g <- sub("^main_by_group:", "", target); if (!(g %in% lv)) stop("Select an available panel."); lv <- g }
+    do.call(rbind, lapply(lv, function(g) {
+      gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
+      lab <- apply_panel_samples(list(leg_labels = aes_v$leg_labels[gs], colors = aes_v$colors[gs], shapes = aes_v$shapes[gs],
+                                      line_types = aes_v$line_types[gs], filled_map = aes_v$filled_map[gs]), panel_smp_get(g, gs))$leg_labels
+      curve_data_table(gs, lab, if (length(lv) > 1L || !identical(target, "whole")) g)
+    }))
+  }
+  auc_data_table <- function(samps = sel_samples(), labels = NULL) {
+    rep_df <- s22_auc_current()$replicates
+    if (is.null(rep_df) || !nrow(rep_df)) stop("No area under the curve could be computed.")
+    rep_df <- rep_df[rep_df$sample %in% samps, , drop = FALSE]
+    smp <- sample_levels(samps); smp <- smp[smp %in% unique(rep_df$sample)]
+    if (is.null(labels)) labels <- setNames(vapply(smp, dname, ""), smp)
+    nm <- markup_to_plain(unname(labels[smp]))
+    unit <- paste0("AUC (", input$y_axis_label %||% "OD", " x ", time_unit_from_label(xlab_now()), ")")
+    vals <- lapply(smp, function(x) rep_df$auc[rep_df$sample == x])
+    nmax <- max(c(1L, lengths(vals)))
+    wide <- as.data.frame(setNames(lapply(vals, function(v) c(v, rep(NA_real_, nmax - length(v)))), nm), check.names = FALSE, stringsAsFactors = FALSE)
+    ehw <- error_half_width(); et <- sel1("error_type", "sem")
+    summ <- do.call(rbind, lapply(seq_along(smp), function(k) {
+      v <- vals[[k]]; v <- v[is.finite(v)]; m <- if (length(v)) mean(v) else NA_real_
+      data.frame(Sample = nm[k], n = length(v), Mean = m, SD = if (length(v) > 1) stats::sd(v) else NA_real_,
+                 SEM = if (length(v) > 1) stats::sd(v) / sqrt(length(v)) else NA_real_,
+                 Low = if (length(v) && et != "none") m - ehw(v, "lower") else NA_real_, High = if (length(v) && et != "none") m + ehw(v, "upper") else NA_real_,
+                 stringsAsFactors = FALSE, check.names = FALSE)
+    }))
+    w <- error_type_words(et); if (is.null(w)) summ$Low <- summ$High <- NULL
+    else names(summ)[names(summ) %in% c("Low", "High")] <- paste0(c("Low (mean - ", "High (mean + "), w, ")")
+    names(summ)[names(summ) == "Mean"] <- paste("Mean", unit)
+    setNames(list(wide, summ), c(paste(unit, "per replicate (one column per sample)"), "Mean per sample"))
+  }
+  plot_data_table <- function(p) {
+    d <- if (inherits(p, "ggplot")) p$data else NULL
+    if ((!is.data.frame(d) || !nrow(d)) && inherits(p, "ggplot"))
+      for (l in p$layers) if (is.data.frame(l$data) && nrow(l$data)) { d <- l$data; break }
+    if (!is.data.frame(d) || !nrow(d)) stop("This figure has no table of numbers to copy.")
+    d <- as.data.frame(d, stringsAsFactors = FALSE)
+    d <- d[, !vapply(d, is.list, NA) & !startsWith(names(d), "."), drop = FALSE]
+    for (cc in names(d)) if (is.factor(d[[cc]])) d[[cc]] <- as.character(d[[cc]])
+    for (cc in intersect(c("variable", "sample", "versus"), names(d))) d[[cc]] <- vapply(as.character(d[[cc]]), function(x) if (is.na(x)) "" else dname(x), "")
+    ren <- c(variable = "Sample", sample = "Sample", versus = "Versus", group = "Panel", time = time_col_name(), mean_value = "Mean", sd_value = "SD",
+             sem_value = "SEM", ci95_value = "95% CI half-width", value = "Value", metric = "Metric", err_lo = "Low", err_hi = "High")
+    hit <- names(d) %in% names(ren) & !duplicated(ren[names(d)])
+    names(d)[hit] <- ren[names(d)[hit]]
+    # columns that only place or colour the marks (not numbers of the figure), and a second copy of the sample
+    drop <- c("fillv", "xpos", "dark", "label", "metric_key", "sample_key", "col", "curve", "ymin", "ymax",
+              if ("Sample" %in% names(d)) c("variable", "sample"), if ("pct_change" %in% names(d)) c("y", "lo", "hi"))
+    d[, !(names(d) %in% drop), drop = FALSE]
+  }
+  figure_data_table <- function(kind, target = "whole") {
+    refuse_if_empty()
+    if (kind == "main") return(main_data_table(target))
+    if (kind == "analysis" && identical(sel1("analysis_type", "metric_summary"), "metric_summary") && !is.null(si <- tryCatch(auc_split_info("metric_summary"), error = function(e) NULL))) {
+      ks <- if (identical(target, "whole")) seq_along(si$plots) else match(target, names(si$plots))
+      if (anyNA(ks)) stop("Select an available panel.")
+      tabs <- setNames(lapply(ks, function(k) plot_data_table(si$plots[[k]])), markup_to_plain(si$levels[ks]))
+      return(if (length(tabs) == 1L) tabs[[1]] else tabs)
+    }
+    if (kind == "auc" || (kind == "analysis" && identical(sel1("analysis_type", "metric_summary"), "auc"))) {
+      si <- tryCatch(auc_split_info(), error = function(e) NULL)
+      if (is.null(si)) return(auc_data_table())
+      ks <- if (identical(target, "whole")) seq_along(si$plots) else match(target, names(si$plots))
+      if (anyNA(ks)) stop("Select an available panel.")
+      tabs <- lapply(ks, function(k) { a <- attr(si$plots[[k]], "kc_panel_args"); auc_data_table(a$samples, a$aes_over$leg_labels) })
+      if (length(ks) == 1L) return(tabs[[1]])
+      out <- list(); for (j in seq_along(ks)) for (nm in names(tabs[[j]])) out[[paste0(markup_to_plain(si$levels[ks[j]]), " - ", nm)]] <- tabs[[j]][[nm]]
+      return(out)
+    }
+    if (kind == "compose") {
+      i <- compose_info(); if (!length(i$panels)) stop("Choose at least one available panel.")
+      lab <- compose_one_labels(i)
+      ks <- if (identical(target, "whole")) seq_along(i$panels) else match(target, names(i$panels))
+      if (anyNA(ks)) stop("Select an available panel.")
+      tabs <- lapply(ks, function(k) tryCatch(plot_data_table(i$panels[[k]]), error = function(e) NULL))
+      names(tabs) <- markup_to_plain(lab[ks]); tabs <- Filter(Negate(is.null), tabs)
+      if (!length(tabs)) stop("These panels have no table of numbers to copy.")
+      return(if (length(tabs) == 1L) tabs[[1]] else tabs)
+    }
+    raw <- switch(kind, compare = { req(rv_cmp$ds); generate_compare_plot() }, fit = generate_analysis_plot("fit_overlay"),
+                  analysis = generate_analysis_plot(sel1("analysis_type", "metric_summary")), canvas_aux(kind)$build())
+    if (is_placeholder_plot(raw)) stop(placeholder_reason(raw))
+    plot_data_table(raw)
+  }
+  canvas_split_type <- function(kind) if (identical(kind, "auc")) "auc" else sel1("analysis_type", "metric_summary")
   canvas_snapshot <- function(kind, target = "whole", part = "bundle", plots = NULL) {
     refuse_if_empty()
-    key <- NULL; desc <- ""; title <- kind; raw <- NULL
+    key <- NULL; desc <- ""; title <- kind; raw <- NULL; lk_over <- NULL
     if (kind == "main" && target == "whole") {
       raw <- generate_plot(); fig <- main_plot_obj(); sz <- export_size_in()
       if (part %in% c("key","bundle")) key <- main_legend_key()
@@ -24668,6 +25118,11 @@ server <- function(input, output, session) {
         title <- compose_one_labels(i)[k]; raw <- i$panels[[k]]
         fig <- compose_one_figure(i, k); sz <- compose_one_size_mm(i, fig) / 25.4
       }
+    } else if (kind %in% c("analysis","auc") && !identical(target, "whole")) {   # v2.45.0: one panel of the AUC figure in panels
+      sty <- canvas_split_type(kind); si <- auc_split_info(sty); k <- if (is.null(si)) NA else match(target, names(si$plots)); if (is.na(k)) stop("Select an available panel.")
+      title <- si$levels[k]; raw <- si$plots[[k]]; attr(raw, "kc_fig_type") <- sty
+      pa <- panel_alone(title, si$plots, kind = sty); if (is.null(pa)) stop("Panel unavailable.")
+      fig <- pa$fig; sz <- pa$size_in; lk_over <- sty
     } else if (kind %in% c("qq","residual","auc")) {
       aux <- canvas_aux(kind); raw <- aux$build()
       if (is_placeholder_plot(raw)) stop(placeholder_reason(raw))
@@ -24687,13 +25142,15 @@ server <- function(input, output, session) {
     if (part == "image") return(list(fig = fig, size_in = sz))
     if (!is.null(raw) && !(kind == "main" && target == "whole")) {
       # v2.44.1: the key laid out as the legend on the figure (wrapped rows of a top/bottom legend), as the sidebar key is
-      lk <- switch(kind, analysis = title, fit = "fit_overlay", compare = "compare", qq = "qq", residual = "fit_residuals", auc = "auc", NULL)
+      lk <- lk_over %||% switch(kind, analysis = title, fit = "fit_overlay", compare = "compare", qq = "qq", residual = "fit_residuals", auc = "auc", NULL)
       if (part != "text") key <- legend_key_for(if (is.null(lk)) raw else tryCatch(legend_as_on_figure(raw, lk), error = function(e) raw))
       if (part == "key") return(list(key=key))
       if (!nzchar(desc)) desc <- figure_legend_text_for(raw)
       if (kind %in% c("analysis","compose","auc","fit")) {
         notes <- attr(raw, "figure_note")
-        for (note in notes) if (!is.na(note) && !grepl(note,desc,fixed=TRUE)) desc <- paste(desc,note)
+        # v2.45.0: a note the text already carries without its "(Statistics > ...)" pointer is not added a second time
+        for (note in notes) if (!is.na(note) && !grepl(note,desc,fixed=TRUE) &&
+                                !grepl(trimws(gsub("\\s*[(][^()]*>[^()]*[)]", "", note)),desc,fixed=TRUE)) desc <- paste(desc,note)
       }
       if (kind == "qq") desc <- paste("Normal Q-Q plot of pooled within-sample residuals for", metric_label(sel1("s22_qq_metric")), paste0("(",nrow(raw$data)," values)."), desc)
       if (kind == "residual") desc <- paste("Fit residuals over time.", label_plain_text(raw$labels$y), paste0("(",nrow(raw$data)," observations)."), desc)
@@ -24753,7 +25210,7 @@ server <- function(input, output, session) {
   }
   canvas_all <- function(kind, file, fmt, editable = requireNamespace("xml2",quietly=TRUE)) {
     refuse_if_empty()
-    plots <- if (kind == "main") main_group_plots(2L) else compose_info()$panels
+    plots <- if (kind == "main") main_group_plots(2L) else if (kind %in% c("analysis","auc")) auc_split_info(canvas_split_type(kind))$plots else compose_info()$panels
     if (!length(plots)) stop("No panels available.")
     dir <- tempfile("canvas_panels_"); dir.create(dir); on.exit(unlink(dir, recursive=TRUE))
     for (k in seq_along(plots)) {
@@ -24789,7 +25246,7 @@ server <- function(input, output, session) {
   # The same figure objects and dimensions used by the corresponding preview.
   canvas_aux <- function(kind) switch(kind, qq = s22_qq_fig, residual = s22_resid_fig,
     auc = list(build = function() generate_analysis_plot("auc"),
-               obj = function() { z <- generate_analysis_plot("auc"); if (fixed_mode()) fixed_figure(z,"auc") else z },
+               obj = function() { z <- generate_analysis_plot("auc"); if (fixed_mode()) fixed_figure(z,"auc") else drawable_figure(z) },
                size = function() if (fixed_mode()) size_from_grob(fixed_figure(generate_analysis_plot("auc"),"auc"),"auc") else analysis_fit_size_in("auc")))
   register_canvas <- function(kind) {
     force(kind)
@@ -24816,13 +25273,18 @@ server <- function(input, output, session) {
               if (isTRUE(is.finite(w)) && (fixed_mode() || identical(sel1("export_units"),"mm")))
                 sprintf(" · Target %.1f mm%s",w,if (sz[1]*25.4>w+0.05) " (too wide)" else "") else "")
     })
-    if (kind %in% c("main","compose")) output[[id("pick")]] <- renderUI({
+    split_ty <- function() if (kind == "auc") "auc" else if (kind == "analysis" && sel1("analysis_type", "metric_summary") %in% SPLIT_FIGURES) sel1("analysis_type", "metric_summary") else ""   # v2.45.0
+    if (kind %in% c("main","compose","analysis","auc")) output[[id("pick")]] <- renderUI({
       req(rv$data, sel_samples())
       choices <- if (kind == "main") {
         if (!isTRUE(input$facet_by_group)) return(NULL)
         pm <- panel_membership_now(sel_samples(), resolve_aesthetics(sel_samples()), min_panels = 2L)
         if (is.null(pm)) return(NULL)
         setNames(paste0("main_by_group:",pm$levels),pm$levels)
+      } else if (kind %in% c("analysis","auc")) {
+        if (!nzchar(split_ty())) return(NULL)
+        si <- tryCatch(auc_split_info(split_ty()), error = function(e) NULL); if (is.null(si)) return(NULL)
+        setNames(names(si$plots), si$levels)
       } else {
         i <- compose_info(); if (!length(i$panels)) return(NULL)
         setNames(names(i$panels),compose_one_labels(i))
@@ -24834,8 +25296,8 @@ server <- function(input, output, session) {
                     tags$option(value = choices[[j]], selected = if (identical(cur,choices[[j]])) "selected", names(choices)[j]))),
               downloadButton(id("all"),"Every panel (ZIP)"))
     })
-    if (kind %in% c("main","compose")) output[[id("all")]] <- downloadHandler(
-      filename=function() paste0(kind,"_panels_",fmt(),".zip"),
+    if (kind %in% c("main","compose","analysis","auc")) output[[id("all")]] <- downloadHandler(
+      filename=function() paste0(if (kind %in% c("analysis","auc")) split_ty() else kind,"_panels_",fmt(),".zip"),
       content=function(file) canvas_all(kind,file,fmt(),editable()))
     current_target <- function() {
       target <- input[[id("target")]] %||% "whole"
@@ -24846,12 +25308,17 @@ server <- function(input, output, session) {
         ok <- tryCatch(if (kind == "main") {
           pm <- panel_membership_now(sel_samples(), resolve_aesthetics(sel_samples()), min_panels = 2L)
           !is.null(pm) && target %in% paste0("main_by_group:", pm$levels)
-        } else if (kind == "compose") target %in% names(compose_info()$panels) else TRUE, error = function(e) TRUE)
+        } else if (kind == "compose") target %in% names(compose_info()$panels)
+          else if (kind %in% c("analysis","auc")) nzchar(split_ty()) && target %in% names(auc_split_info(split_ty())$plots)   # v2.45.0
+          else TRUE, error = function(e) TRUE)
         if (!isTRUE(ok)) target <- "whole"
       }
       target
     }
     snap <- function(part = "bundle") canvas_snapshot(kind, current_target(), part)
+    output[[id("tsv_data")]] <- downloadHandler(filename = "figure_data.tsv", contentType = "text/plain; charset=utf-8",   # v2.45.0: Copy data
+      content = function(file) write_tsv_text(figure_data_table(kind, current_target()), file, digits = 6))
+    outputOptions(output, id("tsv_data"), suspendWhenHidden = FALSE)
     for (part in c("image","key")) local({
       what <- part
       out <- id(paste0("png_",what))
@@ -25707,10 +26174,10 @@ server <- function(input, output, session) {
     one_figure <- function(label, p, kind, stem_fun) {
       if (is_placeholder_plot(p)) return(skip(label, placeholder_reason(p)))
       # v2.29.0 (audit gap 10): the key file is named after ITS figure's file (it carried the main figure's size tag)
-      if (!is.null(sz_custom)) { key_for(p, stem_fun(sz_custom)); return(put(p, stem_fun(sz_custom), sz_custom[1], sz_custom[2])) }
+      if (!is.null(sz_custom)) { key_for(p, stem_fun(sz_custom)); return(put(drawable_figure(p), stem_fun(sz_custom), sz_custom[1], sz_custom[2])) }
       if (fixed_mode()) { g <- fixed_figure(p, kind); s <- size_from_grob(g, kind); key_for(p, stem_fun(s), kind = kind); return(put(g, stem_fun(s), s[1], s[2])) }
       key_for(p, stem_fun(NULL))
-      s <- if (kind %in% ANALYSIS_FIGURE_CHOICES) analysis_fit_size_in(kind) else export_size_in(); put(p, stem_fun(NULL), s[1], s[2])   # v2.34.0
+      s <- if (kind %in% ANALYSIS_FIGURE_CHOICES) analysis_fit_size_in(kind) else export_size_in(); put(drawable_figure(p), stem_fun(NULL), s[1], s[2])   # v2.34.0
     }
     sel <- as.character(outputs)
     # v2.26.1: the main figure as the Download button writes it (main_plot_obj(): the matrix legend, a legend in each panel);

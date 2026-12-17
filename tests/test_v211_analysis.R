@@ -691,8 +691,9 @@ testServer(app, {
   # v2.16: the wavelength subscripts of the y labels (main figure and normalized OD) are 0.7 x the 7 pt axis title;
   # plotmath draws the "~" space of "A550 relative to ..." as a blank text element in the Symbol font (ignored here)
   sub_c <- abs(szs - 0.7 * 9) < 0.01   # v2.33.0: 9 pt axis titles
-  check("composed SVG: all text is Arial 6-10 pt (the two wavelength subscripts at 6.3 pt) without textLength",
-        all(grepl('font-family: "Arial"', txt[!grepl(">\\s+</text>", txt)])) && sum(sub_c) == 2 && all((szs >= 6 - 1e-6 & szs <= 10 + 1e-6) | sub_c) && !any(grepl("textLength", txt)))
+  # v2.45.0: a third one, in the metric summary: "OD drop (A550)" is written beside its value axis as an axis title is
+  check("composed SVG: all text is Arial 6-10 pt (the three wavelength subscripts at 6.3 pt) without textLength",
+        all(grepl('font-family: "Arial"', txt[!grepl(">\\s+</text>", txt)])) && sum(sub_c) == 3 && all((szs >= 6 - 1e-6 & szs <= 10 + 1e-6) | sub_c) && !any(grepl("textLength", txt)))
   # upper-case tags and a custom tag size
   session$setInputs(compose_tag_case = "A", compose_tag_size = 7)
   svg_u <- of("composed_upper.svg"); iu <- compose_info()

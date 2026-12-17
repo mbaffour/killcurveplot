@@ -1,5 +1,57 @@
 # Changelog
 
+## v2.45.0 — 2026-12-17
+
+**Copy the data; better labels on the AUC and metric figures; the AUC figure in the main figure's panels.**
+
+*Copy to paste somewhere else*
+- **Copy data** on Data > View & edit puts the whole table as it is now (every row, with your edits) on the clipboard,
+  tab-separated: it pastes into Excel, Prism or Sheets as columns, and back into Data > Enter data as the same table.
+- **Copy data** in every figure's Quick save bar copies the numbers that figure draws. The lysis curve: one row per sample
+  and time point (and panel, when split) with the mean, SD, SEM, n and the ends of the error bar as drawn. The AUC
+  figure: the area of every replicate, one column per sample (a Prism column table), and the mean with the error drawn.
+  Any other figure: the table it is drawn from, with display names. With a panel picked, that panel's numbers.
+- **Copy table** above every table on the page (Statistics, Analysis figures, Curve fitting, Dashboard) copies that table
+  as shown. The descriptive summary copies every row, not only the page on screen.
+- Computed numbers are copied at 6 significant digits; the data itself is copied as it is.
+
+*Labels and axes (AUC per sample, metric summary, time to threshold)*
+- **Sample names never run into each other and are never staggered onto two rows.** They are laid out from their measured
+  widths: horizontal under the figure when they fit, a long name on two lines, and turned 45° when they still do not
+  fit. The area (or the metric) stays on the y-axis. On the AUC figure, Automatic puts the names on the left only where
+  it always did (six or more samples, or a name over 16 characters) and only when they do not fit below; **Sample
+  names** also offers below, turned 45°, vertical and on the left.
+- **The metric's name is on its value axis**, where a figure in a paper has it, not in a strip above the panel. A metric
+  summary of one metric has a real y-axis title (click it on the figure to edit it, or type it under *Y-axis title*);
+  with several metrics each name sits beside its own axis (below it for horizontal bars), written as an axis title is
+  (A550 with its subscript). Untick *Metric name on its
+  value axis* for the old strip.
+- **The area axis of the AUC figure starts at 0** (an area has a true zero; a cut axis overstates differences). Untick
+  *Start the area axis at 0* for the old look.
+- A shortcut in the AUC box opens **This figure's own settings**, where the axis title, range, tick step, text sizes,
+  frame, grid and sample order are edited; a title or axis title can still be clicked on the figure.
+- The legend text no longer repeats the AUC window sentence.
+
+*The AUC figure, and a metric summary of one metric, in the main figure's panels*
+- With the lysis curve split into panels, **Draw the main figure's panels** (on by default) draws one panel of the figure
+  for each: its samples under the names and colours they have in that panel, the panel's name as the title, and one
+  value axis shared by every panel. The panels are laid out as the main figure's are (columns, letters, sizes).
+- Quick save offers the **whole figure, one panel, or every panel (ZIP)**; each has its image, its legend key and its
+  legend text, and Copy data follows the choice. The key of the whole figure lists each panel's samples under the
+  panel's name.
+- Stars are still the comparison with the control; when the control is drawn in another panel the figure note says so.
+- As a panel of a composed figure, and in the reports, these figures stay one panel. A metric summary of several
+  metrics keeps one facet per metric.
+- Settings and projects saved before v2.45 keep the AUC figure's axis and single panel (axis not forced to 0, one panel).
+  The sample-name layout and the metric names on the axis apply to every file: names that were staggered on two rows
+  are now wrapped or turned 45°.
+
+Sizes: with its metric names beside the axes the default metric summary is wider and less tall (the strip above the
+panels is gone); the time-to-threshold figure is less tall (its names are on one row). The AUC figure keeps its page size.
+
+Tests: `tests/test_v245_copy_and_auc.R` (46 checks); four older checks follow the new layout (stored sizes of those two
+figures, a third A550 subscript in a composed figure, an axis name on two lines compared with its key, the unlocked AUC figure 3.1 mm less tall).
+
 ## v2.44.3 — 2026-12-14
 
 **Colours apply to a figure whose samples already have colours.**
