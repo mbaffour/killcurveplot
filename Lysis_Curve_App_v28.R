@@ -3368,6 +3368,29 @@ csv_safe <- function(x) {
   x
 }
 write_csv_safe <- function(x, file, ...) utils::write.csv(csv_safe(x), file, ...)
+# v2.45.0: a table as tab-separated text, the way Excel, Prism and Sheets paste it into columns: a header row, then one
+# line per row; numbers at full precision, empty cells for missing values, tabs and line breaks in text made spaces.
+# A list of tables becomes blocks with their name on a line above and a blank line between them. The data itself is copied
+# at full precision; a figure's computed numbers (means, errors) at 6 significant digits.
+kc_tsv <- function(x, digits = 15) {
+  if (is.data.frame(x)) x <- list(x)
+  blocks <- character(0)
+  for (k in seq_along(x)) {
+    d <- x[[k]]; if (!is.data.frame(d) || !ncol(d)) next
+    d <- csv_safe(as.data.frame(d, stringsAsFactors = FALSE))
+    cell <- function(v) {
+      if (is.numeric(v)) return(vapply(v, function(z) if (is.finite(z)) format(signif(z, digits), digits = digits, trim = TRUE, drop0trailing = TRUE) else "", ""))
+      gsub("[\t\r\n]+", " ", ifelse(is.na(v), "", as.character(v)))
+    }
+    cols <- lapply(d, cell)
+    lines <- c(paste(gsub("[\t\r\n]+", " ", names(d)), collapse = "\t"),
+               if (nrow(d)) do.call(paste, c(cols, sep = "\t")))
+    nm <- names(x)[k]
+    blocks <- c(blocks, paste(c(if (length(x) > 1L && !is.null(nm) && nzchar(nm)) nm, lines), collapse = "\n"))
+  }
+  paste0(paste(blocks, collapse = "\n\n"), "\n")
+}
+write_tsv_text <- function(x, file, digits = 15) writeLines(enc2utf8(sub("\n$", "", kc_tsv(x, digits))), file, useBytes = TRUE)
 # A typed number read safely: NULL / NA / non-numeric / below `min` -> `default`, above `max` (Inf included) -> `max`.
 # The numericInput min / max are UI-only: a typed -1 or a cleared box reaches the server as-is.
 num_or <- function(x, default, min = 0, max = Inf) {
@@ -10763,12 +10786,14 @@ canvas_tools <- function(kind) {
           tags$button(id=id("copy"), type="button", class="btn btn-primary", onclick=sprintf("kcCanvasCopy('%s','image')",kind), "Copy image"),
           has_key(tags$button(id=id("copykey"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','key')",kind), "Copy key")),
           tags$button(id=id("copytext"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','text')",kind), "Copy legend text"),
+          tags$button(id=id("copydata"), type="button", class="btn btn-default", onclick=sprintf("kcCanvasCopy('%s','data')",kind),   # v2.45.0
+                      title="The numbers this figure draws, as a table to paste into Excel, Prism or Sheets", "Copy data"),
           downloadButton(id("image"), "Image"),
           has_key(downloadButton(id("key"), "Legend key")),
           downloadButton(id("text"), "Legend TXT"),
           downloadButton(id("bundle"), "Figure kit (ZIP)"),
           actionButton(id("pin"), "Save to canvas")),
-      div(style="display:none;",downloadLink(id("png_image"),"PNG"),downloadLink(id("png_key"),"PNG key")),
+      div(style="display:none;",downloadLink(id("png_image"),"PNG"),downloadLink(id("png_key"),"PNG key"),downloadLink(id("tsv_data"),"Data")),
       div(style = "margin-top:6px;", textOutput(id("check"), inline = TRUE),
           if (kind == "main") actionButton("fit_target", "Fit journal target", class = "btn-xs")),
       tags$details(tags$summary(style="cursor:pointer;", "Print and slide checks"),
@@ -11924,10 +11949,12 @@ ui <- fluidPage(lang = "en",
            var m = e && (e.message || e.name); return m ? String(m).slice(0, 100) : 'unknown error';
          }
          // Ask for the selected export, not a crop of the multi-panel preview.
+         // v2.45.0: part 'data' = the figure's numbers as tab-separated text (canvas_<kind>_tsv_data)
          window.kcCanvasCopy = function(kind, part) {
-           var text = part === 'text', type = text ? 'text/plain' : 'image/png';
-           var link = document.getElementById('canvas_' + kind + '_' + (text ? part : 'png_' + part));
-           var label = text ? 'legend_text' : kind, w, h;
+           var tab = part === 'data', text = part === 'text' || tab, type = text ? 'text/plain' : 'image/png';
+           var link = document.getElementById('canvas_' + kind + '_' + (tab ? 'tsv_data' : text ? part : 'png_' + part));
+           var label = tab ? 'figure_data' : text ? 'legend_text' : kind, w, h;
+           if (tab) { window.kcCopyLink(link, label); return; }
            if (!navigator.clipboard || !navigator.clipboard.write || !window.ClipboardItem || !link || !link.getAttribute('href')) {
              report(label, false, 0, 0, 'clipboard unavailable or figure still loading'); return;
            }
@@ -11969,6 +11996,77 @@ ui <- fluidPage(lang = "en",
            catch (e) { done = p.then(function(b) { return navigator.clipboard.write([new ClipboardItem({'image/png': b})]); }); }
            done.then(function() { report(kind, true, dims.w, dims.h); }, function(e) { report(kind, false, 0, 0, why(e)); });
          };
+         // v2.45.0: copy text the server makes (a download link: the loaded data, a figure's numbers, a large table) or a table
+         // on the page, as tab-separated text that pastes into columns. The clipboard is asked inside the click (a promise
+         // for the text), which Safari needs; where that is not possible the text is written once it arrives.
+         var TAB = String.fromCharCode(9), NL = String.fromCharCode(10);
+         function rowsOf(t) { var n = t.split(NL).filter(function(l) { return l.trim() !== ''; }).length; return Math.max(0, n - 1); }
+         function plainCopy(txt) {
+           var ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', '');
+           ta.style.position = 'fixed'; ta.style.top = '-1000px'; document.body.appendChild(ta); ta.select();
+           var ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+           document.body.removeChild(ta); return ok;
+         }
+         window.kcCopyLink = function(link, label) {
+           if (typeof link === 'string') link = document.getElementById(link);
+           if (!link || !link.getAttribute('href') || link.getAttribute('href') === '#') { report(label, false, 0, 0, 'the data is still loading, try again in a moment'); return; }
+           var got = '';
+           var txt = fetch(link.href, {cache: 'no-store'}).then(async function(r) {
+             var ct = r.headers.get('content-type') || '';
+             if (!r.ok || ct.indexOf('text/html') >= 0) throw new Error('there is nothing to copy yet');
+             var t = await r.text(); if (!t.trim()) throw new Error('there is nothing to copy yet');
+             got = t; return t;
+           });
+           txt.catch(function() {});
+           var done = function() { report(label, true, rowsOf(got), 0); };
+           var later = function() { return txt.then(function(t) { return navigator.clipboard.writeText(t); }); };
+           var p;
+           try {
+             if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem)
+               p = navigator.clipboard.write([new ClipboardItem({'text/plain': txt.then(function(t) { return new Blob([t], {type: 'text/plain'}); })})]).catch(function(e) {
+                 return got ? later() : Promise.reject(e); });
+             else if (navigator.clipboard && navigator.clipboard.writeText) p = later();
+             else p = txt.then(function(t) { if (!plainCopy(t)) throw new Error('this browser has no clipboard access'); });
+           } catch (e) { p = later(); }
+           p.then(done, function(e) { report(label, false, 0, 0, why(e)); });
+         };
+         window.kcTableText = function(tb) {
+           var out = [];
+           Array.prototype.forEach.call(tb.querySelectorAll('tr'), function(tr) {
+             var cells = [];
+             Array.prototype.forEach.call(tr.querySelectorAll('th, td'), function(c) { cells.push((c.innerText || c.textContent || '').replace(/\\s+/g, ' ').trim()); });
+             if (cells.length) out.push(cells.join(TAB));
+           });
+           return out.join(NL) + NL;
+         };
+         window.kcCopyTable = function(id) {
+           var host = document.getElementById(id), tb = host && host.querySelector('table');
+           if (!tb) { report('table', false, 0, 0, 'the table is empty'); return; }
+           var t = window.kcTableText(tb), n = rowsOf(t);
+           if (navigator.clipboard && navigator.clipboard.writeText)
+             navigator.clipboard.writeText(t).then(function() { report('table', true, n, 0); },
+               function(e) { if (plainCopy(t)) report('table', true, n, 0); else report('table', false, 0, 0, why(e)); });
+           else if (plainCopy(t)) report('table', true, n, 0);
+           else report('table', false, 0, 0, 'this browser has no clipboard access');
+         };
+         // Every table drawn on the page gets a small Copy table button above it (a table the server sends in full, such as
+         // the loaded data, has its own button instead)
+         var NO_TABLE_BUTTON = {data_view_table: 1, stats_tab_summary: 1, data_entry_preview: 1};
+         if (window.jQuery) jQuery(document).on('shiny:value', function(ev) {
+           var el = ev.target, id = ev.name;
+           if (!el || !id || NO_TABLE_BUTTON[id] || !el.classList || !el.classList.contains('shiny-html-output')) return;
+           var has = typeof ev.value === 'string' ? ev.value.indexOf('<table') >= 0 : !!(ev.value && ev.value.html && String(ev.value.html).indexOf('<table') >= 0);
+           var b = document.getElementById('kc_copytab_' + id);
+           if (!has) { if (b) b.style.display = 'none'; return; }
+           if (!b) {
+             b = document.createElement('button'); b.type = 'button'; b.id = 'kc_copytab_' + id; b.className = 'btn btn-default btn-xs kc-copy-table';
+             b.title = 'Copy this table as it is shown, to paste into Excel, Prism or Sheets'; b.textContent = 'Copy table';
+             b.style.margin = '2px 0 4px'; b.setAttribute('aria-label', 'Copy table');
+             b.addEventListener('click', function() { window.kcCopyTable(id); });
+             el.parentNode.insertBefore(b, el);
+           }
+           b.style.display = '';
+         });
          // v2.23.3: Copy text -- the legend text draft (output figure_legend_text) as plain text
          window.kcCopyLegendText = function() {
            var el = document.getElementById('figure_legend_text'), txt = el ? (el.innerText || el.textContent || '').trim() : '';
@@ -13513,7 +13611,11 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                                     column(3, br(), actionButton("data_cell_set", "Set cell")))),
               div(style = "margin-top:10px;",
                   actionButton("data_edit_reset", "Revert to loaded", icon = icon("undo")),
-                  downloadButton("download_current_data_csv", "Download current data (CSV)"))),
+                  downloadButton("download_current_data_csv", "Download current data (CSV)"),
+                  # v2.45.0: the whole table (every row, with your edits) as tab-separated text, to paste into Excel or Prism
+                  tags$button(type = "button", class = "btn btn-default", id = "kc_copy_od_data", onclick = "kcCopyLink('copy_od_tsv','od_data')",
+                              icon("copy"), " Copy data"),
+                  div(style = "display:none;", downloadLink("copy_od_tsv", "Data")))),
             tabPanel("Enter data", br(),
               p(style = "font-size:.85em;color:#555;",
                 "Paste a table copied from Excel or a text file: a header row (Time, then one column per sample; repeat a name for replicates) and one row per time point. ",
@@ -13931,6 +14033,9 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
             tags$summary(tags$b("Summary statistics")),
             div(class = "panel-section",
               uiOutput("stats_tab_summary_note"),
+              tags$button(type = "button", class = "btn btn-default btn-xs", id = "kc_copy_stats_summary", style = "margin:2px 0 4px;",   # v2.45.0: every row, not one page
+                          onclick = "kcCopyLink('copy_stats_summary_tsv','table')", "Copy table"),
+              div(style = "display:none;", downloadLink("copy_stats_summary_tsv", "Table")),
               if (has_DT) DT::DTOutput("stats_tab_summary") else div(style = "overflow-x:auto;", tableOutput("stats_tab_summary")),
               p(style = "font-size:.78em;color:#777;margin-top:6px;", STATS_N_NOTE),
               downloadButton("downloadStatsCSV_tab", "Summary statistics (CSV)"))),
@@ -15678,6 +15783,10 @@ server <- function(input, output, session) {
   output$download_current_data_csv <- downloadHandler(
     filename = function() paste0("data_current_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".csv"),
     content  = function(file) { req(rv$data); write_csv_safe(rv$data, file, row.names = FALSE, na = "") })
+  # v2.45.0: Copy data: the same table as tab-separated text (the page asks for it when the button is clicked)
+  output$copy_od_tsv <- downloadHandler(filename = "data.tsv", contentType = "text/plain; charset=utf-8",
+    content = function(file) { req(rv$data); write_tsv_text(rv$data, file) })
+  outputOptions(output, "copy_od_tsv", suspendWhenHidden = FALSE)
 
   # Enter data: pasted text -> the same ingest as a file
   entry_msg <- reactiveVal(NULL)
@@ -19751,7 +19860,16 @@ server <- function(input, output, session) {
     x <- input$kc_copy_result
     req(is.list(x), is.logical(x$ok), length(x$ok) == 1L, !is.na(x$ok))
     px <- function(v) { v <- suppressWarnings(as.numeric(v)); if (length(v) == 1L && is.finite(v) && v > 0) format(round(v), scientific = FALSE) else "?" }
-    if (isTRUE(x$ok) && identical(x$kind, "legend_text")) {
+    tab_kind <- c(figure_data = "the figure's data", od_data = "the data", table = "the table")   # v2.45.0
+    if (is.character(x$kind) && length(x$kind) == 1L && x$kind %in% names(tab_kind)) {
+      if (isTRUE(x$ok)) {
+        n <- suppressWarnings(as.numeric(x$w)); n <- if (length(n) == 1L && is.finite(n) && n > 0) sprintf(" (%s row%s)", format(round(n), big.mark = ","), if (round(n) == 1) "" else "s") else ""
+        showNotification(paste0("Copied ", tab_kind[[x$kind]], n, ", tab-separated: paste it into Excel, Prism or Sheets."), type = "message", duration = 4)
+      } else {
+        why <- if (is.character(x$reason) && length(x$reason) == 1L && !is.na(x$reason) && nzchar(x$reason)) substr(x$reason, 1, 120) else "unknown reason"
+        showNotification(paste0("Could not copy ", tab_kind[[x$kind]], ": ", why, ". The CSV download has the same numbers."), type = "warning")
+      }
+    } else if (isTRUE(x$ok) && identical(x$kind, "legend_text")) {
       showNotification("Legend text copied.", type = "message", duration = 3)
     } else if (!isTRUE(x$ok) && identical(x$kind, "legend_text")) {
       why <- if (is.character(x$reason) && length(x$reason) == 1L && !is.na(x$reason) && nzchar(x$reason)) substr(x$reason, 1, 120) else "unknown reason"
@@ -22348,6 +22466,9 @@ server <- function(input, output, session) {
       p(class = "stats-note", sprintf("The first %s of %s rows are shown; the CSV has all of them.",
                                       STATS_TAB_MAX_ROWS, format(n, big.mark = ",")))
   })
+  output$copy_stats_summary_tsv <- downloadHandler(filename = "summary.tsv", contentType = "text/plain; charset=utf-8",   # v2.45.0
+    content = function(file) write_tsv_text(stats_tab_summary_df(), file, digits = 6))
+  outputOptions(output, "copy_stats_summary_tsv", suspendWhenHidden = FALSE)
   if (has_DT) {
     output$stats_tab_summary <- DT::renderDT({
       df <- utils::head(stats_tab_summary_df(), STATS_TAB_MAX_ROWS)
@@ -24639,6 +24760,101 @@ server <- function(input, output, session) {
       switch(kind, main = "curve", analysis = sel1("analysis_type","figure"), compose = "figure", "plot")
     substr(gsub("[^A-Za-z0-9_-]+", "_", paste(kind, label, sep = "_")), 1, 72)
   }
+  # ── v2.45.0: Copy data: the numbers a figure draws, as tables (kc_tsv) ──────────────────────────────────────────
+  # The main figure: one row per sample and time point (with its panel when split): the mean, SD, SEM, n and the error
+  # bar's ends as drawn. The AUC figure: the area of each replicate (one column per sample, as a Prism column table) and
+  # the mean with the error drawn. Any other figure: the table it is drawn from, with display names.
+  time_col_name <- function() { x <- trimws(as.character(xlab_now() %||% "")[1]); if (is.na(x) || !nzchar(x)) "Time" else x }
+  curve_data_table <- function(samps, labels = NULL, panel = NULL) {
+    pd <- prepare_plot_data(samps); pd <- pd[pd$variable %in% samps, , drop = FALSE]
+    if (!nrow(pd)) return(NULL)
+    pd <- pd[order(match(pd$variable, samps), pd$time), , drop = FALSE]
+    nm <- if (is.null(labels)) vapply(as.character(pd$variable), dname, "") else markup_to_plain(unname(labels[as.character(pd$variable)]))
+    out <- data.frame(Sample = nm, Time = pd$time, Mean = pd$mean_value, SD = pd$sd_value, SEM = pd$sem_value, n = pd$n,
+                      stringsAsFactors = FALSE, check.names = FALSE)
+    et <- sel1("error_type", "sem"); em <- nin("error_multiplier", 1)
+    if (!identical(et, "none")) {
+      iv <- tryCatch(curve_intervals(pd, et, em, if (et %in% c("range", "iqr")) prepare_replicate_data(samples = samps) else NULL), error = function(e) NULL)
+      if (!is.null(iv)) {
+        w <- paste0(if (em != 1) paste0(format(em), " x "), error_type_words(et))
+        out[[paste0("Low (mean - ", w, ")")]] <- iv$lo; out[[paste0("High (mean + ", w, ")")]] <- iv$hi
+      }
+    }
+    names(out)[2] <- time_col_name()
+    if (!is.null(panel)) out <- cbind(data.frame(Panel = markup_to_plain(panel), stringsAsFactors = FALSE), out)
+    out
+  }
+  main_data_table <- function(target = "whole") {
+    samps <- sel_samples(); aes_v <- resolve_aesthetics_drawn(samps)
+    gm <- if (isTRUE(input$facet_by_group)) panel_membership_now(samps, aes_v, min_panels = 2L) else NULL
+    if (is.null(gm)) return(curve_data_table(samps, aes_v$leg_labels))
+    lv <- gm$levels
+    if (!identical(target, "whole")) { g <- sub("^main_by_group:", "", target); if (!(g %in% lv)) stop("Select an available panel."); lv <- g }
+    do.call(rbind, lapply(lv, function(g) {
+      gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
+      lab <- apply_panel_samples(list(leg_labels = aes_v$leg_labels[gs], colors = aes_v$colors[gs], shapes = aes_v$shapes[gs],
+                                      line_types = aes_v$line_types[gs], filled_map = aes_v$filled_map[gs]), panel_smp_get(g, gs))$leg_labels
+      curve_data_table(gs, lab, if (length(lv) > 1L || !identical(target, "whole")) g)
+    }))
+  }
+  auc_data_table <- function(samps = sel_samples(), labels = NULL) {
+    rep_df <- s22_auc_current()$replicates
+    if (is.null(rep_df) || !nrow(rep_df)) stop("No area under the curve could be computed.")
+    rep_df <- rep_df[rep_df$sample %in% samps, , drop = FALSE]
+    smp <- sample_levels(samps); smp <- smp[smp %in% unique(rep_df$sample)]
+    if (is.null(labels)) labels <- setNames(vapply(smp, dname, ""), smp)
+    nm <- markup_to_plain(unname(labels[smp]))
+    unit <- paste0("AUC (", input$y_axis_label %||% "OD", " x ", time_unit_from_label(xlab_now()), ")")
+    vals <- lapply(smp, function(x) rep_df$auc[rep_df$sample == x])
+    nmax <- max(c(1L, lengths(vals)))
+    wide <- as.data.frame(setNames(lapply(vals, function(v) c(v, rep(NA_real_, nmax - length(v)))), nm), check.names = FALSE, stringsAsFactors = FALSE)
+    ehw <- error_half_width(); et <- sel1("error_type", "sem")
+    summ <- do.call(rbind, lapply(seq_along(smp), function(k) {
+      v <- vals[[k]]; v <- v[is.finite(v)]; m <- if (length(v)) mean(v) else NA_real_
+      data.frame(Sample = nm[k], n = length(v), Mean = m, SD = if (length(v) > 1) stats::sd(v) else NA_real_,
+                 SEM = if (length(v) > 1) stats::sd(v) / sqrt(length(v)) else NA_real_,
+                 Low = if (length(v) && et != "none") m - ehw(v, "lower") else NA_real_, High = if (length(v) && et != "none") m + ehw(v, "upper") else NA_real_,
+                 stringsAsFactors = FALSE, check.names = FALSE)
+    }))
+    w <- error_type_words(et); if (is.null(w)) summ$Low <- summ$High <- NULL
+    else names(summ)[names(summ) %in% c("Low", "High")] <- paste0(c("Low (mean - ", "High (mean + "), w, ")")
+    names(summ)[names(summ) == "Mean"] <- paste("Mean", unit)
+    setNames(list(wide, summ), c(paste(unit, "per replicate (one column per sample)"), "Mean per sample"))
+  }
+  plot_data_table <- function(p) {
+    d <- if (inherits(p, "ggplot")) p$data else NULL
+    if ((!is.data.frame(d) || !nrow(d)) && inherits(p, "ggplot"))
+      for (l in p$layers) if (is.data.frame(l$data) && nrow(l$data)) { d <- l$data; break }
+    if (!is.data.frame(d) || !nrow(d)) stop("This figure has no table of numbers to copy.")
+    d <- as.data.frame(d, stringsAsFactors = FALSE)
+    d <- d[, !vapply(d, is.list, NA) & !startsWith(names(d), "."), drop = FALSE]
+    for (cc in names(d)) if (is.factor(d[[cc]])) d[[cc]] <- as.character(d[[cc]])
+    for (cc in intersect(c("variable", "sample", "versus"), names(d))) d[[cc]] <- vapply(as.character(d[[cc]]), function(x) if (is.na(x)) "" else dname(x), "")
+    ren <- c(variable = "Sample", sample = "Sample", versus = "Versus", group = "Panel", time = time_col_name(), mean_value = "Mean", sd_value = "SD",
+             sem_value = "SEM", ci95_value = "95% CI half-width", value = "Value", metric = "Metric", err_lo = "Low", err_hi = "High")
+    hit <- names(d) %in% names(ren) & !duplicated(ren[names(d)])
+    names(d)[hit] <- ren[names(d)[hit]]
+    d
+  }
+  figure_data_table <- function(kind, target = "whole") {
+    refuse_if_empty()
+    if (kind == "main") return(main_data_table(target))
+    if (kind == "auc" || (kind == "analysis" && identical(sel1("analysis_type", "metric_summary"), "auc"))) return(auc_data_table())
+    if (kind == "compose") {
+      i <- compose_info(); if (!length(i$panels)) stop("Choose at least one available panel.")
+      lab <- compose_one_labels(i)
+      ks <- if (identical(target, "whole")) seq_along(i$panels) else match(target, names(i$panels))
+      if (anyNA(ks)) stop("Select an available panel.")
+      tabs <- lapply(ks, function(k) tryCatch(plot_data_table(i$panels[[k]]), error = function(e) NULL))
+      names(tabs) <- markup_to_plain(lab[ks]); tabs <- Filter(Negate(is.null), tabs)
+      if (!length(tabs)) stop("These panels have no table of numbers to copy.")
+      return(if (length(tabs) == 1L) tabs[[1]] else tabs)
+    }
+    raw <- switch(kind, compare = { req(rv_cmp$ds); generate_compare_plot() }, fit = generate_analysis_plot("fit_overlay"),
+                  analysis = generate_analysis_plot(sel1("analysis_type", "metric_summary")), canvas_aux(kind)$build())
+    if (is_placeholder_plot(raw)) stop(placeholder_reason(raw))
+    plot_data_table(raw)
+  }
   canvas_snapshot <- function(kind, target = "whole", part = "bundle", plots = NULL) {
     refuse_if_empty()
     key <- NULL; desc <- ""; title <- kind; raw <- NULL
@@ -24852,6 +25068,9 @@ server <- function(input, output, session) {
       target
     }
     snap <- function(part = "bundle") canvas_snapshot(kind, current_target(), part)
+    output[[id("tsv_data")]] <- downloadHandler(filename = "figure_data.tsv", contentType = "text/plain; charset=utf-8",   # v2.45.0: Copy data
+      content = function(file) write_tsv_text(figure_data_table(kind, current_target()), file, digits = 6))
+    outputOptions(output, id("tsv_data"), suspendWhenHidden = FALSE)
     for (part in c("image","key")) local({
       what <- part
       out <- id(paste0("png_",what))
