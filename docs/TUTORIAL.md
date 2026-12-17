@@ -600,7 +600,7 @@ saves the one shown (e.g. *AUC per sample*) on its own.
 
 **AUC per sample in your panels.** If the lysis curve is split into panels, the AUC figure is drawn as the same panels
 (tick or untick *Draw the main figure's panels*): each panel shows its own samples, all panels share one area axis that
-starts at 0, and the sample names are kept horizontal (a long name goes onto two lines, or the names move to the left).
+starts at 0, and the sample names are kept horizontal (a long name goes onto two lines; names that still do not fit are turned 45°).
 In Quick save pick **Whole figure** or one panel, or **Every panel (ZIP)**. A metric summary of a single metric (for
 example the peak OD or the time to lysis) follows the panels in the same way. To change the axis title, the range or
 the tick step, open **This figure's own settings**, or click the title on the figure.

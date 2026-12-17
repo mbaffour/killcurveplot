@@ -13737,7 +13737,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                   selectInput("auc_style", "Style:", choices = c("Dot plot (replicates, mean bar)" = "dot", "Bar (mean \u00b1 error, replicates as points)" = "bar"),
                               selected = APP_DEFAULTS$auc_style),
                   selectInput("auc_orientation","Sample names",   # v2.45.0: measured, never staggered
-                              c("Automatic (below when they fit, else on the left)"="auto","Below (long names wrapped or turned 45\u00b0)"="below",
+                              c("Automatic (below; on the left for many or very long names)"="auto","Below (long names wrapped or turned 45\u00b0)"="below",
                                 "Below, turned 45\u00b0"="angled","Below, vertical"="vertical","On the left"="left")),
                   checkboxInput("auc_zero", "Start the area axis at 0", APP_DEFAULTS$auc_zero),
 
@@ -21644,7 +21644,10 @@ server <- function(input, output, session) {
         slot <- (if (is.numeric(panel_w_mm) && length(panel_w_mm) == 1L && is.finite(panel_w_mm)) panel_w_mm else auc_panel_width_mm()) / (nlevels(long$sample) + 0.2)
         lay <- axis_name_layout(levels(long$sample), slot, tick_pt, fam,
                                 if (identical(orient_over, "angled")) "angled" else if (orient %in% c("angled", "vertical")) orient else "auto")
-        auc_left <- orient=="left" || (orient=="auto" && x_angle_in()==0 && !isTRUE(lay$fits))
+        # Automatic keeps the area on the y-axis: names below (as they are, on two lines, or turned 45 degrees). They go on
+        # the left only where they always did (six or more samples, or a name over 16 characters) and still do not fit.
+        auc_left <- orient=="left" || (orient=="auto" && x_angle_in()==0 && !isTRUE(lay$fits) &&
+                      (nlevels(long$sample) >= 6 || max(nchar(levels(long$sample))) > 16))
         if (!is.null(orient_over)) auc_left <- identical(orient_over, "left")   # the panels of one figure are drawn the same way
         auc_fits <- isTRUE(lay$fits)
         x_guide <- if (auc_left || x_angle_in() != 0 || lay$angle == 0) waiver() else guide_axis(angle = lay$angle)

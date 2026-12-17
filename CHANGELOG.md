@@ -17,9 +17,10 @@
 
 *Labels and axes (AUC per sample, metric summary, time to threshold)*
 - **Sample names never run into each other and are never staggered onto two rows.** They are laid out from their measured
-  widths: horizontal under the figure when they fit, a long name on two lines. On the AUC figure, names that still do
-  not fit go on the left (Automatic), where they stay horizontal; **Sample names** also offers below, turned 45°,
-  vertical and on the left. On the metric summary and the time-to-threshold figure, names that do not fit turn 45°.
+  widths: horizontal under the figure when they fit, a long name on two lines, and turned 45° when they still do not
+  fit. The area (or the metric) stays on the y-axis. On the AUC figure, Automatic puts the names on the left only where
+  it always did (six or more samples, or a name over 16 characters) and only when they do not fit below; **Sample
+  names** also offers below, turned 45°, vertical and on the left.
 - **The metric's name is on its value axis**, where a figure in a paper has it, not in a strip above the panel. A metric
   summary of one metric has a real y-axis title (click it on the figure to edit it, or type it under *Y-axis title*);
   with several metrics each name sits beside its own axis (below it for horizontal bars). Untick *Metric name on its
@@ -42,9 +43,9 @@
   metrics keeps one facet per metric.
 - Settings and projects saved before v2.45 keep the AUC figure's axis and single panel (axis not forced to 0, one panel).
   The sample-name layout and the metric names on the axis apply to every file: names that were staggered on two rows
-  are now wrapped, turned or (AUC figure, Automatic) put on the left.
+  are now wrapped or turned 45°.
 
-Tests: `tests/test_v245_copy_and_auc.R` (44 checks).
+Tests: `tests/test_v245_copy_and_auc.R` (45 checks).
 
 ## v2.44.3 — 2026-12-14
 

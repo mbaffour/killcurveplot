@@ -68,6 +68,7 @@ suppressWarnings(testServer(app, {
   r$auc_tab <- figure_data_table("analysis"); r$auc_rep <- s22_auc_current()$replicates
   S(auc_zero = FALSE); r$nozero_ylim <- ggplot2::ggplot_build(generate_analysis_plot("auc"))$layout$panel_scales_y[[1]]$range$range
   S(auc_zero = TRUE)
+  r$auto_flip <- inherits(generate_analysis_plot("auc")$coordinates, "CoordFlip")   # three short names, Automatic
   S(auc_orientation = "left");   r$left <- inherits(generate_analysis_plot("auc")$coordinates, "CoordFlip")
   S(auc_orientation = "angled"); pa <- generate_analysis_plot("auc"); r$angled_flip <- inherits(pa$coordinates, "CoordFlip")
   S(auc_orientation = "auto")
@@ -143,6 +144,7 @@ check("the copy script builds its tab and line break without escapes in the R st
 cat("\n--- the AUC figure's axis and names ---\n")
 check("new work starts the area axis at 0 and follows the main figure's panels", all(r$defaults))
 check("the area axis starts at 0", r$one_ylim[1] == 0 && r$nozero_ylim[1] > 0)
+check("Automatic keeps the area on the y-axis for a few short names (names below)", !isTRUE(r$auto_flip))
 check("names on the left when asked; 'turned 45' keeps them below", isTRUE(r$left) && !isTRUE(r$angled_flip))
 check("a file saved before v2.45 keeps the axis and the single panel it had",
       grepl("setdiff(c(\"auc_zero\", \"analysis_panels\", \"legend_ncol\"", src, fixed = TRUE) &&
