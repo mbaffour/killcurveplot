@@ -46,7 +46,11 @@
   The sample-name layout and the metric names on the axis apply to every file: names that were staggered on two rows
   are now wrapped or turned 45°.
 
-Tests: `tests/test_v245_copy_and_auc.R` (46 checks).
+Sizes: with its metric names beside the axes the default metric summary is wider and less tall (the strip above the
+panels is gone); the time-to-threshold figure is less tall (its names are on one row). The AUC figure keeps its page size.
+
+Tests: `tests/test_v245_copy_and_auc.R` (46 checks); four older checks follow the new layout (stored sizes of those two
+figures, a third A550 subscript in a composed figure, an axis name on two lines compared with its key, the unlocked AUC figure 3.1 mm less tall).
 
 ## v2.44.3 — 2026-12-14
 

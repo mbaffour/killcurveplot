@@ -167,7 +167,7 @@ testServer(app, {
   S <- session$setInputs
   ingest_data(d7, "k.csv"); do.call(S, env$APP_DEFAULTS); S(selected_samples = rv$od_vars, export_format = "svg", qe_name_Host___phage_A = "phiA"); session$flushReact()
   ms <- generate_analysis_plot("metric_summary"); K$ms_own <- is.null(tryCatch(env$legend_key_grob(ms), error = function(e) NULL))
-  K$ms_x <- as.character(ggplot2::ggplot_build(ms)$layout$panel_params[[1]]$x$get_labels()); K$ms_key <- klabs(legend_key_for(ms)); K$ms_txt <- figure_legend_text_for(ms)
+  K$ms_x <- gsub("\n", " ", as.character(ggplot2::ggplot_build(ms)$layout$panel_params[[1]]$x$get_labels()), fixed = TRUE); K$ms_key <- klabs(legend_key_for(ms)); K$ms_txt <- figure_legend_text_for(ms)
   K$auc_key <- klabs(legend_key_for(generate_analysis_plot("auc"))); K$main_key <- klabs(legend_key_for(generate_plot()))
   K$rf <- figure_key_entries(generate_analysis_plot("replicate_facets"))
   K$fit_txt <- figure_legend_text_for(generate_analysis_plot("fit_overlay"))
