@@ -111,6 +111,8 @@ suppressWarnings(testServer(app, {
   strip_of <- function(p) { g <- ggplot2::ggplotGrob(p); list(left = any(grepl("^strip-l", g$layout$name)), top = any(grepl("^strip-t", g$layout$name)),
                                                               y = env$label_plain_text(p$labels$y), shown = !inherits(ggplot2::calc_element("strip.text", ggplot2::theme_get() + p$theme), "element_blank")) }
   r$ax_one <- strip_of(generate_analysis_plot("metric_summary"))
+  S(afig_metric_summary__ylab = "Highest OD reached"); r$ax_own <- env$label_plain_text(generate_analysis_plot("metric_summary")$labels$y)
+  S(afig_metric_summary__ylab = "")
   S(analysis_metrics = c("auc", "lysis_time")); r$ax_two <- strip_of(generate_analysis_plot("metric_summary"))
   S(metric_label_axis = FALSE); r$ax_off <- strip_of(generate_analysis_plot("metric_summary")); S(metric_label_axis = TRUE)
   S(analysis_metrics = "max_od", facet_by_group = TRUE)
@@ -178,6 +180,7 @@ check("it has the main figure's panels and one shared value axis", r$ms_n == 2L 
 check("the metric is the y-axis title of each panel", grepl("Peak OD", r$ms_ylab, fixed = TRUE))
 check("with two metrics it stays one figure (a facet for each metric)", isTRUE(r$ms_two))
 check("one metric: its name is the y-axis title, not a strip above the panel", grepl("Peak OD", r$ax_one$y, fixed = TRUE) && !r$ax_one$shown)
+check("one metric: this figure's own Y-axis title replaces the metric's name", identical(r$ax_own, "Highest OD reached"))
 check("several metrics: each name beside its own value axis (on the left)", isTRUE(r$ax_two$left) && !isTRUE(r$ax_two$top))
 check("'Metric name on its value axis' unticked: above the panel, as before", isTRUE(r$ax_off$top) && !isTRUE(r$ax_off$left))
 check("the switch off: one panel again", isTRUE(r$off))

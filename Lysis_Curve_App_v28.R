@@ -7776,7 +7776,8 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
                                   eb_col = "sample", ptsz = 3, x_guide = ggplot2::waiver(),
                                   y_exp = c(0.08, 0.18), facet = TRUE, x_drop = TRUE, key = FALSE, mark_scale = 1, cap_scale = mark_scale, auc_dots = FALSE, reverse_rows = FALSE,
                                   x_labels = NULL,       # v2.45.0: the names as drawn (a level -> its wrapped name)
-                                  strip_position = "top") {   # v2.45.0: where a facet's metric name goes ("left" = as the y-axis title)
+                                  strip_position = "top",     # v2.45.0: where a facet's metric name goes ("left" = as the y-axis title)
+                                  strip_labeller = NULL) {
   style <- match.arg(style); kg <- if (isTRUE(key)) "legend" else "none"   # v2.29.1: the key on the figure when asked for
   err_col <- if (identical(eb_col, "sample")) "grey15" else eb_col
   pt_col  <- if (identical(style, "bar")) "grey15" else NULL   # circles on a coloured bar are drawn dark
@@ -7824,7 +7825,7 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
     geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)   # v2.33.0: replicate circles at the default point size (were 0.6 x)
   else
     geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)
-  if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)), strip.position = strip_position)   # v2.22: markup in a facet title
+  if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = strip_labeller %||% facet_strip_labeller(levels(long$metric)), strip.position = strip_position)   # v2.22: markup in a facet title
   g + scale_color_manual(values = cols_by_label, limits = function(x) intersect(x, names(cols_by_label)), guide = if (style == "bar") "none" else kg, name = NULL) +     # (bars map fill only, dots colour only:
     scale_fill_manual(values = cols_by_label, limits = function(x) intersect(x, names(cols_by_label)), guide = if (style == "dot") "none" else kg, name = NULL) +        #  a key only for the scale that has data)
     scale_x_discrete(guide = x_guide, drop = x_drop, limits = if (reverse_rows) rev else NULL,
@@ -20766,6 +20767,9 @@ server <- function(input, output, session) {
         # figure in a paper has it, not a strip above the panel
         on_axis   <- isTRUE(input$metric_label_axis %||% TRUE)
         strip_pos <- if (!on_axis) "top" else if (mflip) "bottom" else "left"
+        # beside the axis the name is written as an axis title is (A550 with its subscript, markup as typed)
+        strip_lab <- if (on_axis) function(labels) lapply(labels, function(v) lapply(as.character(v), function(z) {
+          l <- axis_y_label(z); if (is.character(l)) l else as.expression(l) })) else NULL
         brk      <- isTRUE(input$metric_brackets)
         y_exp    <- if (brk) c(0.08, 0.04) else c(0.08, 0.18)      # brackets bring their own headroom
         cols_lab <- setNames(unname(cols), unname(labs_v[names(cols)]))
@@ -20776,7 +20780,7 @@ server <- function(input, output, session) {
         }
         if (mstyle != "dot") {
           g <- metric_summary_styled(mstyle, long, summ, cols_lab, eb_col = eb_col, ptsz = ptsz,
-                                     x_guide = x_guide, y_exp = y_exp, key = axis_key, x_labels = x_names, strip_position = strip_pos)
+                                     x_guide = x_guide, y_exp = y_exp, key = axis_key, x_labels = x_names, strip_position = strip_pos, strip_labeller = strip_lab)
         } else {
         g <- ggplot(long, aes(x = sample, y = value))
         if (eb_col == "sample")
@@ -20790,7 +20794,7 @@ server <- function(input, output, session) {
                         width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path") +
           geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz,
                      stroke = pt2lw(0.5), position = position_jitter(width = 0.12, height = 0, seed = 1)) +
-          facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)), strip.position = strip_pos) +
+          facet_wrap(~ metric, scales = "free_y", labeller = strip_lab %||% facet_strip_labeller(levels(long$metric)), strip.position = strip_pos) +
           scale_color_manual(values = setNames(unname(cols), unname(labs_v[names(cols)])), guide = if (axis_key) "legend" else "none", name = NULL) +
           scale_x_discrete(guide = x_guide, labels = if (any(markup_has(levels(long$sample)))) markup_labels else if (!is.null(x_namer)) x_namer else waiver()) +
           scale_y_continuous(expand = expansion(mult = y_exp)) +   # headroom for marks

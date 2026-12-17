@@ -23,7 +23,8 @@
   names** also offers below, turned 45°, vertical and on the left.
 - **The metric's name is on its value axis**, where a figure in a paper has it, not in a strip above the panel. A metric
   summary of one metric has a real y-axis title (click it on the figure to edit it, or type it under *Y-axis title*);
-  with several metrics each name sits beside its own axis (below it for horizontal bars). Untick *Metric name on its
+  with several metrics each name sits beside its own axis (below it for horizontal bars), written as an axis title is
+  (A550 with its subscript). Untick *Metric name on its
   value axis* for the old strip.
 - **The area axis of the AUC figure starts at 0** (an area has a true zero; a cut axis overstates differences). Untick
   *Start the area axis at 0* for the old look.
@@ -45,7 +46,7 @@
   The sample-name layout and the metric names on the axis apply to every file: names that were staggered on two rows
   are now wrapped or turned 45°.
 
-Tests: `tests/test_v245_copy_and_auc.R` (45 checks).
+Tests: `tests/test_v245_copy_and_auc.R` (46 checks).
 
 ## v2.44.3 — 2026-12-14
 
