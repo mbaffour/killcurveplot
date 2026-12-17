@@ -515,6 +515,8 @@ Open **Plot Dimensions & Export**:
   selected. Type a name and press Enter (or Save); Esc or Cancel stops the download. The extension (`.svg`, `.zip`
   ...) is added for you, and characters a file name cannot hold are replaced. The name is used for that one download.
 * **Copy figure** (or right-click the figure > **Copy Image**): paste straight into PowerPoint, Word or Slack.
+* **Copy data** (in the same Quick save bar): the numbers the figure draws, tab-separated, ready to paste into Excel or
+  Prism. On the **Data** tab, **Copy data** copies the whole table; above any statistics table, **Copy table** copies it.
 * **Download figure bundle (.zip)**: everything a submission needs: the figure (SVG + PDF), the composed figure,
   the legend key, `settings.json`, the tidy source data, summary statistics, curve metrics, the legend text, the methods
   text and a README.
@@ -595,6 +597,13 @@ sample), the specific growth rate, normalised OD, the separation from a referenc
 and phases, the MOI dose-response, heatmaps, the metric explorer, OD at chosen times, time to an OD threshold, the
 fraction lysed, per-time comparisons, AUC and the rate of OD change. **Download this figure alone** under the figure
 saves the one shown (e.g. *AUC per sample*) on its own.
+
+**AUC per sample in your panels.** If the lysis curve is split into panels, the AUC figure is drawn as the same panels
+(tick or untick *Draw the main figure's panels*): each panel shows its own samples, all panels share one area axis that
+starts at 0, and the sample names are kept horizontal (a long name goes onto two lines, or the names move to the left).
+In Quick save pick **Whole figure** or one panel, or **Every panel (ZIP)**. A metric summary of a single metric (for
+example the peak OD or the time to lysis) follows the panels in the same way. To change the axis title, the range or
+the tick step, open **This figure's own settings**, or click the title on the figure.
 
 They share the main figure's fonts, colours and size, so panels from here line up with the main figure. Each has
 **Copy figure**, **Download figure**, **Download legend key** and **Download statistics (CSV)**. For the metric summary:
