@@ -20,6 +20,10 @@
   widths: horizontal under the figure when they fit, a long name on two lines. On the AUC figure, names that still do
   not fit go on the left (Automatic), where they stay horizontal; **Sample names** also offers below, turned 45°,
   vertical and on the left. On the metric summary and the time-to-threshold figure, names that do not fit turn 45°.
+- **The metric's name is on its value axis**, where a figure in a paper has it, not in a strip above the panel. A metric
+  summary of one metric has a real y-axis title (click it on the figure to edit it, or type it under *Y-axis title*);
+  with several metrics each name sits beside its own axis (below it for horizontal bars). Untick *Metric name on its
+  value axis* for the old strip.
 - **The area axis of the AUC figure starts at 0** (an area has a true zero; a cut axis overstates differences). Untick
   *Start the area axis at 0* for the old look.
 - A shortcut in the AUC box opens **This figure's own settings**, where the axis title, range, tick step, text sizes,
@@ -36,9 +40,11 @@
 - Stars are still the comparison with the control; when the control is drawn in another panel the figure note says so.
 - As a panel of a composed figure, and in the reports, these figures stay one panel. A metric summary of several
   metrics keeps one facet per metric.
-- Settings and projects saved before v2.45 keep the AUC figure as it was (axis not forced to 0, one panel).
+- Settings and projects saved before v2.45 keep the AUC figure's axis and single panel (axis not forced to 0, one panel).
+  The sample-name layout and the metric names on the axis apply to every file: names that were staggered on two rows
+  are now wrapped, turned or (AUC figure, Automatic) put on the left.
 
-Tests: `tests/test_v245_copy_and_auc.R` (41 checks).
+Tests: `tests/test_v245_copy_and_auc.R` (44 checks).
 
 ## v2.44.3 — 2026-12-14
 

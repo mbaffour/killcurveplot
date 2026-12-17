@@ -4118,7 +4118,7 @@ LEGACY_BASE <- list(
   s22_metrics = c("lysis_time", "od_drop", "mu_max", "auc"), s22_qq_metric = "lysis_time",
   posthoc_method = "holm_welch",
   tc_adjust = "sidak", tc_repeated = TRUE,
-  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "dot", auc_lock_size = TRUE, auc_orientation = "auto", auc_zero = TRUE, analysis_panels = TRUE,
+  auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "dot", auc_lock_size = TRUE, auc_orientation = "auto", auc_zero = TRUE, analysis_panels = TRUE, metric_label_axis = TRUE,
  
   outlier_method = "grubbs", onesample_text = "",
   explorer_stats = "none", explorer_line = FALSE, explorer_band = "confidence",
@@ -7775,7 +7775,8 @@ axis_name_layout <- function(labels, slot_mm, font_pt = 7, family = "", mode = "
 metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long, summ, cols_by_label,
                                   eb_col = "sample", ptsz = 3, x_guide = ggplot2::waiver(),
                                   y_exp = c(0.08, 0.18), facet = TRUE, x_drop = TRUE, key = FALSE, mark_scale = 1, cap_scale = mark_scale, auc_dots = FALSE, reverse_rows = FALSE,
-                                  x_labels = NULL) {   # v2.45.0: the names as drawn (a level -> its wrapped name)
+                                  x_labels = NULL,       # v2.45.0: the names as drawn (a level -> its wrapped name)
+                                  strip_position = "top") {   # v2.45.0: where a facet's metric name goes ("left" = as the y-axis title)
   style <- match.arg(style); kg <- if (isTRUE(key)) "legend" else "none"   # v2.29.1: the key on the figure when asked for
   err_col <- if (identical(eb_col, "sample")) "grey15" else eb_col
   pt_col  <- if (identical(style, "bar")) "grey15" else NULL   # circles on a coloured bar are drawn dark
@@ -7823,7 +7824,7 @@ metric_summary_styled <- function(style = c("bar", "box", "violin", "dot"), long
     geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)   # v2.33.0: replicate circles at the default point size (were 0.6 x)
   else
     geom_point(color = pt_col, shape = 21, fill = "white", size = ptsz, stroke = pt2lw(0.5), position = jit)
-  if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)))   # v2.22: markup in a facet title
+  if (facet) g <- g + facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)), strip.position = strip_position)   # v2.22: markup in a facet title
   g + scale_color_manual(values = cols_by_label, limits = function(x) intersect(x, names(cols_by_label)), guide = if (style == "bar") "none" else kg, name = NULL) +     # (bars map fill only, dots colour only:
     scale_fill_manual(values = cols_by_label, limits = function(x) intersect(x, names(cols_by_label)), guide = if (style == "dot") "none" else kg, name = NULL) +        #  a key only for the scale that has data)
     scale_x_discrete(guide = x_guide, drop = x_drop, limits = if (reverse_rows) rev else NULL,
@@ -13691,6 +13692,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                   selectInput("metric_sort", "Sample order:", choices = METRIC_SORT_CHOICES, selected = APP_DEFAULTS$metric_sort),
                   checkboxInput("metric_horizontal", "Horizontal bars", APP_DEFAULTS$metric_horizontal),
                   checkboxInput("metric_single_large", "One metric: draw it large", APP_DEFAULTS$metric_single_large),
+                  checkboxInput("metric_label_axis", "Metric name on its value axis (not above the panel)", APP_DEFAULTS$metric_label_axis),
                   textAreaInput("metric_custom_colors", "Custom bar colours (optional):", APP_DEFAULTS$metric_custom_colors, rows = 2,
                                 placeholder = "Uninfected = #000000; Phage = #D55E00"),
                   radioButtons("metric_error_source", "Whiskers:",
@@ -13751,7 +13753,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 # v2.45.0: the AUC figure and a metric summary of one metric follow the main figure's panels
                 conditionalPanel("input.analysis_type == 'auc' || input.analysis_type == 'metric_summary'",
                   checkboxInput("analysis_panels", "Draw the main figure's panels (one panel of this figure for each)", APP_DEFAULTS$analysis_panels),
-                  helpText("Applies when the lysis curve is split into panels (Panels section); the metric summary needs one metric. Quick save above the figure then offers the whole figure, one panel, or every panel.")),
+                  helpText("Applies when the lysis curve is split into panels (Panels section); the metric summary needs one metric. Quick save above the figure then offers the whole figure, one panel, or every panel. Each panel's title is the panel's name (this figure's own Title is not drawn then); its Panel label is the label of the set.")),
                 conditionalPanel("input.analysis_type == 'normalized'",
                   radioButtons("analysis_norm_mode", "Relative to:",
                                c("Reference sample" = "reference", "Own t = 0 value" = "t0"),
@@ -18336,9 +18338,10 @@ server <- function(input, output, session) {
   panel_composite <- function(plots = main_group_plots(min_panels = 2L), kind = "main") {   # v2.39.0: or the panels of one GIF frame
     n <- length(plots); if (n < 2L) return(NULL)
     whole_in <- function() if (identical(kind, "main")) export_size_in() else analysis_fit_size_in(kind)
+    set_label <- if (identical(kind, "main")) input$panel_label else input$analysis_panel_label   # an analysis figure carries its own panel label
     let <- sel1("facet_letters", "none"); tags_on <- let %in% FACET_LETTER_STYLES; tag_case <- if (identical(let, "upper")) "A" else "a"
-    tag_labels <- if (tags_on) panel_letter(seq_len(n), let, input$panel_label) else NULL
-    whole <- trimws(input$panel_label %||% ""); if (identical(let, "prefixed") || is.na(whole)) whole <- ""   # one letter for the whole set (Panel label)
+    tag_labels <- if (tags_on) panel_letter(seq_len(n), let, set_label) else NULL
+    whole <- trimws(set_label %||% ""); if (identical(let, "prefixed") || is.na(whole)) whole <- ""   # one letter for the whole set (Panel label)
     fnc <- suppressWarnings(as.numeric(input$facet_ncol)); nc <- if (length(fnc) == 1L && is.finite(fnc) && fnc >= 1) min(as.integer(fnc), n) else ggplot2::wrap_dims(n)[2]
     nr <- ceiling(n / nc)
     tsz <- nin("compose_tag_size", 8); fnt <- sel1("font_family", "Arial")
@@ -20759,6 +20762,10 @@ server <- function(input, output, session) {
         # v2.21: the summary style (dot = the v2.11 look, the default) and optional significance brackets
         mstyle   <- sel1("metric_style", "dot")
         if (!mstyle %in% c("bar", "box", "violin")) mstyle <- "dot"
+        # v2.45.0: each metric's name is the title of its value axis (on the left; at the bottom of horizontal bars), as a
+        # figure in a paper has it, not a strip above the panel
+        on_axis   <- isTRUE(input$metric_label_axis %||% TRUE)
+        strip_pos <- if (!on_axis) "top" else if (mflip) "bottom" else "left"
         brk      <- isTRUE(input$metric_brackets)
         y_exp    <- if (brk) c(0.08, 0.04) else c(0.08, 0.18)      # brackets bring their own headroom
         cols_lab <- setNames(unname(cols), unname(labs_v[names(cols)]))
@@ -20769,7 +20776,7 @@ server <- function(input, output, session) {
         }
         if (mstyle != "dot") {
           g <- metric_summary_styled(mstyle, long, summ, cols_lab, eb_col = eb_col, ptsz = ptsz,
-                                     x_guide = x_guide, y_exp = y_exp, key = axis_key, x_labels = x_names)
+                                     x_guide = x_guide, y_exp = y_exp, key = axis_key, x_labels = x_names, strip_position = strip_pos)
         } else {
         g <- ggplot(long, aes(x = sample, y = value))
         if (eb_col == "sample")
@@ -20783,7 +20790,7 @@ server <- function(input, output, session) {
                         width = 0.5, linewidth = pt2lw(0.75), inherit.aes = FALSE, key_glyph = "path") +
           geom_point(aes(color = sample), shape = 21, fill = "white", size = ptsz,
                      stroke = pt2lw(0.5), position = position_jitter(width = 0.12, height = 0, seed = 1)) +
-          facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric))) +
+          facet_wrap(~ metric, scales = "free_y", labeller = facet_strip_labeller(levels(long$metric)), strip.position = strip_pos) +
           scale_color_manual(values = setNames(unname(cols), unname(labs_v[names(cols)])), guide = if (axis_key) "legend" else "none", name = NULL) +
           scale_x_discrete(guide = x_guide, labels = if (any(markup_has(levels(long$sample)))) markup_labels else if (!is.null(x_namer)) x_namer else waiver()) +
           scale_y_continuous(expand = expansion(mult = y_exp)) +   # headroom for marks
@@ -21781,10 +21788,15 @@ server <- function(input, output, session) {
       p <- p + theme(strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
       if (!axis_key) p <- p + theme(legend.position = "none")   # v2.29.1: the key stays where the legend setting puts it when its switch is on
-      # v2.45.0: in the main figure's panels the one metric is the y-axis title (as the AUC figure has it), not a strip
-      # above every panel; the panel's name is the title
-      if (!is.null(samples) && nlevels(long$metric) == 1L)
+      # v2.45.0: the metric's name on its value axis. One metric: a real axis title (it can be clicked and edited, and
+      # "Y-axis title" replaces it). Several: each facet's name beside its own axis.
+      if (on_axis && nlevels(long$metric) == 1L)
         p <- p + theme(strip.text = element_blank()) + labs(y = axis_y_label(levels(long$metric)[1]))
+      else if (on_axis)
+        p <- p + theme(strip.placement = "outside",   # the margins keep the name clear of the tick numbers, as an axis title is
+                       strip.text.y.left = element_text(size = nin("axis_label_font_size"), face = "plain", angle = 90, margin = margin(0, 2.5, 0, 0.5, unit = "mm")),
+                       strip.text.x.bottom = element_text(size = nin("axis_label_font_size"), face = "plain", margin = margin(2, 0, 0.5, 0, unit = "mm")),
+                       strip.switch.pad.wrap = grid::unit(1, "mm"))
     }
     if (type == "heatmap")        p <- p + theme(legend.position = "right")
     if (type == "phenotype_heatmap")   # v2.19: a tile figure: the colour key sits outside, no grid
@@ -22061,11 +22073,6 @@ server <- function(input, output, session) {
     if (square_boxes()) pd <- rep(min(pd), 2)
     pd[1]
   }
-  plus_keep <- function(p, layer) {      # p + layer, with the figure's own attributes (notes, type, panel) kept
-    at <- attributes(p); q <- p + layer
-    for (nm in setdiff(names(at), names(attributes(q)))) attr(q, nm) <- at[[nm]]
-    q
-  }
   make_split <- function(type) {
     m <- auc_split_membership(type); if (is.null(m)) return(NULL)
     gm <- m$gm; samps <- m$samps; lv <- gm$levels
@@ -22107,7 +22114,7 @@ server <- function(input, output, session) {
   auc_split_key <- function(type = "auc") {
     si <- auc_split_info(type); if (is.null(si)) return(NULL)
     let <- sel1("facet_letters", "none")
-    L <- if (let %in% FACET_LETTER_STYLES) panel_letter(seq_along(si$levels), let, input$panel_label) else rep("", length(si$levels))
+    L <- if (let %in% FACET_LETTER_STYLES) panel_letter(seq_along(si$levels), let, input$analysis_panel_label) else rep("", length(si$levels))
     stack_legend_keys(lapply(si$plots, function(z) tryCatch(legend_key_for(legend_as_on_figure(z, type)), error = function(e) NULL)),
                       trimws(paste(L, markup_to_plain(si$levels))), font = sel1("font_family", "sans"), size = nin("legend_font_size", 7))
   }
@@ -25035,7 +25042,10 @@ server <- function(input, output, session) {
              sem_value = "SEM", ci95_value = "95% CI half-width", value = "Value", metric = "Metric", err_lo = "Low", err_hi = "High")
     hit <- names(d) %in% names(ren) & !duplicated(ren[names(d)])
     names(d)[hit] <- ren[names(d)[hit]]
-    d
+    # columns that only place or colour the marks (not numbers of the figure), and a second copy of the sample
+    drop <- c("fillv", "xpos", "dark", "label", "metric_key", "sample_key", "col", "curve", "ymin", "ymax",
+              if ("Sample" %in% names(d)) c("variable", "sample"), if ("pct_change" %in% names(d)) c("y", "lo", "hi"))
+    d[, !(names(d) %in% drop), drop = FALSE]
   }
   figure_data_table <- function(kind, target = "whole") {
     refuse_if_empty()

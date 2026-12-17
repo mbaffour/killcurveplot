@@ -8,6 +8,7 @@
 #   - sample names laid out from their measured widths (wrapped onto two lines, never staggered); the AUC axis from 0
 #   - with the main figure split into panels the AUC figure (and a metric summary of one metric) has the same panels,
 #     one shared value axis, the whole figure or one panel, a key and a legend text for each
+#   - the metric summary puts each metric's name on its value axis (a real y-axis title for one metric)
 #   - a file saved before v2.45 keeps the AUC figure as it was
 # Run from the repository root:  Rscript tests/test_v245_copy_and_auc.R
 # ============================================================================
@@ -104,6 +105,15 @@ suppressWarnings(testServer(app, {
   S(analysis_metrics = c("max_od", "lysis_time")); r$ms_two <- is.null(auc_split_info("metric_summary"))
   S(analysis_metrics = "max_od")
 
+  # --- the metric's name on its value axis (not above the panel) ---
+  S(facet_by_group = FALSE)
+  strip_of <- function(p) { g <- ggplot2::ggplotGrob(p); list(left = any(grepl("^strip-l", g$layout$name)), top = any(grepl("^strip-t", g$layout$name)),
+                                                              y = env$label_plain_text(p$labels$y), shown = !inherits(ggplot2::calc_element("strip.text", ggplot2::theme_get() + p$theme), "element_blank")) }
+  r$ax_one <- strip_of(generate_analysis_plot("metric_summary"))
+  S(analysis_metrics = c("auc", "lysis_time")); r$ax_two <- strip_of(generate_analysis_plot("metric_summary"))
+  S(metric_label_axis = FALSE); r$ax_off <- strip_of(generate_analysis_plot("metric_summary")); S(metric_label_axis = TRUE)
+  S(analysis_metrics = "max_od", facet_by_group = TRUE)
+
   # --- the switch off, and a composed figure: one panel ---
   S(analysis_type = "auc", analysis_panels = FALSE)
   r$off <- is.null(auc_split_info("auc")) && !isTRUE(attr(generate_analysis_plot("auc"), "kc_auc_split"))
@@ -165,6 +175,9 @@ cat("\n--- a metric summary of one metric ---\n")
 check("it has the main figure's panels and one shared value axis", r$ms_n == 2L && isTRUE(all.equal(r$ms_ranges[[1]], r$ms_ranges[[2]])) && identical(r$ms_obj_n, 2L))
 check("the metric is the y-axis title of each panel", grepl("Peak OD", r$ms_ylab, fixed = TRUE))
 check("with two metrics it stays one figure (a facet for each metric)", isTRUE(r$ms_two))
+check("one metric: its name is the y-axis title, not a strip above the panel", grepl("Peak OD", r$ax_one$y, fixed = TRUE) && !r$ax_one$shown)
+check("several metrics: each name beside its own value axis (on the left)", isTRUE(r$ax_two$left) && !isTRUE(r$ax_two$top))
+check("'Metric name on its value axis' unticked: above the panel, as before", isTRUE(r$ax_off$top) && !isTRUE(r$ax_off$left))
 check("the switch off: one panel again", isTRUE(r$off))
 
 cat(sprintf("\n============ SUMMARY: %d passed / %d failed / 0 skipped ============\n", pass, fail))
