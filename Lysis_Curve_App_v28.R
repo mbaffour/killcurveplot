@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.45.0"
+APP_VERSION <- "2.46.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -4119,6 +4119,7 @@ LEGACY_BASE <- list(
   posthoc_method = "holm_welch",
   tc_adjust = "sidak", tc_repeated = TRUE,
   auc_baseline = "none", auc_baseline_value = 0, auc_from = "", auc_to = "", auc_relative = TRUE, auc_style = "dot", auc_lock_size = TRUE, auc_orientation = "auto", auc_zero = TRUE, analysis_panels = TRUE, metric_label_axis = TRUE,
+  slope_scale = "axis", slope_from = "", slope_to = "", slope_point_method = "central",   # v2.46.0: Statistics > Slopes
  
   outlier_method = "grubbs", onesample_text = "",
   explorer_stats = "none", explorer_line = FALSE, explorer_band = "confidence",
@@ -6631,6 +6632,151 @@ auc_compare <- function(auc_rows, reference, method = "holm_welch", level = 0.95
     return(posthoc_table(numeric(0), character(0), method = "holm_welch"))
   posthoc_table(auc_rows$auc, auc_rows$sample, method = match.arg(method, c("tukey", "holm_welch", "games_howell", "dunn", "dunnett", "bonferroni", "sidak")),
                 reference = reference, level = level)
+}
+
+# ── 7b. Slopes (v2.46.0) ──────────────────────────────────────────────────────
+# Two slopes of each replicate curve, on the values as plotted (after blanking, transforms and exclusions), on the scale
+# chosen under Statistics > Slopes:
+#   "linear" the value itself (OD per time unit)     "ln" ln(value): the specific rate (per time unit)
+#   "log10"  log10(value) (log10 units per time unit) "axis" is resolved by the server to "log10" on a log y-axis, else "linear"
+# On a log scale a reading <= 0 has no logarithm: it is left out of the whole-curve fit and gives no slope at a time point.
+SLOPE_SCALE_CHOICES <- c("As the y-axis (log10 on a log axis, else linear)" = "axis", "Linear (the value as plotted)" = "linear",
+                         "Natural log, ln (specific rate)" = "ln", "log10" = "log10")
+SLOPE_POINT_CHOICES <- c("Centred difference (the readings either side)" = "central", "From the reading before" = "backward",
+                         "Rolling regression (the smoothing window)" = "rolling")
+slope_transform <- function(y, scale = c("linear", "ln", "log10")) {
+  scale <- match.arg(scale); y <- .s22_num(y)
+  if (identical(scale, "linear")) return(y)
+  out <- rep(NA_real_, length(y)); pos <- is.finite(y) & y > 0
+  out[pos] <- if (identical(scale, "ln")) log(y[pos]) else log10(y[pos])
+  out
+}
+# The unit of a slope as words: "OD per min", "ln(OD) per min", "log10(OD) per min".
+slope_unit_text <- function(scale, ylab = "OD", tunit = "time unit") {
+  ylab <- if (is.null(ylab) || !nzchar(ylab)) "OD" else ylab
+  paste0(switch(scale, ln = paste0("ln(", ylab, ")"), log10 = paste0("log10(", ylab, ")"), ylab), " per ", tunit)
+}
+.slope_summary <- function(v, level) {
+  v <- v[is.finite(v)]; n <- length(v); na <- NA_real_
+  sd_ <- if (n >= 2) stats::sd(v) else na; sem <- sd_ / sqrt(n); tq <- if (n >= 2) stats::qt(1 - (1 - level) / 2, n - 1) else na
+  list(n = n, mean = if (n) mean(v) else na, sd = sd_, sem = sem,
+       ci_lo = if (n >= 2) mean(v) - tq * sem else na, ci_hi = if (n >= 2) mean(v) + tq * sem else na)
+}
+
+# Whole-curve slope: an ordinary least-squares line of the (transformed) value on time through every reading of each
+# replicate inside [t_from, t_to] (blank = the curve's first / last reading; readings, not interpolated edges). Returns
+# list(replicates = sample, replicate, well, slope, se, intercept, r_squared, n_points, t_start, t_end, note;
+#      summary   = per sample n (replicates with a slope), mean, sd, sem, ci_lo, ci_hi, mean_r_squared).
+# se is the standard error of the slope (n_points >= 3); r_squared is NA for a flat curve. Over a whole growth-and-lysis
+# curve a straight line is a crude summary: R² says how well it fits, and a time window picks out one phase.
+slope_table <- function(long, scale = c("linear", "ln", "log10"), t_from = NULL, t_to = NULL, level = 0.95,
+                        response = "od", time = "time", sample = "sample", id = "well") {
+  scale <- match.arg(scale); level <- .s22_level(level); na <- NA_real_
+  er <- data.frame(sample = character(0), replicate = character(0), well = character(0), slope = numeric(0), se = numeric(0),
+                   intercept = numeric(0), r_squared = numeric(0), n_points = integer(0), t_start = numeric(0), t_end = numeric(0),
+                   note = character(0), stringsAsFactors = FALSE)
+  es <- data.frame(sample = character(0), n = integer(0), mean = numeric(0), sd = numeric(0), sem = numeric(0), ci_lo = numeric(0),
+                   ci_hi = numeric(0), mean_r_squared = numeric(0), stringsAsFactors = FALSE)
+  d <- .s22_as_long(long, response, time, sample, id)
+  if (is.null(d)) return(list(replicates = er, summary = es))
+  d <- d[is.finite(d$od), , drop = FALSE]
+  if (nrow(d) == 0) return(list(replicates = er, summary = es))
+  lo <- if (is.null(t_from) || !length(t_from) || !nzchar(trimws(as.character(t_from[1])))) -Inf else .s22_num(t_from)[1]
+  hi <- if (is.null(t_to)   || !length(t_to)   || !nzchar(trimws(as.character(t_to[1]))))     Inf else .s22_num(t_to)[1]
+  rows <- list()
+  for (w in unique(d$well)) {
+    g <- d[d$well == w, , drop = FALSE]; g <- g[order(g$time), , drop = FALSE]
+    note <- character(0); fit <- list(slope = na, se = na, intercept = na, r2 = na)
+    bad_window <- is.na(lo) || is.na(hi) || hi <= lo
+    g <- if (bad_window) g[0, , drop = FALSE] else g[g$time >= lo & g$time <= hi, , drop = FALSE]
+    y <- slope_transform(g$od, scale); ok <- is.finite(y)
+    if (any(!ok)) note <- c(note, sprintf("%d reading(s) <= 0 left out (no logarithm)", sum(!ok)))
+    tt <- g$time[ok]; yy <- y[ok]; np <- length(tt)
+    if (bad_window) note <- "empty or invalid time window"
+    else {
+      if (np < 2) note <- c(note, "fewer than 2 readings in the window")
+      else if (diff(range(tt)) == 0) note <- c(note, "all readings at one time")
+      else {
+        tk <- tt - mean(tt); yk <- yy - mean(yy); sxx <- sum(tk^2)
+        b <- sum(tk * yk) / sxx; a <- mean(yy) - b * mean(tt); res <- yy - a - b * tt; syy <- sum(yk^2)
+        fit$slope <- b; fit$intercept <- a
+        fit$se <- if (np >= 3) sqrt(sum(res^2) / (np - 2) / sxx) else na
+        fit$r2 <- if (syy > 0) 1 - sum(res^2) / syy else na
+        if (np == 2) note <- c(note, "2 readings: no standard error")
+      }
+    }
+    rows[[length(rows) + 1L]] <- data.frame(sample = d$sample[d$well == w][1], replicate = d$replicate[d$well == w][1], well = w,
+                                            slope = fit$slope, se = fit$se, intercept = fit$intercept, r_squared = fit$r2, n_points = as.integer(np),
+                                            t_start = if (np) min(tt) else na, t_end = if (np) max(tt) else na,
+                                            note = paste(note, collapse = "; "), stringsAsFactors = FALSE)
+  }
+  rep_df <- do.call(rbind, c(rows, list(make.row.names = FALSE)))
+  smp <- do.call(rbind, lapply(unique(rep_df$sample), function(s) {
+    r <- rep_df[rep_df$sample == s, , drop = FALSE]; z <- .slope_summary(r$slope, level)
+    data.frame(sample = s, n = z$n, mean = z$mean, sd = z$sd, sem = z$sem, ci_lo = z$ci_lo, ci_hi = z$ci_hi,
+               mean_r_squared = if (any(is.finite(r$r_squared))) mean(r$r_squared[is.finite(r$r_squared)]) else na, stringsAsFactors = FALSE)
+  }))
+  list(replicates = rep_df, summary = smp)
+}
+
+# Slope at each time point of each replicate, on the same scale and inside the same window, then mean / SD / SEM / CI
+# across the replicates of a sample at each time (replicates matched by exact time). method:
+#   "central"  (y[i+1] - y[i-1]) / (t[i+1] - t[i-1]) at an inner reading; the first and last readings take the one-sided
+#              difference with their only neighbour (as numpy.gradient's edges). On an even grid this is the derivative.
+#   "backward" (y[i] - y[i-1]) / (t[i] - t[i-1]): the slope of the segment ending at t[i] (none at the first reading); the
+#              same consecutive-point slopes as the steepest-decline metric.
+#   "rolling"  the least-squares slope over `window` consecutive readings centred on t[i] (rolling_slope(), the mu_max
+#              smoothing window): on the linear scale exactly the values of the "Rate of OD change (dOD/dt)" figure, on the ln
+#              scale the specific growth rate figure (whose windows touching a reading <= 0 are also left without a slope).
+# `from` / `to` are the first and last readings each slope uses. Returns list(replicates = sample, replicate, well, time,
+# from, to, slope; summary = sample, time, n, mean, sd, sem, ci_lo, ci_hi).
+slope_points_table <- function(long, scale = c("linear", "ln", "log10"), method = c("central", "backward", "rolling"), window = 5,
+                               t_from = NULL, t_to = NULL, level = 0.95, response = "od", time = "time", sample = "sample", id = "well") {
+  scale <- match.arg(scale); method <- match.arg(method); level <- .s22_level(level); na <- NA_real_
+  er <- data.frame(sample = character(0), replicate = character(0), well = character(0), time = numeric(0), from = numeric(0),
+                   to = numeric(0), slope = numeric(0), stringsAsFactors = FALSE)
+  es <- data.frame(sample = character(0), time = numeric(0), n = integer(0), mean = numeric(0), sd = numeric(0), sem = numeric(0),
+                   ci_lo = numeric(0), ci_hi = numeric(0), stringsAsFactors = FALSE)
+  d <- .s22_as_long(long, response, time, sample, id)
+  if (is.null(d)) return(list(replicates = er, summary = es))
+  d <- d[is.finite(d$od), , drop = FALSE]
+  lo <- if (is.null(t_from) || !length(t_from) || !nzchar(trimws(as.character(t_from[1])))) -Inf else .s22_num(t_from)[1]
+  hi <- if (is.null(t_to)   || !length(t_to)   || !nzchar(trimws(as.character(t_to[1]))))     Inf else .s22_num(t_to)[1]
+  if (is.na(lo) || is.na(hi) || hi <= lo) return(list(replicates = er, summary = es))
+  d <- d[d$time >= lo & d$time <= hi, , drop = FALSE]
+  if (nrow(d) == 0) return(list(replicates = er, summary = es))
+  win <- suppressWarnings(as.integer(window)[1]); if (!is.finite(win) || win < 2) win <- 5L
+  rows <- list()
+  for (w in unique(d$well)) {
+    g <- d[d$well == w, , drop = FALSE]; g <- g[order(g$time), , drop = FALSE]
+    g <- g[!duplicated(g$time), , drop = FALSE]                  # one reading per time (a repeated time has no slope between)
+    n <- nrow(g); if (n < 2) next
+    t <- g$time; y <- slope_transform(g$od, scale); i <- seq_len(n)
+    if (identical(method, "rolling")) {
+      if (n < win) next
+      s <- rolling_slope(t, y, win); off <- floor((win - 1) / 2)
+      fr <- rep(na, n); to <- rep(na, n); st <- seq_len(n - win + 1); fr[st + off] <- t[st]; to[st + off] <- t[st + win - 1]
+      if (scale != "linear") for (k in st) if (any(!is.finite(y[k:(k + win - 1)]))) s[k + off] <- na   # as the growth-rate figure
+    } else {
+      a <- if (identical(method, "central")) pmax(i - 1L, 1L) else i - 1L
+      b <- if (identical(method, "central")) pmin(i + 1L, n)  else i
+      keep <- a >= 1L; a <- a[keep]; b <- b[keep]; i <- i[keep]
+      s <- (y[b] - y[a]) / (t[b] - t[a]); fr <- t[a]; to <- t[b]; t <- t[i]
+    }
+    rows[[length(rows) + 1L]] <- data.frame(sample = g$sample[1], replicate = g$replicate[1], well = w, time = t, from = fr, to = to,
+                                            slope = ifelse(is.finite(s), s, na), stringsAsFactors = FALSE)
+  }
+  if (!length(rows)) return(list(replicates = er, summary = es))
+  rep_df <- do.call(rbind, c(rows, list(make.row.names = FALSE)))
+  rep_df <- rep_df[is.finite(rep_df$from), , drop = FALSE]
+  ok <- rep_df[is.finite(rep_df$slope), , drop = FALSE]
+  smp <- if (!nrow(ok)) es else do.call(rbind, lapply(exact_groups(ok, c("sample", "time")), function(ix) {
+    g <- ok[ix, , drop = FALSE]; z <- .slope_summary(g$slope, level)
+    data.frame(sample = g$sample[1], time = g$time[1], n = z$n, mean = z$mean, sd = z$sd, sem = z$sem, ci_lo = z$ci_lo, ci_hi = z$ci_hi,
+               stringsAsFactors = FALSE)
+  }))
+  smp <- smp[order(match(smp$sample, unique(rep_df$sample)), smp$time), , drop = FALSE]; rownames(smp) <- NULL
+  list(replicates = rep_df, summary = smp)
 }
 
 # ── 8. One-sample tests ───────────────────────────────────────────────────────
@@ -14311,6 +14457,36 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               downloadButton("downloadAUCCSV", "AUC per sample (CSV)"),
               downloadButton("downloadAUCRepCSV", "AUC per replicate (CSV)"),
               downloadButton("downloadAUCCompareCSV", "AUC comparison (CSV)"))),
+          # v2.46.0: the slope of each curve, and at each time point
+          tags$details(id = "guide_slopes", class = "stats-section",
+                       ontoggle = "if (this.open && window.Shiny) Shiny.setInputValue('slope_section_open', true, {priority: 'event'});",
+            tags$summary(tags$b("Slopes")),
+            div(class = "panel-section",
+              p(style = "font-size:.78em;color:#777;",
+                "How fast each curve rises or falls. The whole-curve slope is a least-squares straight line through every reading of each ",
+                "replicate inside the time window, with its standard error and R\u00b2; the slope at each time point is taken between ",
+                "neighbouring readings. Both are computed on every replicate curve, then summarised per sample as mean, SD, SEM and 95 % CI. ",
+                "On the ln scale a slope is the specific rate (ln 2 / slope is the doubling time); on a log scale a reading of 0 or below has ",
+                "no logarithm and is left out. Over a whole growth-and-lysis curve one straight line is a rough summary: set a window to ",
+                "measure one phase, and read R\u00b2. The figures 'Rate of OD change (dOD/dt)' and 'Specific growth rate' under Analysis ",
+                "figures draw the rolling-regression slopes over time."),
+              fluidRow(
+                column(4, selectInput("slope_scale", "Scale:", choices = SLOPE_SCALE_CHOICES, selected = APP_DEFAULTS$slope_scale)),
+                column(2, textInput("slope_from", "From time:", APP_DEFAULTS$slope_from, placeholder = "start")),
+                column(2, textInput("slope_to", "To time:", APP_DEFAULTS$slope_to, placeholder = "end")),
+                column(4, selectInput("slope_point_method", "Slope at each time point:", choices = SLOPE_POINT_CHOICES,
+                                      selected = APP_DEFAULTS$slope_point_method))),
+              uiOutput("s22_slope_note"),
+              h5("Whole-curve slope per sample"),
+              div(style = "overflow-x:auto;", tableOutput("s22_slope_table")),
+              h5("Whole-curve slope per replicate"),
+              div(style = "overflow-x:auto;", tableOutput("s22_slope_rep_table")),
+              h5("Slope at each time point (mean across replicates)"),
+              div(style = "overflow-x:auto;max-height:360px;overflow-y:auto;", tableOutput("s22_slope_points_table")),
+              downloadButton("downloadSlopeCSV", "Slopes per sample (CSV)"),
+              downloadButton("downloadSlopeRepCSV", "Slopes per replicate (CSV)"),
+              downloadButton("downloadSlopePointsCSV", "Slope at each time point (CSV)"),
+              downloadButton("downloadSlopePointsRepCSV", "Slope at each time point, per replicate (CSV)"))),
           tags$details(class = "stats-section",
             tags$summary(tags$b("Outliers")),
             div(class = "panel-section",
@@ -16048,7 +16224,7 @@ server <- function(input, output, session) {
       all_inputs <- reactiveValuesToList(input)
       
       # Inputs that belong to the data/session — never saved
-      data_inputs     <- c("file", "loadSettings", "selected_samples",
+      data_inputs     <- c("file", "loadSettings", "selected_samples", "slope_section_open",   # v2.46.0: opening the Slopes section is not a setting
                            "time_filter_range", "exclude_timepoints",
                            # v2.24.1: buttons and file pickers are not settings (they were written into the file, and the colour-map picker's
                            # upload record came back as a "wrong type" warning)
@@ -16416,7 +16592,7 @@ server <- function(input, output, session) {
 
     # ── Apply global visual settings ──────────────────────────────────────────
     # Skip anything data-specific or per-sample — only visual controls
-    data_inputs     <- c("file","loadSettings","selected_samples",
+    data_inputs     <- c("file","loadSettings","selected_samples", "slope_section_open",
                          "time_filter_range","exclude_timepoints",
                          "clearSettings", "clearSettings_confirm", "load_demo", "colour_map_file", "clear_colour_map", "reload_paper_style", "kc_label_drop", "kc_panel_legend_drop", "kc_afig_legend_drop", "kc_panel_sample_edit", "kc_psmp_reset", "reset_label_positions", "legend_key_on_figure", "facet_every",   # v2.24.1 (files saved before it carry them)
                          "apply_journal_preset", "apply_journal_preset_bar", "apply_legacy_look",
@@ -23508,6 +23684,63 @@ server <- function(input, output, session) {
   s22_dl("downloadAUCRepCSV", "auc_per_replicate", function() s22_csv_df(s22_order(s22_auc_current()$replicates)))
   s22_dl("downloadAUCCompareCSV", "auc_comparison", function() { d <- s22_auc_compare_current(); if (is.null(d)) NULL else s22_display(d, rv$display_names, c("group1", "group2"), keep_raw = TRUE) })
 
+  # ── v2.46.0: Slopes ──────────────────────────────────────────────────────────────────────────────────────────────────
+  # On the values as plotted (the replicate curves the AUC uses), on the chosen scale; "As the y-axis" is log10 on a log
+  # y-axis (the effective one: % of maximum and ln are drawn on a linear axis), else linear.
+  slope_seen <- reactiveVal(FALSE)          # the reports and the methods draft describe the slopes once the section was opened
+  observeEvent(input$slope_section_open, { if (isTRUE(input$slope_section_open)) slope_seen(TRUE) })
+  s22_slope_scale <- function() {
+    sc <- s22_choice(input$slope_scale, unname(SLOPE_SCALE_CHOICES), "axis")
+    if (identical(sc, "axis")) { if (identical(sel1("y_scale_type", APP_DEFAULTS$y_scale_type), "log")) "log10" else "linear" } else sc
+  }
+  s22_slope_unit <- function() slope_unit_text(s22_slope_scale(), input$y_axis_label %||% "OD", time_unit_from_label(xlab_now()))
+  s22_slope_method <- function() s22_choice(input$slope_point_method, unname(SLOPE_POINT_CHOICES), "central")
+  s22_slope_current <- reactive(slope_table(s22_curves()$rp, s22_slope_scale(), t_from = input$slope_from %||% "", t_to = input$slope_to %||% ""))
+  s22_slope_points_current <- reactive(slope_points_table(s22_curves()$rp, s22_slope_scale(), s22_slope_method(), window = smooth_win(),
+                                                          t_from = input$slope_from %||% "", t_to = input$slope_to %||% ""))
+  output$s22_slope_note <- renderUI({
+    req(rv$data, sel_samples()); a <- s22_slope_current(); sc <- s22_slope_scale()
+    nts <- unique(unlist(strsplit(paste(a$replicates$note[!is.na(a$replicates$note) & nzchar(a$replicates$note)], collapse = "; "), "; ", fixed = TRUE)))
+    win <- c(trimws(input$slope_from %||% ""), trimws(input$slope_to %||% ""))
+    s22_note(paste0("Units: ", s22_slope_unit(), ". ",
+                    if (all(!nzchar(win))) "Over the whole curve." else paste0("From ", if (nzchar(win[1])) win[1] else "the start", " to ", if (nzchar(win[2])) win[2] else "the end", "."),
+                    if (identical(s22_choice(input$slope_scale, unname(SLOPE_SCALE_CHOICES), "axis"), "axis")) paste0(" The y-axis is ", if (identical(sc, "log10")) "logarithmic, so the slopes are of log10 values." else "linear.") else ""),
+             if (identical(sc, "ln")) "ln 2 / slope is the doubling time (halving time for a negative slope)." else NA_character_,
+             switch(s22_slope_method(),
+                    central  = "At each time point: (next reading - reading before) / their time apart; the first and last readings use their only neighbour.",
+                    backward = "At each time point: (this reading - the one before) / their time apart; none at the first reading.",
+                    rolling  = paste0("At each time point: the least-squares slope over ", smooth_win(), " readings centred on it (the smoothing window under Stats & Reports), as the dOD/dt and growth-rate figures.")),
+             if (length(nts)) paste0("Notes: ", paste(utils::head(nts, 4), collapse = "; "), ".") else NA_character_)
+  })
+  s22_slope_display <- function() { d <- s22_slope_current()$summary; if (is.null(d) || !nrow(d)) NULL else s22_order(d) }
+  s22_slope_points_display <- function() { d <- s22_slope_points_current()$summary; if (is.null(d) || !nrow(d)) NULL else s22_order(d) }
+  output$s22_slope_table <- renderTable({
+    req(rv$data, sel_samples()); d <- s22_slope_display(); req(d); d$n <- as.integer(d$n); s22_show(d)
+  }, striped = TRUE, spacing = "xs")
+  output$s22_slope_rep_table <- renderTable({
+    req(rv$data, sel_samples()); d <- s22_order(s22_slope_current()$replicates); req(d, nrow(d)); d$n_points <- as.integer(d$n_points)
+    s22_show(d[c("sample", "replicate", "slope", "se", "r_squared", "n_points", "t_start", "t_end", "note")])
+  }, striped = TRUE, spacing = "xs")
+  output$s22_slope_points_table <- renderTable({
+    req(rv$data, sel_samples()); d <- s22_slope_points_display(); req(d); d$n <- as.integer(d$n); s22_show(d)
+  }, striped = TRUE, spacing = "xs")
+  s22_dl("downloadSlopeCSV", "slopes_per_sample", function() s22_csv_df(s22_slope_display()))
+  s22_dl("downloadSlopeRepCSV", "slopes_per_replicate", function() s22_csv_df(s22_order(s22_slope_current()$replicates)))
+  s22_dl("downloadSlopePointsCSV", "slopes_per_time_point", function() s22_csv_df(s22_slope_points_display()))
+  s22_dl("downloadSlopePointsRepCSV", "slopes_per_time_point_replicates", function() s22_csv_df(s22_order(s22_slope_points_current()$replicates)))
+  s22_slope_methods_sentence <- function() {
+    a <- s22_slope_current(); if (is.null(a$summary) || !nrow(a$summary) || !any(is.finite(a$summary$mean))) return(NULL)
+    sc <- s22_slope_scale(); win <- c(trimws(input$slope_from %||% ""), trimws(input$slope_to %||% ""))
+    paste0("The slope of each replicate curve was estimated by a least-squares straight line of ",
+           switch(sc, ln = "ln(OD)", log10 = "log10(OD)", "OD"), " on time ",
+           if (all(!nzchar(win))) "over the whole curve" else paste0("from ", if (nzchar(win[1])) win[1] else "the first reading", " to ", if (nzchar(win[2])) win[2] else "the last reading"),
+           ", and the slope at each time point ", switch(s22_slope_method(),
+             central = "as the centred difference between the neighbouring readings",
+             backward = "as the difference from the preceding reading",
+             rolling = paste0("by a least-squares line over ", smooth_win(), " consecutive readings centred on it")),
+           "; slopes were summarised per sample as mean with ", .s22_pct(0.95), "% confidence interval.")
+  }
+
   # ── v2.30.0: Treatment comparison (each treatment vs the control) ───────────────────────────────────────────────────
   # The control IS the reference sample (Stats & Reports): the menu here and that one are the same setting, so every
   # relative metric, star and table in the app is against the same sample.
@@ -24015,6 +24248,20 @@ server <- function(input, output, session) {
         if (!is.null(ac)) add("auc_comparison.csv", "AUC comparison", paste0("Pairwise comparison of the per-replicate AUCs by ", names(S22_POSTHOC_CHOICES)[match(s22_posthoc_method(), S22_POSTHOC_CHOICES)], "."),
                               s22_display(ac, rv$display_names, c("group1", "group2"), keep_raw = TRUE), fmt_stats_table(s22_display(ac, rv$display_names, c("group1", "group2"), keep_raw = FALSE)[c("group1", "group2", "estimate", "ci_lo", "ci_hi", "statistic", "p_raw", "p_adj", "stars", "method", "note")]))
       }
+      if (isTRUE(slope_seen()) || force) {   # v2.46.0
+        sl <- tc(s22_slope_display())
+        if (!is.null(sl)) {
+          add("slopes_per_sample.csv", "Whole-curve slope", paste0("Least-squares slope of each replicate curve (", s22_slope_unit(), "); mean, SD, SEM and 95 % CI per sample."),
+              s22_csv_df(sl), { z <- sl; z$n <- as.integer(z$n); s22_show(z) })
+          add("slopes_per_replicate.csv", "Whole-curve slope per replicate", "", s22_csv_df(s22_order(s22_slope_current()$replicates)), NULL)
+        }
+        spt <- tc(s22_slope_points_display())
+        if (!is.null(spt)) {
+          add("slopes_per_time_point.csv", "Slope at each time point", paste0(names(SLOPE_POINT_CHOICES)[match(s22_slope_method(), SLOPE_POINT_CHOICES)], " (", s22_slope_unit(), "); mean, SD, SEM and 95 % CI across the replicates."),
+              s22_csv_df(spt), NULL)
+          add("slopes_per_time_point_replicates.csv", "Slope at each time point per replicate", "", s22_csv_df(s22_order(s22_slope_points_current()$replicates)), NULL)
+        }
+      }
       ot <- tc(s22_outliers_current())
       if (!is.null(ot)) {
         fl <- ot[ot$flagged %in% TRUE, , drop = FALSE]
@@ -24094,6 +24341,7 @@ server <- function(input, output, session) {
       if (!is.null(pt) && nrow(pt)) out <- c(out, stats_method_sentence(pt, "per_time", what = "Optical density"))
       au <- tc(s22_auc_current())
       if (!is.null(au) && !is.null(au$summary) && nrow(au$summary)) out <- c(out, stats_method_sentence(au$summary, "auc", n = au$summary$n))
+      if (isTRUE(slope_seen()) || force) out <- c(out, tc(s22_slope_methods_sentence()))   # v2.46.0
       ot <- tc(s22_outliers_current())
       if (!is.null(ot)) out <- c(out, stats_method_sentence(ot, "outlier"))
       os <- tc(s22_onesample_current())

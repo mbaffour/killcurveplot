@@ -1,5 +1,36 @@
 # Changelog
 
+## v2.46.0 — 2026-12-22
+
+**Slopes: for each sample's whole curve, and at each time point (Statistics > Slopes).**
+
+*Whole-curve slope*
+- A least-squares straight line through every reading of each replicate curve inside a time window (*From time* / *To time*;
+  blank = the whole curve), with the standard error of the slope, R², the intercept and the readings used. Per sample: n,
+  mean, SD, SEM and the 95 % CI of the replicate slopes, and the mean R².
+- Over a whole growth-and-lysis curve one line is a rough summary; set a window to measure one phase. From the peak to the
+  trough it is the lysis rate.
+
+*Slope at each time point*
+- **Centred difference** (default): the readings either side, so every reading has a slope (the first and last use their only
+  neighbour). **From the reading before**: the slope of the segment ending at that reading. **Rolling regression**: a line
+  over the smoothing window centred on the reading, the same numbers the dOD/dt and specific-growth-rate figures draw.
+- Per replicate, then mean, SD, SEM and 95 % CI across the replicates at each time.
+
+*Scale*
+- **As the y-axis** (default): log10 on a log y-axis, linear otherwise. Or **linear**, **ln** (the specific rate; ln 2 / slope
+  is the doubling time) or **log10**. On a log scale a reading of 0 or below has no logarithm and is left out (said in the
+  notes). The units are written under the tables.
+
+*Exports*
+- Four CSV files (per sample, per replicate, per time point, per time point and replicate); Copy table on each table; all
+  four in **All tables (archive)**. The tables and a methods sentence join the reports and the methods draft once the Slopes
+  section has been opened, so a session that never opens it is unchanged.
+- The data stay as they were: no existing metric, figure or export changes.
+
+Tests: `tests/test_v246_slopes.R` (slopes against `lm()`, hand-computed slopes on an uneven grid, and the engine's dOD/dt,
+growth rate, steepest decline and lysis rate; the section, settings, CSV files, archive and methods sentence).
+
 ## v2.45.0 — 2026-12-17
 
 **Copy the data; better labels on the AUC and metric figures; the AUC figure in the main figure's panels.**

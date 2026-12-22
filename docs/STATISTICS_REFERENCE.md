@@ -188,6 +188,39 @@ sample with its wells pooled, so one well missing a reading does not shorten eve
 by that AUC and re-derives `relative_growth` and `infection_strength`; with no baseline and no window (`active = FALSE`)
 it returns the table unchanged, so the default AUC is the engine's whole-curve trapezoid as before.
 
+## 7b. Slopes (v2.46.0)
+
+Both functions take the replicate curves as plotted (after blanking, transforms and exclusions) and a `scale`: `"linear"`
+(the value itself), `"ln"` (the slope is the specific rate; ln 2 / slope is the doubling time) or `"log10"`. On a log scale a
+reading <= 0 has no logarithm: it is left out of a whole-curve fit (noted) and gives no slope at the time points that use it.
+In the app, *As the y-axis* is `log10` on a logarithmic y-axis and `linear` otherwise. Units: the y value (or its log) per
+time unit, written out under the tables.
+
+`slope_table(long, scale, t_from = NULL, t_to = NULL, level = 0.95)` returns `list(replicates, summary)`.
+
+* Per replicate curve: the ordinary least-squares line of the (transformed) value on time through every reading in
+  `[t_from, t_to]` (blank = the first / last reading; readings, not interpolated edges). Columns `slope, se, intercept,
+  r_squared, n_points, t_start, t_end, note`. `se` is the standard error of the slope, sqrt(RSS / (n - 2) / Sxx), and needs
+  3 readings; `r_squared` is NA for a flat curve. The numbers are `lm()`'s.
+* `summary`: per sample `n` (replicates with a slope), `mean, sd, sem, ci_lo, ci_hi` (t-based) and `mean_r_squared`.
+* Over a whole growth-and-lysis curve a straight line is a rough summary: R² says how well it fits; a window measures one
+  phase. From the peak to the post-peak trough on one curve the slope is `lysis_rate`.
+
+`slope_points_table(long, scale, method = c("central", "backward", "rolling"), window = 5, t_from, t_to, level)` returns
+`list(replicates = sample, replicate, well, time, from, to, slope; summary = sample, time, n, mean, sd, sem, ci_lo, ci_hi)`.
+
+* `central` (default): (y[i+1] - y[i-1]) / (t[i+1] - t[i-1]) at an inner reading; the first and last readings use their only
+  neighbour (numpy.gradient's edges). On an even grid this is the usual derivative estimate.
+* `backward`: (y[i] - y[i-1]) / (t[i] - t[i-1]), the slope of the segment that ends at t[i]; none at the first reading. These
+  are the consecutive-point slopes of `steepest_decline_rate`.
+* `rolling`: the least-squares slope over `window` readings centred on t[i] (`rolling_slope()`, the μmax smoothing window). On
+  the linear scale these are exactly the values of the *Rate of OD change (dOD/dt)* figure, on the ln scale those of the
+  *Specific growth rate* figure.
+* `from` / `to` are the first and last readings a slope uses. Replicates are matched by exact time for the summary.
+
+Checked in `tests/test_v246_slopes.R` against `lm()`, hand-computed slopes on an uneven grid, and the engine's dOD/dt, growth
+rate, steepest decline and lysis rate.
+
 ## 7a. Treatment comparison (each treatment vs the control, v2.30.0)
 
 `treatment_comparison(rm, control, metrics, method = c("welch", "nonparametric"), adjust_across = FALSE, level = 0.95)`

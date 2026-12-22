@@ -63,6 +63,17 @@ curve; the table gives n, mean, SD, SEM and the 95 % CI per sample and, with "Re
 log-delta CI (approximate at n = 3). The second table compares the per-replicate AUCs by the post-hoc method above. The Analysis figure
 **AUC per sample** is the dot / bar plot of the metric summary (replicates as open circles, the main figure's error measure).
 
+### Slopes  (v2.46.0)
+How fast each curve rises or falls. **Whole-curve slope**: a least-squares straight line through every reading of each replicate
+inside *From time* / *To time* (blank: the whole curve), with its standard error, R² and the readings used; the per-sample table
+gives n, mean, SD, SEM and the 95 % CI of the replicate slopes. **Slope at each time point**: *Centred difference* (the readings
+either side; the default), *From the reading before*, or *Rolling regression* over the smoothing window (the values the dOD/dt
+and growth-rate figures draw), per replicate, then mean, SD, SEM and CI across replicates at each time. **Scale**: *As the
+y-axis* (log10 on a log y-axis, else linear), linear, ln (the specific rate; ln 2 / slope is the doubling time) or log10; on a
+log scale a reading of 0 or below is left out. Four CSV files (per sample, per replicate, per time point, per time point and
+replicate), Copy table on each table, and the statistics archive. The tables and a methods sentence join the reports and the
+methods draft once the section has been opened.
+
 ### Outliers  (Prism: Identify outliers)
 Grubbs, MAD or IQR screening of the replicate values of each metric within each sample, and a screen of whole replicate curves (mean absolute
 distance from the sample's median curve, scaled; > 3 flagged). These tables **flag only**. To exclude a replicate use the Data tab (replicate
