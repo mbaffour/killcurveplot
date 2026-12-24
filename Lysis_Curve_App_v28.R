@@ -11112,6 +11112,42 @@ ui <- fluidPage(lang = "en",
            if (t.classList.contains('kc-collapse-all')) { sections().forEach(function(o) { o.open = false; }); }
            else { var cb = document.getElementById('quick_edit_open'); if (cb) cb.click(); }
          });
+         // v2.48.0: Statistics > Find a section: shows the sections whose title holds every typed word; Open all / Close all
+         window.kcStatsFind = function(q) {
+           var words = String(q || '').toLowerCase().split(/\\s+/).filter(function(w) { return w.length > 0; });
+           var secs = document.querySelectorAll('details.stats-section'), shown = 0;
+           secs.forEach(function(d) {
+             var sm = d.querySelector('summary'); var t = (sm ? sm.textContent : '').toLowerCase();
+             var hit = words.every(function(w) { return t.indexOf(w) >= 0; });
+             d.classList.toggle('kc-stats-hidden', !hit); if (hit) shown++;
+           });
+           var n = document.getElementById('kc_stats_find_n');
+           if (n) n.textContent = words.length ? (shown + ' of ' + secs.length + ' sections') : '';
+         };
+         window.kcStatsOpen = function(open) {
+           document.querySelectorAll('details.stats-section:not(.kc-stats-hidden)').forEach(function(d) {
+             if (d.open !== open) { d.open = open; }
+           });
+         };
+         // v2.48.0: the analysis figure stays in view while its options (under it) scroll: only when the sidebar box Keep the
+         // figure in view is ticked and the figure leaves room for the options (at most 58 % of the window's height)
+         window.kcAfigStick = function() {
+           var b = document.getElementById('kc_afig_stick'); if (!b) return;
+           var cb = document.getElementById('sticky_figure');
+           b.classList.toggle('kc-afig-stuck', (!cb || cb.checked) && b.offsetHeight > 0 && b.offsetHeight <= window.innerHeight * 0.58);
+         };
+         (function() {
+           var seen = false;
+           function watch() {                                     // the box exists once the page is built
+             var b = document.getElementById('kc_afig_stick'); if (!b || seen) return;
+             seen = true;
+             if (window.ResizeObserver) new ResizeObserver(function() { window.kcAfigStick(); }).observe(b);
+             window.kcAfigStick();
+           }
+           window.addEventListener('resize', window.kcAfigStick);
+           document.addEventListener('DOMContentLoaded', watch);
+           if (window.jQuery) jQuery(document).on('shiny:value', function(ev) { if (ev.name === 'analysis_container') { watch(); setTimeout(window.kcAfigStick, 60); } });
+         })();
          // checkbox sticky_figure / quick_edit_open: pure client side, no round trip
          function qeLabel(on) { var b = document.getElementById('kc_qe_toggle'); if (b) b.textContent = on ? 'Hide quick edit' : 'Show quick edit'; }
          if (window.jQuery) jQuery(document).on('shiny:inputchanged', function(ev) {
@@ -11119,6 +11155,7 @@ ui <- fluidPage(lang = "en",
              var m = document.getElementById('main_panel');
              if (m) m.classList.toggle('kc-sticky', !!ev.value);
              if (window.kcReportSize) window.kcReportSize();
+             if (window.kcAfigStick) window.kcAfigStick();
            }
            else if (ev.name === 'quick_edit_open') qeLabel(!!ev.value);
          });
@@ -12511,6 +12548,7 @@ ui <- fluidPage(lang = "en",
       .kc-leg-sw { display:inline-block; width:14px; height:14px; border:1px solid #888; vertical-align:-2px; margin-right:6px; }
       .kc-qe-canvas .checkbox { margin:2px 0; font-weight:normal; }
       .kc-canvas { position:relative; }
+      .kc-start-actions { margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .kc-start-more { font-size:.88em; color:#777; }
       .kc-start-hint { margin:28px 8px; padding:18px 20px; max-width:560px; border:1px dashed #bbb; border-radius:6px; color:#555; background:#fafafa; font-size:.95em; line-height:1.5; }
       .kc-canvas img.kc-rc-img { position:absolute; left:0; top:0; width:100%; height:100%; opacity:0; pointer-events:none; z-index:45; -webkit-user-drag:none; }
       .kc-leg-drag { position:absolute; z-index:40; cursor:move; background:transparent; }
@@ -12562,6 +12600,11 @@ ui <- fluidPage(lang = "en",
       }
       .settings-status { padding:8px 12px; border-radius:4px; font-size:.85em; margin-top:6px; }
       #figure_legend_text { white-space: pre-wrap; font-size: .82em; line-height: 1.35; }
+      .kc-stats-find { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 10px 0; } .kc-stats-find label { margin:0; font-weight:600; }
+      .kc-stats-find input { flex:1 1 260px; max-width:420px; } .kc-stats-find-n { font-size:.86em; color:#595959; } .stats-section.kc-stats-hidden { display:none; }
+      .kc-afig-pick { padding-bottom:0; } .kc-afig-pick .form-group { margin-bottom:8px; } .kc-afig-pick-note { font-size:.86em; color:#595959; padding-top:24px; line-height:1.35; }
+      .kc-afig-stick.kc-afig-stuck { position:sticky; top:0; z-index:4; background:#fff; box-shadow:0 6px 6px -6px rgba(0,0,0,.25); }
+      body.kc-night .kc-afig-stick.kc-afig-stuck { background:#171b21; }
       .analysis-controls { background:#f8f9fa; border:1px solid #e9ecef; border-radius:6px; padding:10px 12px 0; margin-bottom:10px; }
       .dash-cards { display:flex; flex-wrap:wrap; gap:10px; }
       .dash-card  { flex:1 1 150px; background:#f8f9fa; border:1px solid #e9ecef; border-radius:6px; padding:10px 12px; }
@@ -13855,13 +13898,28 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
           )),
         # ── Analysis figures (v2.11) ──────────────────────────────────────────
         tabPanel("Analysis figures", br(),
+          # v2.48.0: the figure first. The tab used to open with every option of the figure (up to 1300 px of them), so the
+          # figure was never on screen while an option was changed. Now: choose the figure, see it, and its options are
+          # under it; the figure stays in view while they scroll (kcAfigStick: when it leaves room for them, and the
+          # sidebar's "Keep the figure in view" is ticked).
+          div(class = "analysis-controls kc-afig-pick",
+            fluidRow(
+              column(5,
+                selectInput("analysis_type", "Figure:",
+                            choices = ANALYSIS_FIGURE_CHOICES,
+                            selected = "metric_summary")
+              ),
+              column(3, textInput("analysis_panel_label", "Panel label:", APP_DEFAULTS$analysis_panel_label, placeholder = "b")),
+              column(4, div(class = "kc-afig-pick-note", "The options of this figure are under it. The figure stays in view while you change them.")))),
+          conditionalPanel("output.analysis_key_state === 'unavailable'",helpText("Figure unavailable. Check the message in the preview before exporting.")),
+          conditionalPanel("output.analysis_key_state === 'labels'",helpText("No separate graphic key. Use Copy legend text for the caption.")),
+          conditionalPanel("output.analysis_key_state === 'key' || output.analysis_key_state === 'labels'",canvas_tools("analysis")),
+          div(class = "kc-afig-work",
+            div(id = "kc_afig_stick", class = "kc-afig-stick", uiOutput("analysis_container")),
+          uiOutput("analysis_dl_under"),   # v2.37.0: the download, named, right under the figure
           div(class = "analysis-controls",
             fluidRow(
               column(3,
-                selectInput("analysis_type", "Figure:",
-                            choices = ANALYSIS_FIGURE_CHOICES,
-                            selected = "metric_summary"),
-                textInput("analysis_panel_label", "Panel label:", APP_DEFAULTS$analysis_panel_label, placeholder = "b"),
                 uiOutput("afig_settings_ui")   # v2.34.0: this figure's own title, axes, legend, size and style
               ),
               column(3,
@@ -14072,12 +14130,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 downloadButton("downloadAnalysisStatsCSV", "Download statistics (CSV)", style = "width:100%;")
               )
             )
-          ),
-          conditionalPanel("output.analysis_key_state === 'unavailable'",helpText("Figure unavailable. Check the message in the preview before exporting.")),
-          conditionalPanel("output.analysis_key_state === 'labels'",helpText("No separate graphic key. Use Copy legend text for the caption.")),
-          conditionalPanel("output.analysis_key_state === 'key' || output.analysis_key_state === 'labels'",canvas_tools("analysis")),
-          uiOutput("analysis_container"),
-          uiOutput("analysis_dl_under"),   # v2.37.0: the download, named, right under the figure
+          )),   # analysis-controls, kc-afig-work
           conditionalPanel("input.analysis_type == 'metric_explorer'",
             h5("Correlation and straight-line fit", style = "margin-top:10px;"),
             uiOutput("explorer_stats_note"),
@@ -14225,6 +14278,16 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
           p(style = "font-size:.85em;color:#555;",
             "Everything the reports and CSV downloads contain, in one place: review it here, ",
             "download each table, and edit the Methods paragraph that goes into the reports."),
+          # v2.48.0: find a section by a word in its title (the tab has more than twenty), and open or close them all. Not a
+          # Shiny input (an <input> with no type attribute is a text box that Shiny does not bind), so it is no setting and
+          # is saved nowhere.
+          div(class = "kc-stats-find",
+              tags$label(`for` = "kc_stats_find", "Find a section:"),
+              tags$input(id = "kc_stats_find", class = "form-control input-sm", placeholder = "a word in its title: slope, AUC, outlier, bootstrap ...",
+                         autocomplete = "off", oninput = "window.kcStatsFind && window.kcStatsFind(this.value)"),
+              tags$button(type = "button", class = "btn btn-default btn-xs", onclick = "window.kcStatsOpen && window.kcStatsOpen(true)", "Open all"),
+              tags$button(type = "button", class = "btn btn-default btn-xs", onclick = "window.kcStatsOpen && window.kcStatsOpen(false)", "Close all"),
+              tags$span(id = "kc_stats_find_n", class = "kc-stats-find-n", `aria-live` = "polite")),
           # v2.30.0: the comparisons the lab makes most, in one place: each treatment against the control
           tags$details(open = NA, class = "stats-section", id = "tcmp_section",
             tags$summary(tags$b("Treatment comparison (each treatment vs the control)")),
@@ -20166,7 +20229,15 @@ server <- function(input, output, session) {
     if (is.null(rv$data))
       return(div(class = "kc-start-hint",
                  tags$b("No data yet."), " Choose a CSV or Excel file on the left (first column time, then one column per sample; replicate columns share a name), ",
-                 "or click ", tags$b("Load Demo Data"), " to try the app. The figure appears here."))
+                 "or click ", tags$b("Load Demo Data"), " to try the app. The figure appears here.",
+                 # v2.48.0: the two ways to start, as buttons right here (they press the sidebar's own file picker and demo
+                 # button, so there is one code path and no new setting)
+                 div(class = "kc-start-actions",
+                     tags$button(type = "button", class = "btn btn-primary btn-sm", onclick = "var e=document.getElementById('file'); if(e) e.click();",
+                                 icon("folder-open"), " Choose a file"),
+                     tags$button(type = "button", class = "btn btn-default btn-sm", onclick = "var e=document.getElementById('load_demo'); if(e) e.click();",
+                                 icon("flask"), " Load demo data"),
+                     tags$span(class = "kc-start-more", "More demo sets are in the menu beside ", tags$b("Load Demo Data"), " on the left."))))
     preview_container("od_plot", "od_plot_img")
   })
   register_preview("od_plot", "od_plot_img", main_plot_obj)
@@ -21106,8 +21177,14 @@ server <- function(input, output, session) {
           if (isTRUE(input$stats_mark) && nzchar(ref) && !brk) {
             nr$sample <- factor(unname(labs_v[nr$raw]), levels = levels(long$sample)); nr$metric <- factor(nr$metric, levels = levels(long$metric))
             nr <- nr[!is.na(nr$sample) & !is.na(nr$metric), , drop = FALSE]
-            if (nrow(nr)) g <- g + geom_text(data = nr, aes(x = sample, y = -Inf, label = "n.r."), vjust = -0.8, colour = "grey35",
-                                             size = (nin("axis_text_font_size", 8)) / ggplot2::.pt, inherit.aes = FALSE)
+            if (nrow(nr)) {
+              g <- g + geom_text(data = nr, aes(x = sample, y = -Inf, label = "n.r."), vjust = -0.8, colour = "grey35",
+                                 size = (nin("axis_text_font_size", 8)) / ggplot2::.pt, inherit.aes = FALSE)
+              # v2.48.0: a sample with no point keeps its place in the sample order (a control that never lyses used to move
+              # to the right-hand end, behind the treatments, because the axis took it from the "n.r." layer last)
+              xs <- g$scales$get_scales("x")
+              if (!is.null(xs)) xs$limits <- levels(long$sample)[levels(long$sample) %in% c(as.character(long$sample), as.character(nr$sample))]
+            }
           }
         }
         g
@@ -22697,6 +22774,8 @@ server <- function(input, output, session) {
   output$dash_metrics_table <- renderTable({
     req(rv$data, sel_samples())
     m  <- tryCatch(curve_metrics_current(),     error = function(e) NULL); req(m)
+    # v2.48.0: the rows in the figure's sample order (the control first), not alphabetically
+    m  <- m[order(match(as.character(m$sample), sample_levels(sel_samples()))), , drop = FALSE]
     rm <- tryCatch(replicate_metrics_current(), error = function(e) NULL)
     cols <- c(sample = "Sample", max_od = "Peak OD", time_max_od = "t (peak)", mu_max = "μmax",
               doubling_time = "Doubling", lag_phase = "Lag", lysis_time = "Lysis onset",
