@@ -76,8 +76,13 @@ suppressWarnings(testServer(app, {
   R$base <- list(main = key_state(key_switch(with_panels_inside(generate_plot()), "compose")),                      # where the corner rule alone puts them
                  normalized = key_state(key_switch(with_panels_inside(generate_analysis_plot("normalized")), "compose")))
   R$base_growth <- key_state(key_switch(with_panels_inside(generate_analysis_plot("growth_rate")), "compose"))
+  R$crowded <- names(pl)[vapply(pl, function(z) isTRUE(attr(z, "kc_key_crowded")), NA)]
   R$comp_key_same <- vapply(pl, function(z) { k <- klabs(legend_key_for(z)); f <- fig_legend(z); !length(f) || identical(k, f) }, NA)
   R$comp_ncol <- vapply(pl, function(z) { n <- tryCatch(z$guides$guides$colour$params$ncol, error = function(e) NULL); if (is.null(n)) 1L else as.integer(n) }, 1L)
+  pw <- patchwork::wrap_plots(pl$main, pl$normalized); R$pw_same <- identical(uncrowd_inside_key(pw, "main", panel = TRUE), pw)
+  # a key dragged on an analysis figure is that figure's own setting, and stays where it was dropped
+  S(analysis_type = "normalized", kc_afig_legend_drop = list(panel = "normalized", inside = TRUE, fx = 0.5, fy = 0.5, n = 1)); session$flushReact()
+  dr <- generate_analysis_plot("normalized"); R$dragged <- list(pos = as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + dr$theme))[1], at = as.numeric(dr$theme$legend.position.inside))
   # a corner that was chosen stays, even over the curves
   S(legend_position = "inside-top-left"); session$flushReact(); R$chosen <- key_state(compose_info()$panels$main)
   # "a clear spot (never over the curves)" is held to the same in the panels
@@ -95,7 +100,10 @@ check("composed figure: every panel with a key keeps it inside the panel", all(v
 check("the lysis curve's key is clear of everything the panel draws, in more than one column", identical(R$comp$main$hits, 0L) && R$comp_ncol[["main"]] >= 2L && length(R$comp$main$labs) == 6L)
 check("a key with no clear place covers less than the corner rule left it covering", R$comp$normalized$hits < R$base$normalized$hits && R$comp$normalized$w < 0.96)
 check("a panel that is busy everywhere (growth rate with its bands) keeps its key inside, covering no more than before", identical(R$comp$growth_rate$pos, "inside") && R$comp$growth_rate$hits <= R$base_growth$hits)
+check("the panels with no clear place are marked, so one message can name them", setequal(R$crowded, c("normalized", "growth_rate")))
 check("an analysis figure on its own: the key is clear inside, or beside the panel", (identical(R$alone$pos, "inside") && identical(R$alone$hits, 0L)) || identical(R$alone$pos, "right"))
+check("a figure already put together from panels is left as it is", isTRUE(R$pw_same))
+check("a key dragged on an analysis figure stays where it was dropped, even over the curves", identical(R$dragged$pos, "inside") && isTRUE(all.equal(R$dragged$at, c(0.5, 0.5), tolerance = 0.05)))
 check("legend position 'a clear spot': the panel's key is inside and clear too", identical(R$clear$pos, "inside") && identical(R$clear$hits, 0L))
 check("the downloaded key of every panel reads as the key on the panel", all(R$comp_key_same))
 check("a corner that was chosen is kept, even over the curves", identical(R$chosen$pos, "inside") && identical(as.numeric(R$chosen$just), c(0, 1)) && R$chosen$hits > 0L)

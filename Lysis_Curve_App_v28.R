@@ -22600,8 +22600,8 @@ server <- function(input, output, session) {
     gt <- ggplot2::ggplotGrob(q); ix <- which(grepl("^guide-box", gt$layout$name) & !vapply(gt$grobs, inherits, NA, "zeroGrob")); if (!length(ix)) return(NULL)
     gb <- gt$grobs[[ix[1]]]; lg <- if (inherits(gb, "gtable") && any(gb$layout$name == "guides")) gb$grobs[[which(gb$layout$name == "guides")[1]]] else gb
     c(grid::convertWidth(sum(lg$widths), "mm", valueOnly = TRUE), grid::convertHeight(sum(lg$heights), "mm", valueOnly = TRUE)) }), error = function(e) NULL)
-  uncrowd_inside_key <- function(p, kind = "main", panel = FALSE, letter = NULL) {
-    if (!inherits(p, "ggplot") || is_placeholder_plot(p)) return(p)
+  uncrowd_inside_key <- function(p, kind = "main", panel = FALSE) {
+    if (!inherits(p, "ggplot") || inherits(p, "patchwork") || is_placeholder_plot(p)) return(p)     # a figure of several panels put together: each has its own key
     if (!(sel1("legend_position", "right") %in% c("inside-auto", "inside-clear"))) return(p)
     if (!identical(kind, "main") && nzchar(afig_text(tryCatch(afig_cfg_get(kind)$legend, error = function(e) "")))) return(p)
     keep <- function(q) { at <- attributes(p); for (nm in setdiff(names(at), names(attributes(q)))) attr(q, nm) <- at[[nm]]; q }
@@ -22636,10 +22636,9 @@ server <- function(input, output, session) {
         if (is.null(best) || sp$hits < best$sp$hits) best <- list(sp = sp, q = q)
       }
       if (!isTRUE(panel)) return(keep(p + ggplot2::theme(legend.position = "right")))
-      guard_notify("legend_crowded", paste0("No place inside ", if (is.null(letter)) "a panel" else paste("panel", letter), " is clear of what it draws, so its key is where it covers the least. ",
-                                            "Drag the key, hide it on this panel, or use fewer samples in the panel to clear it."), "message")
-      if (!is.null(best) && best$sp$hits < now) return(keep(best$q + inside_legend_theme("custom", best$sp$fx, best$sp$fy, inset = TRUE)))
-      p
+      crowded <- function(q) { attr(q, "kc_key_crowded") <- TRUE; q }       # the composed figure says which panels (one message)
+      if (!is.null(best) && best$sp$hits < now) return(crowded(keep(best$q + inside_legend_theme("custom", best$sp$fx, best$sp$fy, inset = TRUE))))
+      crowded(p)
     }, error = function(e) p)
   }
   # v2.28.3: a figure tab's "Place the key on the figure" switch: off hides the legend on the figure (the downloaded key
@@ -23007,8 +23006,14 @@ server <- function(input, output, session) {
     plots   <- if (any(ok)) do.call(c, unname(built[ok])) else list()
     plots   <- lapply(plots, key_switch, "compose")   # v2.28.3: the Compose tab's "Place the key on the figure"
     # v2.49.0: a panel's key stays inside it, in a place clear of its curves (up to three columns, long names wrapped), or where it covers the least
-    plots   <- setNames(lapply(seq_along(plots), function(i) { nm <- names(plots)[i]; ty <- sub(":.*$", "", nm)
-      if (identical(nm, "main") || ty %in% ANALYSIS_FIGURE_CHOICES) uncrowd_inside_key(plots[[i]], ty, panel = TRUE, letter = if (isTRUE(input$compose_tags %||% TRUE) && i <= 26L) (if (identical(sel1("compose_tag_case", "a"), "A")) LETTERS else letters)[i]) else plots[[i]] }), names(plots))
+    plots   <- setNames(lapply(names(plots), function(nm) { ty <- sub(":.*$", "", nm)
+      if (identical(nm, "main") || ty %in% ANALYSIS_FIGURE_CHOICES) uncrowd_inside_key(plots[[nm]], ty, panel = TRUE) else plots[[nm]] }), names(plots))
+    crowded <- which(vapply(plots, function(z) isTRUE(attr(z, "kc_key_crowded")), NA))
+    if (length(crowded)) {
+      lt <- if (isTRUE(input$compose_tags %||% TRUE) && max(crowded) <= 26L) (if (identical(sel1("compose_tag_case", "a"), "A")) LETTERS else letters)[crowded] else as.character(crowded)
+      guard_notify("legend_crowded", paste0("No place inside panel", if (length(lt) > 1L) "s " else " ", paste(lt, collapse = ", "), " is clear of what ", if (length(lt) > 1L) "they draw" else "it draws",
+                                            ", so the key is where it covers the least. Fewer samples in the panel, or the key hidden there, would clear it."), "message")
+    }
     n <- length(plots)
     ncol    <- min(num_or(sel1("compose_ncol"), 2, 1, 12), max(n, 1L))      # (round 3: 1 / 2 in the box; never NA)
     rows    <- if (n) ceiling(n / ncol) else 0L
