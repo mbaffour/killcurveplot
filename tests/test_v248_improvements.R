@@ -67,6 +67,13 @@ ev <- un; ev$n_points <- 13; ev$t_end <- 180
 check("lines not fitted over the same readings: a warning; over the same readings: none",
       any(grepl("not fitted over the same readings", env$slope_compare(un, "Control")$warnings)) && !any(grepl("not fitted over the same readings", env$slope_compare(ev, "Control")$warnings)))
 
+cat("\n--- an event some replicates never reached ---\n")
+ev <- data.frame(sample = rep(c("WT", "Mutant"), each = 3), lysis_complete_time = c(203.1, 204.7, 205.4, 223.2, 224.0, NA), max_od = c(1, 1.1, 0.9, 1, 1.05, 0.95))
+w1 <- env$compare_replicate_metric(ev, "lysis_complete_time", "WT")$warnings; w2 <- env$compare_replicate_metric(ev, "max_od", "WT")$warnings
+check("the replicate test says when replicates that never reached the event are left out (Mutant: 2 of 3), and only then",
+      any(grepl("Mutant: 2 of 3", w1, fixed = TRUE) & grepl("Treatment comparison", w1, fixed = TRUE)) && !any(grepl("Not every replicate reached", w2, fixed = TRUE)) &&
+        !any(grepl("Not every replicate reached", env$compare_replicate_metric(ev[-6, ], "lysis_complete_time", "WT")$warnings, fixed = TRUE)))
+
 cat("\n--- the app ---\n")
 r <- list()
 suppressWarnings(testServer(app, {

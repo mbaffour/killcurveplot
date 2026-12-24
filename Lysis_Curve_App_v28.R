@@ -3963,6 +3963,16 @@ compare_replicate_metric <- function(rm, metric, ref_sample = NULL,
     warns <- c(warns, paste0("Excluded (fewer than 2 finite values): ", paste(dropped, collapse = ", "), "."))
   if (length(keep) && any(ns[keep] < 3))
     warns <- c(warns, "Some groups have n < 3: low power -- a non-significant result is not evidence of no difference.")
+  # v2.48.0: an event some replicates never reached. This test only sees the replicates that got there (2 of 3 lysed:
+  # a t test on n = 2), which overstates the evidence; the Treatment comparison counts the others as not reached.
+  if (metric %in% EVENT_TIME_METRICS && "sample" %in% names(rm)) {
+    all_n <- table(as.character(rm$sample)); fin_n <- table(factor(as.character(d$sample), levels = names(all_n)))
+    part  <- names(all_n)[fin_n > 0 & fin_n < all_n]
+    if (length(part))
+      warns <- c(warns, paste0("Not every replicate reached this event (", paste0(part, ": ", fin_n[part], " of ", all_n[part], collapse = "; "),
+                               "). The replicates that never reached it are left out of this test, which overstates the evidence for a difference: ",
+                               "the Treatment comparison (Statistics tab) counts them as not reached (log-rank test)."))
+  }
   if (length(keep) < 2) {
     empty$warnings <- c(warns, "Need at least two samples with 2+ replicate values for this metric.")
     return(empty)
@@ -12780,8 +12790,8 @@ ui <- fluidPage(lang = "en",
                    p(style = "font-size:.78em;color:#777;margin-top:-8px;",
                      "The transform changes every number downstream (figures, statistics, curve metrics, fits, exports). ",
                      "Growth-rate and lysis metrics are defined on the OD scale: keep the transform off for those.")),
-                 div(style = "display:flex;gap:6px;align-items:flex-start;margin:-8px 0 10px 0;",
-                     div(class = "demo-pick", style = "flex:1 1 55%;min-width:0;font-size:.85em;",
+                 div(style = "display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;margin:-8px 0 10px 0;",   # v2.48.0: wraps, so the menu's text is whole
+                     div(class = "demo-pick", style = "flex:1 1 170px;min-width:0;font-size:.85em;",
                          selectInput("demo_scenario", NULL, width = "100%",
                                      choices = c("Lysis curve (3 samples)"      = "lysis",
                                                  "MOI series (dose-response)"   = "moi_series",
@@ -12791,7 +12801,7 @@ ui <- fluidPage(lang = "en",
                                      selected = "lysis"),
                          tags$style(".demo-pick .form-group{margin-bottom:0;}")),
                      actionButton("load_demo", "Load Demo Data", icon = icon("flask"),
-                                  style = "flex:1 1 45%;font-size:.85em;")),
+                                  style = "flex:1 1 130px;font-size:.85em;")),
                  uiOutput("data_summary_ui"),
                  uiOutput("qc_flags_ui"),
 
@@ -22899,7 +22909,8 @@ server <- function(input, output, session) {
     rm <- tryCatch(replicate_metrics_current(), error = function(e) NULL)
     cols <- c(sample = "Sample", max_od = "Peak OD", time_max_od = "t (peak)", mu_max = "μmax",
               doubling_time = "Doubling", lag_phase = "Lag", lysis_time = "Lysis onset",
-              od_drop = "OD drop", lysis_efficiency = "Lysis eff.", residual_od = "Residual OD",
+              od_drop = "OD drop", lysis_rate_10_90 = "Lysis rate 10\u201390 %", lysis_duration_10_90 = "Lysis duration",   # v2.48.0
+              lysis_efficiency = "Lysis eff.", residual_od = "Residual OD",
               recovery_slope = "Recovery", infection_strength = "Infection strength")
     cols <- cols[names(cols) %in% names(m)]
     out  <- m[, names(cols), drop = FALSE]
