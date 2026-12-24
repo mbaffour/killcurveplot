@@ -8204,6 +8204,9 @@ lysed_fraction_t50 <- function(curves, level = 0.5) {
 # Phase order and a fixed, colour-blind-safe, muted palette (Okabe-Ito based): lag grey, exponential green,
 # deceleration yellow-green, stationary blue, lysis vermillion, recovery purple, post-lysis grey-blue.
 PHASE_LEVELS <- c("lag", "exponential", "deceleration", "stationary", "lysis", "recovery", "post-lysis")
+# v2.48.0: the landmark figure's markers in words, for its legend text (the shapes set in its scale_shape_manual)
+LANDMARK_MARK_WORDS <- c("Lag end" = "open circles", "\u03bcmax" = "open triangles", "Peak" = "filled circles", "Lysis onset" = "filled downward triangles",
+                         "Half of peak" = "crosses", "Trough" = "filled squares")
 PHASE_COLORS <- c(lag = "#9A9A9A", exponential = "#009E73", deceleration = "#B5C227", stationary = "#0072B2",
                   lysis = "#D55E00", recovery = "#CC79A7", `post-lysis` = "#6F8FAF")
 PHASE_BAND_ALPHA  <- 0.12     # full-height bands behind a single curve
@@ -10292,13 +10295,15 @@ label_plain_text <- function(lab) {
   if (is.null(lab)) return("")
   if (is.character(lab)) return(paste(lab, collapse = " "))
   skip <- c("paste", "paste0", "[", "^", "list", "italic", "bold", "plain", "bolditalic", "symbol", "atop", "*", "~", "group", "bgroup", "''", "underline", "textstyle", "scriptstyle", "displaystyle")
+  # v2.48.0: plotmath's ~ is a space ("A550 relative to Uninfected" used to come out as "A550relative to Uninfected")
   walk <- function(e) {
     if (is.character(e) || is.numeric(e)) return(as.character(e))
     if (is.name(e)) { nm <- as.character(e); return(if (nm %in% skip) character(0) else nm) }
+    if (is.call(e) && identical(as.character(e[[1]])[1], "~")) return(paste(vapply(as.list(e)[-1], function(x) paste(walk(x), collapse = ""), ""), collapse = " "))
     if (is.call(e) || is.expression(e)) { parts <- as.list(e); if (is.call(e)) parts <- parts[-1]; return(unlist(lapply(parts, walk))) }
     character(0)
   }
-  paste(tryCatch(walk(lab), error = function(e) character(0)), collapse = "")
+  trimws(gsub("\\s+", " ", paste(tryCatch(walk(lab), error = function(e) character(0)), collapse = "")))
 }
 # A blank-free copy of one figure's settings (only known fields, one plain value each): what is saved and compared
 afig_clean <- function(cfg) {
@@ -20537,7 +20542,13 @@ server <- function(input, output, session) {
     ss <- ss[ss %in% unique(as.character(pd$variable))]   # v2.29.0 (audit gap 4): a sample with no reading left (time filter, its own window, every replicate excluded) is not drawn, so not named
     lab_plain <- markup_to_plain(unname(aes_v$leg_labels[ss]))
     cw <- colour_words(unname(aes_v$colors[ss]))      # v2.23.6: "dark blue" / "light blue" when two curves share a colour word
-    s2 <- paste0("Curves: ", paste(vapply(seq_along(ss), function(i)
+    # v2.48.0: a sample given its own look in every panel it is drawn in is described there ("Panels: ..."); its look
+    # outside the panels is drawn nowhere, so "Curves:" only names it
+    restyled <- tryCatch({
+      pm0 <- if (isTRUE(input$facet_by_group) && panel_legend_mode()) panel_membership_now(ss, aes_v) else NULL
+      if (is.null(pm0)) character(0) else ss[vapply(ss, function(x) { gs <- pm0$levels[vapply(pm0$levels, function(g) g %in% pm0$map[[x]], NA)]
+        length(gs) > 0L && all(vapply(gs, function(g) !is.null(panel_smp_get(g, x)[[x]]), NA)) }, NA)] }, error = function(e) character(0))
+    s2 <- paste0("Curves: ", paste(vapply(seq_along(ss), function(i) if (ss[i] %in% restyled) lab_plain[i] else
             legend_sample_text(lab_plain[i], aes_v$colors[[ss[i]]], aes_v$shapes[[ss[i]]], aes_v$filled_map[[ss[i]]], aes_v$line_types[[ss[i]]],
                                show_points = isTRUE(input$show_points), show_lines = !isTRUE(input$hide_lines), word = cw[i]), ""), collapse = "; "), ".")
     n_rng <- suppressWarnings(range(pd$n, na.rm = TRUE))
@@ -20754,6 +20765,11 @@ server <- function(input, output, session) {
     filled <- vapply(seq_along(keys), function(i) if (is.na(pch[i])) TRUE else if (pch[i] %in% 21:25) !white(fill[i]) else !(pch[i] %in% c(0L, 1L, 2L, 5L, 6L)), NA)
     shp <- vapply(pch, function(v) if (is.na(v)) NA_integer_ else if (as.character(v) %in% names(base)) base[[as.character(v)]] else v, 1L)
     en <- data.frame(key = keys, label = lab, colour = col, fill = as.character(fill), pch = pch, shape = shp, filled = filled, linetype = lty, stringsAsFactors = FALSE)
+    # v2.48.0: a sample that no point layer draws (the lysed fraction marks only the samples that reach one half) is not
+    # said to have a marker in the legend text; matched by the colour the layer draws, so only told apart where colours differ
+    pcol <- unique(unlist(lapply(which(vapply(ly, function(l) !isFALSE(l$show.legend) && is_g(l, c("GeomPoint", "GeomPointrange")), NA)), function(i) as.character(b$data[[i]]$colour))))
+    en$point <- if (length(pts) && !identical(main_ae, "shape") && !anyDuplicated(col)) tolower(col) %in% tolower(pcol) else TRUE
+    if (!any(en$point)) en$point <- TRUE   # the points are not drawn in the samples' colours (dark circles on bars): nothing to tell apart
     attr(en, "has_bar") <- length(bars) > 0L; attr(en, "has_point") <- length(pts) > 0L && !length(bars); attr(en, "has_line") <- length(lns) > 0L && !length(bars)
     # the order of a figure whose x axis lists the samples
     xo <- tryCatch({ xs <- b$layout$panel_params[[1]]$x; as.character(xs$get_labels()) }, error = function(e) character(0))
@@ -21258,6 +21274,13 @@ server <- function(input, output, session) {
           z <- names(k)[k == 0]; if (!length(z)) return(NULL)
           data.frame(metric = metric_axis_label(m, tunit = tunit, ylab = input$y_axis_label %||% "OD"), raw = z, n = as.integer(n[z]), stringsAsFactors = FALSE)
         }))
+        # v2.48.0: the same for a metric that is not an event time (OD drop of a control that never lyses): the empty
+        # column is named in the note, so a missing sample is not a puzzle
+        nv <- unlist(lapply(setdiff(mets, c(EVENT_TIME_METRICS, "time_max_od")), function(m) {
+          v <- rm[as.character(rm$sample) %in% samps, c("sample", m), drop = FALSE]
+          k <- tapply(is.finite(suppressWarnings(as.numeric(v[[m]]))), as.character(v$sample), sum); z <- intersect(samps, names(k)[k == 0])
+          if (length(z)) paste0(metric_axis_label(m, tunit = tunit, ylab = input$y_axis_label %||% "OD"), ": ", paste(vapply(z, dname, ""), collapse = ", ")) }))
+        if (length(nv)) fig_notes <- c(fig_notes, paste0("No value (no point drawn): ", paste(nv, collapse = "; "), "."))
         if (!is.null(nr) && nrow(nr)) {
           by_m <- split(paste0(vapply(nr$raw, dname, ""), " (0 of ", nr$n, ")"), factor(nr$metric, levels = unique(nr$metric)))
           fig_notes <- c(fig_notes, paste0("Not reached in the run (no point drawn): ", paste0(names(by_m), ": ", vapply(by_m, paste, "", collapse = ", "), collapse = "; "), "."))
@@ -21561,7 +21584,8 @@ server <- function(input, output, session) {
         if (isTRUE(input$diff_mark %||% TRUE) && "p_adj_holm" %in% names(d)) {
           mk <- d[is.finite(d$p_adj_holm) & d$p_adj_holm < 0.05, , drop = FALSE]
           if (nrow(mk)) {
-            mk$ymark <- mk$diff + 0.04 * span
+            mk$ymark <- mk$diff + 0.075 * span   # v2.48.0: clear of the marker below it (was 0.04: the asterisk touched it)
+            fig_notes <- c(fig_notes, paste0("Asterisks: the sample differs from '", ref_lab, "' at that time (Welch t on the replicates, p adjusted across the sample's time points by Holm, p < 0.05)."))
             g <- g + geom_point(data = mk, aes(x = time, y = ymark, color = variable), shape = 8, size = ptsz * 0.5,
                                 stroke = pt2lw(0.5), show.legend = FALSE, inherit.aes = FALSE)   # an asterisk marker, readable at any font size
           }
@@ -21981,7 +22005,7 @@ server <- function(input, output, session) {
           st$variable <- factor(st$sample, levels = sample_levels(samps))
         }
         fig_notes <- c(fig_notes, paste0("Stars: p < 0.05 (*), < 0.01 (**), < 0.001 (***) against the reference '", unname(labs_v[ref]), "' (Welch t at that time, p adjusted across the sample's time points by ",
-                                         s22_choice(input$tc_adjust, c("sidak", "holm", "bonferroni"), "sidak"), "). ",
+                                         c(sidak = "\u0160id\u00e1k", holm = "Holm", bonferroni = "Bonferroni")[[s22_choice(input$tc_adjust, c("sidak", "holm", "bonferroni"), "sidak")]], "). ",
                                          test_count_note(pt, sum(is.finite(pt$p_adj) & pt$p_adj < 0.05))))
         lab <- do.call(rbind, lapply(split(pd, pd$sample), function(z) z[which.max(z$time), , drop = FALSE]))
         lab$name <- paste0("  ", unname(labs_v[as.character(lab$sample)]))
@@ -22048,7 +22072,8 @@ server <- function(input, output, session) {
         n_clip <- sum(grepl("clipped",rep_df$note[is.finite(rep_df$auc)]))
         win_set <- any(is.finite(suppressWarnings(as.numeric(c(input$auc_from, input$auc_to)))))
         clipped <- n_clip > 0L
-        fig_notes <- c(fig_notes,"Each point is one replicate. Trapezoidal integration counts only area above the baseline.",
+        fig_notes <- c(fig_notes, paste0("Each point is one replicate. Trapezoidal integration",   # v2.48.0: the baseline is named only when one is set
+                                         if (is.null(st_auc) || identical(st_auc$baseline %||% "none", "none")) "." else " counts only area above the baseline."),
                        if (clipped && win_set) "Some intervals were clipped to observed readings. Check the common time window before comparing areas. AUC stars are hidden."
                        else if (clipped) sprintf("%d replicate%s stop%s before the end of the run, so %s area covers a shorter time. AUC stars are hidden.", n_clip, if (n_clip == 1L) "" else "s", if (n_clip == 1L) "s" else "", if (n_clip == 1L) "its" else "their"),
                        if (any(!is.finite(rep_df$auc))) sprintf("%d replicate areas unavailable.",sum(!is.finite(rep_df$auc))))
@@ -22411,15 +22436,17 @@ server <- function(input, output, session) {
       nr <- range(p$data$n, na.rm = TRUE)
       return(paste0("Heatmap of mean ", markup_to_plain(y_axis_label_now()), " by sample and time. ",
                     if (identical(sel1("y_scale_type"), "log")) "Colour shows log10 of the mean, floored at 0.000001. ",
-                    "Observations per cell range from ", nr[1], " to ", nr[2], "."))
+                    if (isTRUE(nr[1] == nr[2])) paste0("Each cell is the mean of n = ", nr[1], ".") else paste0("Observations per cell range from ", nr[1], " to ", nr[2], ".")))
     }
     en <- tryCatch(figure_key_entries(p), error = function(e) NULL)
     title <- if (isTRUE(ty %in% ANALYSIS_FIGURE_CHOICES)) sub(" [(].*$", "",names(ANALYSIS_FIGURE_CHOICES)[match(ty,ANALYSIS_FIGURE_CHOICES)]) else ""
     if (is.null(en) || !nrow(en)) return(paste(c(title,attr(p,"figure_note")),collapse=" "))
     cw <- colour_words(en$colour)
     pts <- isTRUE(attr(en, "has_point")); lns <- isTRUE(attr(en, "has_line"))
+    if (identical(ty, "landmarks")) pts <- FALSE   # v2.48.0: its markers are the landmarks (named in the intro below), not the samples
+    ept <- if (is.null(en$point)) rep(TRUE, nrow(en)) else en$point
     main <- paste0(paste(vapply(seq_len(nrow(en)), function(i) legend_sample_text(en$label[i], en$colour[i], en$shape[i], en$filled[i], en$linetype[i],
-                                                                                 show_points = pts, show_lines = lns, word = cw[i]), ""), collapse = "; "), ".")
+                                                                                 show_points = pts && isTRUE(ept[i]), show_lines = lns, word = cw[i]), ""), collapse = "; "), ".")
     if (isTRUE(attr(p, "kc_auc_split"))) {   # v2.45.0: the AUC figure in panels: each panel's samples as that panel draws them
       si <- tryCatch(auc_split_info(split_type_of(p)), error = function(e) NULL)
       per <- if (is.null(si)) NULL else vapply(seq_along(si$plots), function(k) {
@@ -22449,6 +22476,9 @@ server <- function(input, output, session) {
       # sentences that tell the user what to do in the app are left out; what the figure shows stays
       fn <- trimws(gsub("\\s*[(][^()]*>[^()]*[)]", "", fn))
       fn <- trimws(gsub("(^|\\.\\s+)(Check|Save|Use|Untick|Tick|Open|Choose|Set|Turn|Switch|See) [^.]*\\.", "\\1", fn))
+      # v2.48.0: a note that names a place in the app outside brackets ("No times typed under Statistics > OD at chosen
+      # times: ...") or points at a table on the page is for the app's user, not for a paper
+      fn <- fn[!grepl("[A-Za-z] > [A-Z]", fn) & !grepl("see the table", fn, fixed = TRUE)]
       fn <- trimws(gsub("\\s+", " ", fn)); fn <- fn[nzchar(fn) & fn != "."]
       intro <- switch(ty,
         growth_rate = paste("Mean replicate slopes of log signal over",smooth_win(),"readings. The dashed line marks zero."),
@@ -22456,8 +22486,13 @@ server <- function(input, output, session) {
         normalized = paste("The dashed line marks a ratio of one.",label_plain_text(p$labels$y)),
         difference = paste("Zero marks no difference.",label_plain_text(p$labels$y)),
         replicate_overlay = "Thin lines show replicates and thick lines show the sample means.",
-        landmarks = "Symbols mark estimates derived from the mean curves.",
-        phases = "Coloured regions indicate estimated phases of the mean curves.",
+        # v2.48.0: the second block of the key in words (which marker is which landmark, which colour is which phase)
+        landmarks = paste0("Lines show the mean curves. Symbols mark estimates derived from them", tryCatch({
+          lv <- intersect(names(LANDMARK_MARK_WORDS), unique(as.character(p$layers[[2]]$data$landmark)))
+          if (length(lv)) paste0(": ", paste0(LANDMARK_MARK_WORDS[lv], ", ", sub("^L", "l", sub("^([PTH])", "\\L\\1", lv, perl = TRUE)), collapse = "; ")) else "" }, error = function(e) "")),
+        phases = paste0("Coloured regions indicate estimated phases of the mean curves", tryCatch({
+          bk <- as.character(kc_with_scratch_device(function() ggplot2::ggplot_build(p))$plot$scales$get_scales("fill")$get_breaks()); bk <- bk[!is.na(bk) & bk %in% names(PHASE_COLORS)]
+          if (length(bk)) paste0(": ", paste0(bk, " (", colour_words(unname(PHASE_COLORS[bk])), ")", collapse = ", ")) else "" }, error = function(e) "")),
         dose_response = paste("Open circles show replicates and sample symbols show means on a logarithmic dose axis.",
           if (sel1("error_type","none")!="none") paste("Whiskers show",error_type_words(sel1("error_type"),long=TRUE)) else ""),
         metric_explorer = paste(label_plain_text(p$labels$y),"versus",label_plain_text(p$labels$x)),
