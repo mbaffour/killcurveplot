@@ -128,7 +128,8 @@ suppressWarnings(testServer(app, {
     list(pos = as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + z$theme))[1], w = sz[1] / pmm[1], h = sz[2] / pmm[2],
          hits = env$legend_spot_hits(figure_obstacles(ggplot_build(z), pmm), sz[1] / pmm[1], sz[2] / pmm[2], just[1], just[2]),
          raw = unname(unlist(lapply(z$scales$scales, function(s) if (is.character(s$labels)) s$labels))), same = identical(fig_legend(z), klabs(legend_key_for(z)))) })
-  L$comp_text <- figure_legend_text_for(pl$main)
+  L$comp_text <- figure_legend_text_for(pl$main); L$comp_all_text <- compose_legend_text()
+  ck <- compose_legend_key(); L$comp_key <- klabs(ck); L$comp_key_one <- identical(L$comp_key, klabs(legend_key_for(pl$main)))
   L <<- L
 }))
 wr <- grepl("\n", L$labels, fixed = TRUE)
@@ -136,6 +137,9 @@ check("per-time comparison: the curves keep more than half of the panel (a 38-ch
 check("the long name is wrapped onto lines, whole, and the short names are not", sum(wr) == 1L && identical(gsub("\\s+", " ", trimws(gsub("\n", " ", L$labels[wr]))), long))
 o <- order(L$lab_y); gap <- diff(L$lab_y[o]) / diff(L$yr); need <- (lengths(strsplit(L$labels[o], "\n", fixed = TRUE))[-1] + lengths(strsplit(L$labels[o], "\n", fixed = TRUE))[-length(o)]) / 2 * L$line
 check("a wrapped label keeps the room of its lines from the next label", all(gap >= need * 0.98))
+check("its lines are of about one length (no last word alone)", min(nchar(trimws(strsplit(L$labels[wr], "\n", fixed = TRUE)[[1]]))) >= 8L)
+we <- env$wrap_even
+check("a name is wrapped onto lines of about one length, within the width", identical(we(long, 33L), c("Host strain K-12 with", "phage (MOI 0.01)")) && identical(we("Short", 33L), "Short") && all(nchar(we(long, 14L)) <= 14L))
 check("difference figure: the key with the long name is not over the curves (inside and clear, or beside the panel)",
       (identical(L$diff_pos, "inside") && identical(L$diff_hits, 0L)) || identical(L$diff_pos, "right"))
 check("its downloaded key still reads as the key on the figure", length(L$diff_labs) >= 2L && identical(L$diff_labs, L$diff_key))
@@ -144,6 +148,8 @@ check("composed figure: a key wider than its panel stays inside, its long name o
 check("the lines are of about one length (no last word alone)", all(vapply(L$comp, function(k) { z <- strsplit(grep("\n", k$raw, fixed = TRUE, value = TRUE)[1], "\n", fixed = TRUE)[[1]]; length(z) == 2L && min(nchar(z)) >= 12L }, NA)))
 check("the lysis curve's wrapped key covers nothing", identical(L$comp$main$hits, 0L))
 check("the downloaded key of each panel reads as its wrapped key", all(vapply(L$comp, function(k) k$same, NA)))
+check("the Compose tab's downloaded key is one key for panels with the same samples, as drawn in the first panel", length(L$comp_key) == 3L && isTRUE(L$comp_key_one))
+check("the Compose tab's legend text has no line break in a name", !grepl("\n", L$comp_all_text, fixed = TRUE) && grepl(long, L$comp_all_text, fixed = TRUE))
 check("the legend text names the sample on one line", grepl(long, paste(L$comp_text, collapse = " "), fixed = TRUE))
 
 cat(sprintf("\n%d passed, %d failed\n", pass, fail))

@@ -3252,6 +3252,12 @@ stack_clear <- function(t, h, keep = NULL, lo = 0, ord = order(t)) {
   }
   out
 }
+# v2.49.0: a name on lines of at most `width` characters, of about one length (not a last word alone). Returns the lines.
+wrap_even <- function(z, width) {
+  ln <- strwrap(z, width = width); n <- length(ln); if (n < 2L) return(ln)
+  for (w in seq(min(ceiling(nchar(z) / n) + 1L, width), width)) { l2 <- strwrap(z, width = w); if (length(l2) == n) return(l2) }
+  ln
+}
 # v2.49.0: the sample names of a figure's key wrapped onto lines of at most `width` characters, of about one length (plain-text names; a figure whose
 # names are typeset expressions is returned as it is). The key downloaded from the figure is wrapped with it.
 wrap_key_labels <- function(p, width) {
@@ -3260,10 +3266,7 @@ wrap_key_labels <- function(p, width) {
     sc <- sl$scales[[i]]
     if (!inherits(sc, "ScaleDiscrete") || !any(sc$aesthetics %in% c("colour", "fill", "shape", "linetype"))) next
     lb <- sc$labels; if (!is.character(lb)) next
-    sc2 <- sc$clone(); sc2$labels <- stats::setNames(vapply(lb, function(z) {
-      n <- length(strwrap(z, width = width)); if (n < 2L) return(z)
-      for (w in seq(ceiling(nchar(z) / n) + 1L, width)) if (length(strwrap(z, width = w)) == n) break      # lines of about one length, not a last word alone
-      paste(strwrap(z, width = w), collapse = "\n") }, ""), names(lb))
+    sc2 <- sc$clone(); sc2$labels <- stats::setNames(vapply(lb, function(z) paste(wrap_even(z, width), collapse = "\n"), ""), names(lb))
     sl$scales[[i]] <- sc2; done <- TRUE
   }
   if (!done) return(NULL)
@@ -20882,7 +20885,7 @@ server <- function(input, output, session) {
     if (!length(pl)) return(NULL)
     keys <- lapply(pl, function(z) tryCatch(legend_key_for(z), error = function(e) NULL))
     sig  <- vapply(pl, function(z) { en <- tryCatch(figure_key_entries(z), error = function(e) NULL)
-                                     if (is.null(en)) "" else paste(c(do.call(paste, c(en[c("label", "colour", "fill", "pch", "linetype")], sep = "|")), unlist(attributes(en)[c("has_point", "has_line", "has_bar")])), collapse = ";") }, "")
+                                     if (is.null(en)) "" else paste(c(do.call(paste, c(transform(en, label = gsub("\\s+", " ", label))[c("label", "colour", "fill", "pch", "linetype")], sep = "|")), unlist(attributes(en)[c("has_point", "has_line", "has_bar")])), collapse = ";") }, "")
     ok <- !vapply(keys, is.null, NA)
     if (!any(ok)) return(NULL)
     if (length(unique(sig[ok])) == 1L && all(nzchar(sig[ok]))) return(keys[ok][[1]])
@@ -22146,7 +22149,7 @@ server <- function(input, output, session) {
         pan_mm <- tryCatch(panel_dims_mm("per_time")[1], error = function(e) NA_real_); if (!is.finite(pan_mm) || pan_mm < 10) pan_mm <- 65
         max_ch <- max(8L, as.integer(floor((0.45 * pan_mm - 1) / mm_ch)) - 2L)
         raw_nm <- trimws(lab$name)
-        lines  <- lapply(raw_nm, function(z) if (nchar(z) > max_ch) strwrap(z, width = max_ch + 1L) else z)
+        lines  <- lapply(raw_nm, function(z) if (nchar(z) > max_ch) wrap_even(z, max_ch + 1L) else z)
         gap_sp <- if (!is.null(st) && nrow(st) && any(st$time %in% lab$time)) "   " else "  "     # a star at the last reading is wider than its marker
         lab$name <- vapply(lines, function(z) paste0(gap_sp, z, collapse = "\n"), "")
         n_line <- lengths(lines)

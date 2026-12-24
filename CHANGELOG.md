@@ -22,7 +22,7 @@
   the markers of every curve at that time.
 - **Separation from the reference.** Its asterisks are stacked the same way where curves coincide.
 
-Tests: `tests/test_v249_crowding.R` (37 checks, the demo data). The other figures render byte for byte as before
+Tests: `tests/test_v249_crowding.R` (41 checks, the demo data). The other figures render byte for byte as before
 (checked on 23 figures with six samples, 23 with three and 12 with a long name).
 
 ## v2.48.1 — 2026-12-24
