@@ -10684,7 +10684,11 @@ figure_key_tools_ui <- function(k) {
   sw <- checkboxInput(paste0(k, "_key_on_figure"), "Place the key on the figure", TRUE)
   if (identical(k, "analysis")) {
     is_axis <- paste0("['", paste(AXIS_NAMED_FIGURES, collapse = "','"), "'].indexOf(input.analysis_type) !== -1")
-    sw <- tagList(conditionalPanel(paste0("!(", is_axis, ")"), sw),
+    # v2.48.0: the fitted-curves figure is the Curve fitting tab's figure and follows that tab's switch; this tab's
+    # switch was shown for it and did nothing
+    sw <- tagList(conditionalPanel(paste0("!(", is_axis, ") && input.analysis_type !== 'fit_overlay'"), sw),
+                  conditionalPanel("input.analysis_type === 'fit_overlay'",
+                                   p(class = "kc-leg-help", style = "font-size:.78em;", "The key of this figure follows the switch on the Curve fitting tab (Place the key on the figure).")),
                   conditionalPanel(is_axis, checkboxInput("analysis_key_on_axis_figure", "Place the key on the figure", APP_DEFAULTS$analysis_key_on_axis_figure),
                                    p(class = "kc-leg-help", style = "font-size:.78em;margin-top:-6px;", "This figure names its samples on its axis or above its panels, so its key is off the figure unless you tick this.")))
   }

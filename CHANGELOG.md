@@ -24,6 +24,25 @@
 - **Metric summary**: a control that never reaches an event (marked *n.r.*) keeps its place in the sample order; it used to
   move to the right-hand end, behind the treatments.
 
+*Legend keys and legend text* (a review of every figure's key, key on the figure and legend text)
+- **Place the key on the figure** did nothing on the MOI dose-response and the replicate small multiples. Both now have a
+  working switch (off until ticked, as for the other figures that name their samples on an axis or above their panels).
+- The key of a **composed figure** cut off a panel heading longer than its entries; the key is now as wide as its widest
+  heading.
+- With its key on the figure, the **AUC**, **metric summary** and **time to threshold** figures put the key top left, over
+  the first sample's points. The key now goes to a corner that holds none of the figure's marks, or beside the panel when
+  no corner is free.
+- **Legend text**: axis names keep their spaces (*A550 relative to Uninfected*, not *A550relative to*); the landmark figure
+  names each marker and the phase figure each colour; a sample the figure draws no marker for is not given one; notes that
+  point into the app (*No times typed under Statistics > ...*) stay on the page; one *n* when every heatmap cell has the
+  same; the AUC baseline is named only when one is set.
+- **Separation from the reference**: its asterisks are explained (in the note and the legend text) and sit clear of the
+  markers.
+- **Dose-response**: the line joining samples of different colours is grey (it took the first sample's colour).
+- **Metric summary**: a sample with no value for a metric (the OD drop of a control that never lyses) is named in the note.
+- On the Analysis tab, the fitted-curves figure says that its key follows the Curve fitting tab's switch.
+- The main figure in panels: a sample given its own look in every panel is described per panel only.
+
 *Statistics*
 - Slopes compared with the control: a slope whose confidence interval includes 0 is called **flat** (*flat, the control
   falls*), with no % change of it; a warning when the lines were not fitted over the same readings.
@@ -40,7 +59,8 @@
   duration; the demo menu in the sidebar is no longer cut off.
 - **Statistics**: *Find a section* by a word in its title, with *Open all* / *Close all*.
 
-Tests: `tests/test_v248_improvements.R` (31 checks: hand-computed and known-truth curves, the demo data).
+Tests: `tests/test_v248_improvements.R` (47 checks: hand-computed and known-truth curves, the demo data; every analysis
+figure with its key switch on and off).
 
 ## v2.47.0 — 2026-12-24
 

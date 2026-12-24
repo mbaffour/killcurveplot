@@ -129,5 +129,67 @@ check("Statistics: a find-a-section box that is not a Shiny input (no type attri
       grepl('tags$input(id = "kc_stats_find"', src, fixed = TRUE) && grepl("kcStatsFind", src, fixed = TRUE) && grepl("Open all", src, fixed = TRUE))
 check("the Mann-Whitney floor is said of the unadjusted p", grepl("the unadjusted p cannot go below", src, fixed = TRUE))
 
+cat("\n--- the legend key and legend text of every analysis figure ---\n")
+klabs <- function(k) if (is.null(k)) character(0) else env$legend_key_labels(k)
+fig_legend <- function(p) {   # the labels of the legend ON the figure; character(0) for none
+  g <- env$kc_with_scratch_device(function() ggplot2::ggplotGrob(p)); i <- which(grepl("guide-box", g$layout$name, fixed = TRUE) & !vapply(g$grobs, inherits, NA, "zeroGrob"))
+  unlist(lapply(g$grobs[i], env$legend_key_labels)) }
+K <- list(); X <- list()
+suppressWarnings(testServer(app, {
+  S <- session$setInputs
+  ingest_data(env$make_demo_data("lysis"), "Demo"); do.call(S, env$APP_DEFAULTS)
+  v <- rv$od_vars; S(selected_samples = v, metrics_ref_sample = v[1], export_format = "svg"); session$flushReact()
+  for (ty in unname(env$ANALYSIS_FIGURE_CHOICES)) {
+    S(analysis_type = ty, analysis_key_on_axis_figure = TRUE, analysis_key_on_figure = TRUE, fit_key_on_figure = TRUE); p1 <- generate_analysis_plot(ty)
+    on <- fig_legend(p1); key <- klabs(legend_key_for(p1)); txt <- figure_legend_text_for(p1)
+    S(analysis_key_on_axis_figure = FALSE, analysis_key_on_figure = FALSE, fit_key_on_figure = FALSE); p0 <- generate_analysis_plot(ty)
+    K[[ty]] <- list(ph = is_placeholder_plot(p1), on = on, key = key, off = fig_legend(p0), key_off = klabs(legend_key_for(p0)), txt = txt)
+  }
+  S(analysis_key_on_axis_figure = TRUE, analysis_key_on_figure = TRUE, fit_key_on_figure = TRUE, analysis_type = "auc")
+  pa <- generate_analysis_plot("auc")
+  X$auc_pos <- as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + pa$theme))[1]
+  X$auc_xy  <- as.numeric(ggplot2::calc_element("legend.position.inside", ggplot2::theme_get() + pa$theme))
+  X$corner  <- slot_key_corner(pa, flip = FALSE, n_entries = 3, kind = "auc")
+  S(analysis_type = "metric_summary", analysis_metrics = "od_drop"); X$ms_note <- paste(attr(generate_analysis_plot("metric_summary"), "figure_note"), collapse = " ")
+  S(analysis_type = "od_at_times", extract_times = ""); X$odt <- figure_legend_text_for(generate_analysis_plot("od_at_times"))
+  X$odt_note <- paste(attr(generate_analysis_plot("od_at_times"), "figure_note"), collapse = " ")
+  ingest_data(env$make_demo_data("moi_series"), "Demo"); do.call(S, env$APP_DEFAULTS)
+  v <- rv$od_vars; S(selected_samples = v, metrics_ref_sample = v[1], analysis_type = "dose_response", analysis_key_on_axis_figure = FALSE); session$flushReact()
+  pdr <- generate_analysis_plot("dose_response"); li <- which(vapply(pdr$layers, function(l) inherits(l$geom, "GeomLine"), NA))
+  X$dose_line <- unique(unlist(lapply(li, function(i) pdr$layers[[i]]$aes_params$colour)))
+  X$dose_pts  <- length(unique(ggplot_build(pdr)$data[[length(pdr$layers)]]$colour))
+  K <<- K; X <<- X
+}))
+ok_on  <- vapply(K, function(a) !isTRUE(a$ph) && length(a$on) >= 2L && identical(a$on, a$key), NA)
+ok_off <- vapply(K, function(a) length(a$off) == 0L && identical(a$key_off, a$key), NA)
+check(paste0("all ", length(K), " analysis figures: with its key switch on, the figure carries the key, entry for entry the same as the downloaded key",
+             if (!all(ok_on)) paste0(" [not: ", paste(names(K)[!ok_on], collapse = ", "), "]")), length(K) >= 21L && all(ok_on))
+check(paste0("and with the switch off none carries a key, while the downloaded key stays the same", if (!all(ok_off)) paste0(" [not: ", paste(names(K)[!ok_off], collapse = ", "), "]")), all(ok_off))
+check("the dose-response and small-multiples figures are in the group whose key is off the figure until asked for",
+      all(c("dose_response", "replicate_facets") %in% env$AXIS_NAMED_FIGURES) && length(K$dose_response$on) == 2L && length(K$replicate_facets$on) == 3L)
+check("every analysis figure has a legend text that names what it shows", all(vapply(K, function(a) is.character(a$txt) && nchar(a$txt) > 30, NA)))
+check("AUC with its key on the figure: the key is in a corner that holds none of the figure's marks (top left holds the control's)",
+      identical(X$auc_pos, "inside") && X$corner$hits == 0 && X$corner$all[["top-left"]] > 0 && !identical(X$corner$corner, "top-left") && X$auc_xy[1] > 0.5)
+check("legend text: an axis name keeps its spaces", grepl("A550 relative to Uninfected", K$normalized$txt, fixed = TRUE) && grepl("A550 minus Uninfected", K$difference$txt, fixed = TRUE) &&
+        identical(env$label_plain_text(env$label_with_subscripts("A550 relative to OD600 of X")), "A550 relative to OD600 of X"))
+check("legend text: the asterisks of the difference figure are explained", grepl("Asterisks: the sample differs from 'Uninfected' at that time", K$difference$txt, fixed = TRUE))
+check("legend text: the landmark figure names each marker, and gives its samples as lines only",
+      grepl("open circles, lag end", K$landmarks$txt, fixed = TRUE) && grepl("filled squares, trough", K$landmarks$txt, fixed = TRUE) && grepl("Uninfected (black);", K$landmarks$txt, fixed = TRUE))
+check("legend text: the phase figure names each phase's colour", grepl("lag (grey)", K$phases$txt, fixed = TRUE) && grepl("lysis (orange)", K$phases$txt, fixed = TRUE))
+check("legend text: a sample the figure draws no marker for is given none (lysed fraction: the control never reaches one half)",
+      grepl("Uninfected (black);", K$lysed_fraction$txt, fixed = TRUE) && grepl("Phage MOI 10 (orange, filled squares)", K$lysed_fraction$txt, fixed = TRUE))
+check("legend text: notes that point into the app stay on the page (OD at chosen times with no times typed)",
+      grepl("Statistics > OD at chosen times", X$odt_note, fixed = TRUE) && !grepl(" > ", X$odt, fixed = TRUE))
+check("legend text: one n when every heatmap cell has the same; the AUC baseline only when one is set; the correction by its name",
+      grepl("mean of n = 3.", K$heatmap$txt, fixed = TRUE) && grepl("Trapezoidal integration.", K$auc$txt, fixed = TRUE) && !grepl("above the baseline", K$auc$txt, fixed = TRUE) &&
+        grepl("by \u0160id\u00e1k", K$per_time$txt, fixed = TRUE))
+check("metric summary: a sample with no value for a metric that is not an event is named in the note", grepl("No value (no point drawn): OD drop", X$ms_note, fixed = TRUE) && grepl("Uninfected", X$ms_note, fixed = TRUE))
+check("dose-response: the line that joins samples of different colours is grey", identical(X$dose_line, "grey40") && X$dose_pts >= 4L)
+sk <- list(grid::rectGrob(), grid::rectGrob()); for (i in 1:2) { attr(sk[[i]], "width_in") <- 0.6; attr(sk[[i]], "height_in") <- 0.3 }
+st <- env$stack_legend_keys(sk, c("a Main", "b Specific growth rate vs time, a long panel name"), size = 7)
+hw <- env$kc_with_scratch_device(function() grid::convertWidth(grid::grobWidth(grid::textGrob("b Specific growth rate vs time, a long panel name", gp = grid::gpar(fontsize = 7, fontface = "bold"))), "in", valueOnly = TRUE))
+check("a stacked key (composed figure, panels) is as wide as its widest panel heading", attr(st, "width_in") >= hw && attr(st, "width_in") > 0.6)
+check("Analysis tab: the fitted-curves figure says which switch its key follows", grepl("follows the switch on the Curve fitting tab", src, fixed = TRUE))
+
 cat(sprintf("\n%d passed, %d failed\n", pass, fail))
 if (fail > 0) quit(status = 1)
