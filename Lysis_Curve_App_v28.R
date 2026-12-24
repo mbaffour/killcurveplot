@@ -10452,7 +10452,11 @@ stack_legend_keys <- function(keys, titles, font = "sans", size = 7, margin_mm =
                                                vp = grid::viewport(x = 0, just = "left", width = grid::unit(attr(keys[[i]], "width_in"), "in")))
     hs[[length(hs) + 1L]] <- grid::unit(attr(keys[[i]], "height_in"), "in")
   }
-  key <- gtable::gtable(widths = grid::unit(max(vapply(keys, function(k) attr(k, "width_in"), 0)), "in"), heights = do.call(grid::unit.c, hs))
+  # v2.48.0: as wide as its widest heading too (a panel name longer than its entries was cut off at the key's edge)
+  head_in <- tryCatch(kc_with_scratch_device(function() vapply(titles, function(t)
+    grid::convertWidth(grid::grobWidth(grid::textGrob(t, gp = grid::gpar(fontsize = size, fontface = "bold", fontfamily = font))), "in", valueOnly = TRUE), 0)),
+    error = function(e) nchar(titles) * size * 0.6 / 72) + 2 * margin_mm / 25.4
+  key <- gtable::gtable(widths = grid::unit(max(c(vapply(keys, function(k) attr(k, "width_in"), 0), head_in)), "in"), heights = do.call(grid::unit.c, hs))
   for (i in seq_along(parts)) key <- gtable::gtable_add_grob(key, parts[[i]], t = i, l = 1, name = paste0("part-", i), clip = "off")
   dims <- kc_with_scratch_device(function() c(grid::convertWidth(sum(key$widths), "in", valueOnly = TRUE), grid::convertHeight(sum(key$heights), "in", valueOnly = TRUE)))
   attr(key, "width_in") <- dims[1]; attr(key, "height_in") <- dims[2]
@@ -10668,14 +10672,16 @@ KC_A11Y_CSS <- paste(
 # v2.29.1 (audit gap 1): the metric summary, AUC, time to threshold and per-time figures name their samples on the axis (or
 # at the line ends), so they carry no key by default. The Analysis tab shows ONE switch at a time: for those figures it is
 # their own (off unless ticked), for every other figure the tab's switch as before.
-AXIS_NAMED_FIGURES <- c("metric_summary", "time_to_threshold", "per_time", "auc")
+# v2.48.0: the MOI dose-response (the MOI axis names its samples) and the replicate small multiples (each panel is titled
+# with its sample) are in this group too: their ordinary switch was shown ticked and did nothing
+AXIS_NAMED_FIGURES <- c("metric_summary", "time_to_threshold", "per_time", "auc", "dose_response", "replicate_facets")
 figure_key_tools_ui <- function(k) {
   sw <- checkboxInput(paste0(k, "_key_on_figure"), "Place the key on the figure", TRUE)
   if (identical(k, "analysis")) {
     is_axis <- paste0("['", paste(AXIS_NAMED_FIGURES, collapse = "','"), "'].indexOf(input.analysis_type) !== -1")
     sw <- tagList(conditionalPanel(paste0("!(", is_axis, ")"), sw),
                   conditionalPanel(is_axis, checkboxInput("analysis_key_on_axis_figure", "Place the key on the figure", APP_DEFAULTS$analysis_key_on_axis_figure),
-                                   p(class = "kc-leg-help", style = "font-size:.78em;margin-top:-6px;", "This figure names its samples on its axis, so its key is off the figure unless you tick this.")))
+                                   p(class = "kc-leg-help", style = "font-size:.78em;margin-top:-6px;", "This figure names its samples on its axis or above its panels, so its key is off the figure unless you tick this.")))
   }
   div(class = "kc-key-tools", style = "margin-top:8px;", sw, uiOutput(paste0(k, "_legend_text")))
 }
@@ -21371,9 +21377,11 @@ server <- function(input, output, session) {
         summ <- summ[order(summ$series, summ$moi), , drop = FALSE]
         series_levels <- unique(summ$series[order(match(as.character(summ$sample), samps))])
         # series colour = colour of the series' first sample (selection order)
+        # v2.48.0: a series whose samples have different colours is joined by a grey line (it used to take the first
+        # sample's colour, so an orange line ran through blue and green points)
         series_col <- vapply(series_levels, function(sr) {
-          smp <- samps[samps %in% as.character(summ$sample[summ$series == sr])][1]
-          unname(cols[smp]) }, "")
+          smp <- samps[samps %in% as.character(summ$sample[summ$series == sr])]
+          if (length(unique(unname(cols[smp]))) > 1L) "grey40" else unname(cols[smp[1]]) }, "")
         leg_xy <- list(x = log10(summ$moi), y = summ$mean)
         g <- ggplot(summ, aes(x = moi, y = mean))
         for (sr in series_levels) {
@@ -21879,9 +21887,12 @@ server <- function(input, output, session) {
         n_pan <- length(smp)
         fig_notes <- c(fig_notes, "Thin lines: the replicates, darkest = replicate 1 and lighter for the next ones (three shades, repeated beyond three); bold: the mean. The y axis is shared by all panels.")
         g <- ggplot() +
-          geom_line(data = rp, aes(x = time, y = value, group = curve, color = col), linewidth = lw * 0.5) +
+          geom_line(data = rp, aes(x = time, y = value, group = curve, color = col), linewidth = lw * 0.5, show.legend = FALSE) +
           geom_line(data = pd, aes(x = time, y = mean_value, group = panel, color = col), linewidth = lw * 1.3) +
-          scale_color_identity() +
+          # v2.48.0: with its key switch ticked the figure carries the key (one bold line per sample, in its colour);
+          # two samples drawn in one colour cannot be told apart by a colour key, so then there is none
+          (if (axis_key && !anyDuplicated(unname(cols[smp]))) scale_color_identity(guide = "legend", breaks = unname(cols[smp]), labels = unname(labs_m[smp]), name = NULL)
+           else scale_color_identity()) +
           facet_wrap(~ panel, ncol = if (n_pan <= 3) n_pan else ceiling(sqrt(n_pan)), labeller = facet_strip_labeller(levels(pd$panel))) +
           scale_x_continuous(breaks = scales::breaks_pretty(n = 3)) +
           labs(x = x_label_obj(), y = axis_y_label(y_axis_label_now()))
@@ -22227,8 +22238,8 @@ server <- function(input, output, session) {
     if (type == "heatmap")        p <- p + theme(legend.position = "right")
     if (type == "phenotype_heatmap")   # v2.19: a tile figure: the colour key sits outside, no grid
       p <- p + theme(legend.position = "right", panel.grid = element_blank())
-    if (type == "dose_response" && isTRUE(dose_no_legend))
-      p <- p + theme(legend.position = "none")   # x axis already says it; the key would hide points
+    if (type == "dose_response" && isTRUE(dose_no_legend) && !axis_key)
+      p <- p + theme(legend.position = "none")   # x axis already says it; the key would hide points (v2.48.0: unless its switch is ticked)
     if (type == "landmarks")   # nine legend entries: outside, never over the curves
       p <- p + theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA))
     if (type == "phases")      # v2.20: the phase key sits outside the panel, never over the strips
@@ -22237,8 +22248,8 @@ server <- function(input, output, session) {
       p <- p + theme(legend.position = "none")
     if (type %in% c("per_time", "auc") && !axis_key)   # v2.22: the curves are labelled at their ends / the x axis names the samples
       p <- p + theme(legend.position = "none")
-    if (type == "replicate_facets")    # v2.21: strips name the samples (like the metric summary's facets)
-      p <- p + theme(legend.position = "none",
+    if (type == "replicate_facets")    # v2.21: strips name the samples (like the metric summary's facets); v2.48.0: the key beside the panels when asked for
+      p <- p + theme(legend.position = if (axis_key) "right" else "none",
                      strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
     if (type == "od_at_times" && !key_inside_panel)   # v2.21: bars fill the panel, so the key sits outside (v2.29.3: unless a corner of a composed panel is free)
@@ -22310,6 +22321,17 @@ server <- function(input, output, session) {
       attr(p,"kc_summary_n") <- summ$n
       attr(p,"kc_summary_boot") <- used_boot
     }
+    # v2.48.0: the key of a figure that names its samples on its axis, when it is placed on the figure by "Inside: the
+    # emptiest corner". These figures gave the placement no positions, so the key always went top left, over the first
+    # sample's points. Now: the corner whose box holds none of the figure's marks; with none free, beside the panel (inside
+    # a composed panel: the corner holding the fewest).
+    if (axis_key && type %in% c("metric_summary", "auc", "time_to_threshold") && !nzchar(af_leg) &&
+        sel1("legend_position", "right") %in% c("inside-auto", "inside-clear") &&
+        identical(tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], error = function(e) ""), "inside")) {
+      sk <- tryCatch(slot_key_corner(p, flip = af_flip, n_entries = length(samps), label_chars = max(nchar(unname(labs_v)), 1), kind = type), error = function(e) NULL)
+      if (!is.null(sk)) p <- p + (if (sk$hits == 0 || isTRUE(panel_ctx$inside) || !is.null(panel)) inside_legend_theme(sk$corner)
+                                  else theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA)))
+    }
     if (length(fig_notes)) attr(p, "figure_note") <- fig_notes   # v2.21: shown by output$analysis_figure_note
     if (type %in% AXIS_NAMED_FIGURES) attr(p, "kc_axis_type") <- type   # v2.29.1: legend_key_for() cuts its key from the legend this figure shows when its switch is on
     if (type == "auc") { attr(p, "kc_auc_left") <- auc_left; attr(p, "kc_auc_fits") <- auc_fits }
@@ -22320,6 +22342,49 @@ server <- function(input, output, session) {
     p
   }
   
+  # v2.48.0: for a figure with one slot per sample (dots, bars, a mean line, whiskers, stars): how many of its marks lie
+  # in the box a key takes in each corner. Read from the built figure: every layer's positions as fractions of its
+  # panel (bars and text included, which legend_obstacles() leaves out for the curve figure), a flipped figure turned.
+  # A corner belongs to one facet (top left = the first, ...); a corner with no facet under it (a short last row) is free.
+  # list(corner, hits): the corner holding the fewest marks, ties in the order top-left, top-right, bottom-left, bottom-right.
+  slot_key_corner <- function(p, flip = FALSE, n_entries = 3, label_chars = 12, kind = "main") {
+    b <- kc_with_scratch_device(function() ggplot2::ggplot_build(p)); lay <- b$layout$layout
+    pmm <- tryCatch(if (fixed_mode()) panel_dims_mm(kind) else panel_mm_for(NULL), error = function(e) c(65, 65))
+    box <- NULL
+    if (fixed_mode()) { sz <- legend_box_mm(p, 1L); if (!is.null(sz) && all(is.finite(sz)) && all(sz > 0)) box <- pmin(sz / pmm + 0.03, 0.95) }
+    if (is.null(box)) box <- inside_legend_box(n_entries, label_chars, font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4))
+    nr <- max(lay$ROW); nc <- max(lay$COL)
+    host <- list("top-left" = c(1L, 1L), "top-right" = c(1L, max(lay$COL[lay$ROW == 1L])), "bottom-left" = c(nr, 1L), "bottom-right" = c(nr, nc))
+    num <- function(d, k) if (!is.null(d[[k]])) suppressWarnings(as.numeric(d[[k]])) else NULL
+    hits <- vapply(names(host), function(cn) {
+      k <- lay$PANEL[lay$ROW == host[[cn]][1] & lay$COL == host[[cn]][2]]; if (!length(k)) return(0)
+      pp <- b$layout$panel_params[[as.integer(k[1])]]
+      xr <- if (flip) pp$y.range else pp$x.range; yr <- if (flip) pp$x.range else pp$y.range   # the ranges of the x / y aesthetics (a flipped panel swaps them)
+      if (length(xr) != 2L || length(yr) != 2L || !all(is.finite(c(xr, yr))) || diff(xr) <= 0 || diff(yr) <= 0) return(0)
+      dat <- lapply(b$data, function(d) if (is.data.frame(d) && "PANEL" %in% names(d)) d[as.character(d$PANEL) == as.character(k[1]), , drop = FALSE] else d)
+      fb <- list(layout = list(panel_params = list(list(x.range = xr, y.range = yr))), data = dat, plot = b$plot)
+      ob <- legend_obstacles(fb, if (flip) rev(pmm) else pmm)
+      ex <- do.call(rbind, lapply(seq_along(dat), function(i) {   # bars (their whole box), and text (stars, "n.r.") at its anchor
+        d <- dat[[i]]; g <- b$plot$layers[[i]]$geom; if (!is.data.frame(d) || !nrow(d)) return(NULL)
+        nx <- function(v) (v - xr[1]) / diff(xr); ny <- function(v) (v - yr[1]) / diff(yr)
+        if (inherits(g, c("GeomRect", "GeomBar")) && !is.null(num(d, "xmin")) && !is.null(num(d, "ymin"))) {
+          gr <- expand.grid(i = seq_len(nrow(d)), fx = seq(0, 1, by = 0.25), fy = seq(0, 1, by = 0.05))
+          return(data.frame(u = nx(num(d, "xmin")[gr$i] + gr$fx * (num(d, "xmax") - num(d, "xmin"))[gr$i]),
+                            v = ny(num(d, "ymin")[gr$i] + gr$fy * (num(d, "ymax") - num(d, "ymin"))[gr$i])))
+        }
+        if (inherits(g, "GeomText") && !is.null(num(d, "x")) && !is.null(num(d, "y"))) {
+          v <- ny(num(d, "y")); v[!is.finite(v)] <- ifelse(num(d, "y")[!is.finite(v)] > 0, 1, 0)   # -Inf / Inf = the panel's edge
+          return(data.frame(u = nx(num(d, "x")), v = v))
+        }
+        NULL }))
+      ob <- rbind(ob, ex); ob <- ob[is.finite(ob$u) & is.finite(ob$v), , drop = FALSE]
+      if (flip) ob <- data.frame(u = ob$v, v = ob$u)
+      if (!nrow(ob)) return(0)
+      inx <- if (grepl("left", cn)) ob$u <= box[1] else ob$u >= 1 - box[1]; iny <- if (grepl("top", cn)) ob$v >= 1 - box[2] else ob$v <= box[2]
+      sum(inx & iny)
+    }, 0)
+    list(corner = names(hits)[which.min(hits)], hits = min(hits), all = hits)
+  }
   # v2.28.3: a figure tab's "Place the key on the figure" switch: off hides the legend on the figure (the downloaded key
   # is still cut from the same legend, so the two always match); attributes (figure notes, a matrix legend) are kept
   key_switch <- function(p, k) {
