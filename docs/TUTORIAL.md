@@ -404,7 +404,7 @@ legend listing only its samples, laid out on the grid with the panel letters. Wi
 emptiest corner (auto)* each panel's legend always stays inside its panel, in the corner with the least data (measured
 against the axis, so the empty part of a log axis counts as free). Since v2.49.0 a legend that would still cover the
 curves there moves to a clear place inside the panel, in up to three columns, and a name too long for the panel is
-wrapped; in a panel with no clear place it sits where it covers the least. *One legend for all panels* puts a single legend
+wrapped; in a panel with no clear place it sits where it covers the least, and the note under the figure names that panel. *One legend for all panels* puts a single legend
 in the block of panels instead.
 
 **Move a panel's legend by dragging it** (v2.27.4): each panel's legend has its own handle on the figure. Drop it where

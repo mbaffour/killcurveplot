@@ -41,6 +41,8 @@ klabs <- function(k) if (is.null(k)) character(0) else env$legend_key_labels(k)
 gt_layers <- function(p, cl) which(vapply(p$layers, function(l) class(l$geom)[1], "") == cl)
 
 R <- list()
+NOTES <- character(0)
+env$showNotification <- function(ui, ...) { NOTES <<- c(NOTES, paste(as.character(ui), collapse = " ")); invisible(NULL) }
 suppressWarnings(testServer(app, {
   S <- session$setInputs
   ingest_data(env$make_demo_data("moi_series"), "Demo"); do.call(S, env$APP_DEFAULTS)
@@ -77,6 +79,7 @@ suppressWarnings(testServer(app, {
                  normalized = key_state(key_switch(with_panels_inside(generate_analysis_plot("normalized")), "compose")))
   R$base_growth <- key_state(key_switch(with_panels_inside(generate_analysis_plot("growth_rate")), "compose"))
   R$crowded <- names(pl)[vapply(pl, function(z) isTRUE(attr(z, "kc_key_crowded")), NA)]
+  R$crowded_tags <- compose_info()$key_crowded; R$cnote <- paste(unlist(output$compose_note$html), collapse = " ")
   R$comp_key_same <- vapply(pl, function(z) { k <- klabs(legend_key_for(z)); f <- fig_legend(z); !length(f) || identical(k, f) }, NA)
   R$comp_ncol <- vapply(pl, function(z) { n <- tryCatch(z$guides$guides$colour$params$ncol, error = function(e) NULL); if (is.null(n)) 1L else as.integer(n) }, 1L)
   pw <- patchwork::wrap_plots(pl$main, pl$normalized); R$pw_same <- identical(uncrowd_inside_key(pw, "main", panel = TRUE), pw)
@@ -100,7 +103,9 @@ check("composed figure: every panel with a key keeps it inside the panel", all(v
 check("the lysis curve's key is clear of everything the panel draws, in more than one column", identical(R$comp$main$hits, 0L) && R$comp_ncol[["main"]] >= 2L && length(R$comp$main$labs) == 6L)
 check("a key with no clear place covers less than the corner rule left it covering", R$comp$normalized$hits < R$base$normalized$hits && R$comp$normalized$w < 0.96)
 check("a panel that is busy everywhere (growth rate with its bands) keeps its key inside, covering no more than before", identical(R$comp$growth_rate$pos, "inside") && R$comp$growth_rate$hits <= R$base_growth$hits)
-check("the panels with no clear place are marked, so one message can name them", setequal(R$crowded, c("normalized", "growth_rate")))
+check("the panels with no clear place are marked", setequal(R$crowded, c("normalized", "growth_rate")))
+check("the note under the composed figure names them by their letters (b, c), in one sentence", identical(R$crowded_tags, c("b", "c")) && grepl("No place inside panels b, c is clear", R$cnote, fixed = TRUE))
+check("and it is a note, not a pop-up: building the figure shows no notification about the key", !any(grepl("No place inside|covers the least", NOTES)))
 check("an analysis figure on its own: the key is clear inside, or beside the panel", (identical(R$alone$pos, "inside") && identical(R$alone$hits, 0L)) || identical(R$alone$pos, "right"))
 check("a figure already put together from panels is left as it is", isTRUE(R$pw_same))
 check("a key dragged on an analysis figure stays where it was dropped, even over the curves", identical(R$dragged$pos, "inside") && isTRUE(all.equal(R$dragged$at, c(0.5, 0.5), tolerance = 0.05)))

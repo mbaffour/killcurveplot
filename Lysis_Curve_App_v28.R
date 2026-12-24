@@ -23011,12 +23011,10 @@ server <- function(input, output, session) {
     # v2.49.0: a panel's key stays inside it, in a place clear of its curves (up to three columns, long names wrapped), or where it covers the least
     plots   <- setNames(lapply(names(plots), function(nm) { ty <- sub(":.*$", "", nm)
       if (identical(nm, "main") || ty %in% ANALYSIS_FIGURE_CHOICES) uncrowd_inside_key(plots[[nm]], ty, panel = TRUE) else plots[[nm]] }), names(plots))
+    # (said in the note under the figure, not in a pop-up: it stays while it is true and does not come back on every build or export)
     crowded <- which(vapply(plots, function(z) isTRUE(attr(z, "kc_key_crowded")), NA))
-    if (length(crowded)) {
-      lt <- if (isTRUE(input$compose_tags %||% TRUE) && max(crowded) <= 26L) (if (identical(sel1("compose_tag_case", "a"), "A")) LETTERS else letters)[crowded] else as.character(crowded)
-      guard_notify("legend_crowded", paste0("No place inside panel", if (length(lt) > 1L) "s " else " ", paste(lt, collapse = ", "), " is clear of what ", if (length(lt) > 1L) "they draw" else "it draws",
-                                            ", so the key is where it covers the least. Fewer samples in the panel, or the key hidden there, would clear it."), "message")
-    }
+    key_crowded <- if (!length(crowded)) character(0) else if (isTRUE(input$compose_tags %||% TRUE) && max(crowded) <= 26L)
+      (if (identical(sel1("compose_tag_case", "a"), "A")) LETTERS else letters)[crowded] else as.character(crowded)
     n <- length(plots)
     ncol    <- min(num_or(sel1("compose_ncol"), 2, 1, 12), max(n, 1L))      # (round 3: 1 / 2 in the box; never NA)
     rows    <- if (n) ceiling(n / ncol) else 0L
@@ -23055,6 +23053,7 @@ server <- function(input, output, session) {
     list(plot = fig, n = n, ncol = ncol, rows = rows, skipped = skipped,
          types = unique(sub(":.*$", "", names(plots))), width_mm = sz_mm[1], height_mm = sz_mm[2],
          panels = plots,   # v2.29.0: the composed panels themselves (their keys and legend text)
+         key_crowded = key_crowded,   # v2.49.0: the panels (by letter or number) whose key has no clear place inside
          size_clamped = isTRUE(attr(sz_mm, "clamped")))
   })
   compose_size_in <- function() { i <- compose_info(); c(safe_figure_size_in(i$width_mm / 25.4, i$height_mm / 25.4)) }
@@ -23084,7 +23083,10 @@ server <- function(input, output, session) {
       if (length(i$skipped))
         span(style = "color:#856404;", " Left out (not available for this selection): ",
              paste(i$skipped, collapse = "; "), "."),
-      if (nzchar(warn)) span(style = "color:#856404;", warn))
+      if (nzchar(warn)) span(style = "color:#856404;", warn),
+      if (length(i$key_crowded))
+        span(style = "color:#856404;", sprintf(" No place inside panel%s %s is clear of what %s, so the key is where it covers the least. Fewer samples in the panel, or the key hidden there, would clear it.",
+                                               if (length(i$key_crowded) > 1L) "s" else "", paste(i$key_crowded, collapse = ", "), if (length(i$key_crowded) > 1L) "they draw" else "it draws")))
   })
 
   output$downloadComposedFigure <- downloadHandler(

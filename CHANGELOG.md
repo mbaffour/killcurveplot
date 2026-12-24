@@ -10,7 +10,7 @@
   inside the panel that is clear, in up to three columns. A key wider than its panel (a long sample name) has the name
   wrapped onto lines of about one length; the downloaded key is wrapped the same and the legend text keeps the name on
   one line. When no place inside is clear (a panel that is busy everywhere), the key stays inside where it covers the
-  least and a message names the panel. Panels keep their size and their keys, as agreed for multi-panel figures.
+  least and the note under the composed figure names the panel. Panels keep their size and their keys, as agreed for multi-panel figures.
 - **The same check on an analysis figure on its own** (one column there): a clear place inside, else the key goes
   beside the panel, which keeps its size. A key that covers nothing is not moved, and a place you chose (a fixed
   corner, a dragged key, the figure's own legend setting) is kept.
@@ -22,7 +22,7 @@
   the markers of every curve at that time.
 - **Separation from the reference.** Its asterisks are stacked the same way where curves coincide.
 
-Tests: `tests/test_v249_crowding.R` (41 checks, the demo data). The other figures render byte for byte as before
+Tests: `tests/test_v249_crowding.R` (43 checks, the demo data). The other figures render byte for byte as before
 (checked on 23 figures with six samples, 23 with three and 12 with a long name).
 
 ## v2.48.1 — 2026-12-24
