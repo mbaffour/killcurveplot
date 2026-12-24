@@ -620,7 +620,9 @@ that figure only. **Match main plot box** (fixed size) gives it the plotting box
 layout. **Square plotting boxes across figures** (Axis Settings) keeps every plotting box square, in either size mode.
 The **AUC** figure starts with one dot per replicate, the mean and the interval (bars stay if a file saved them), keeps
 its page at the journal size unless you untick **Keep the whole AUC figure at journal width and height**, and puts the
-sample names on the left from six samples (**Sample labels**: Automatic, On the left, Below). When a replicate's AUC window
+sample names on the left from six samples (**Sample labels**: Automatic, On the left, Below). When the sample names are
+so long that the panel would get less than 40 % of its set size on that page, the figure is drawn larger than the page
+and the panel keeps its size (a message says so); shorten the names or put them below to stay on the page. When a replicate's AUC window
 is clipped (a time window you set runs past its readings, or it stops before the end of the run), the stars are hidden
 and the note under the figure says which.
 

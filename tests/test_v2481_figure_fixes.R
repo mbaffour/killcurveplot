@@ -39,6 +39,11 @@ suppressWarnings(testServer(app, {
   b <- ggplot_build(pt); li <- max(which(R$pt_layers == "GeomText")); d <- b$data[[li]]
   R$lab <- data.frame(label = trimws(d$label), y = d$y, x = d$x); R$yr <- b$layout$panel_params[[1]]$y.range
   R$line_pt <- nin("legend_font_size", 14) * 0.3528 * 1.2 / nin("panel_height_mm", nin("panel_width_mm", 65)); R$names <- unname(resolve_aesthetics(v)$leg_labels)
+  # the figure's own settings: a panel 40 mm high, a linear y axis with a typed range, its own tick step
+  S(y_scale_type = "linear", afig_per_time__panel_h = 40, afig_per_time__ymin = 0, afig_per_time__ymax = 2, afig_per_time__xstep = 45); session$flushReact()
+  pt2 <- generate_analysis_plot("per_time"); b2 <- ggplot_build(pt2); l2 <- max(which(vapply(pt2$layers, function(l) class(l$geom)[1], "") == "GeomText"))
+  R$own <- list(y = b2$data[[l2]]$y, yr = b2$layout$panel_params[[1]]$y.range, x = xb(pt2), line = nin("legend_font_size", 14) * 0.3528 * 1.2 / 40, ph = panel_dims_mm("per_time")[2])
+  S(y_scale_type = "log", afig_per_time__panel_h = NA, afig_per_time__ymin = NA, afig_per_time__ymax = NA, afig_per_time__xstep = NA); session$flushReact()
   S(analysis_type = "phenotype_heatmap"); ph <- generate_analysis_plot("phenotype_heatmap")
   R$ph_labs <- as.character(ggplot_build(ph)$layout$panel_params[[1]]$x$get_labels()); R$ph_n <- length(unique(ph$data$metric))
   R <<- R
@@ -53,6 +58,10 @@ check("with the main figure's ticks left to ggplot, the analysis figure's are to
 check("per-time comparison: the end labels are plain text placed by the app (no repelled labels)", !any(grepl("Repel", R$pt_layers)) && nrow(R$lab) == 6L && setequal(R$lab$label, R$names))
 gap <- diff(sort(R$lab$y)) / diff(R$yr)
 check("every end label is at least one line of text from the next (six curves, four ending together at the floor)", all(gap >= R$line_pt * 0.98) && all(R$lab$y > R$yr[1] & R$lab$y < R$yr[2]))
+check("the figure's own settings are read (panel 40 mm high, y to 2, a tick every 45 min)", isTRUE(all.equal(R$own$ph, 40)) && isTRUE(all.equal(R$own$yr, c(0, 2))))
+check("the figure's own tick step wins over the main figure's, and draws no tick in the label area past the last reading", length(R$own$x) >= 3L && all(R$own$x %% 45 == 0) && any(R$own$x %% 60 != 0) && max(R$own$x) <= ceiling(R$tmax / 45) * 45)
+check("its own panel height and a typed linear y range: the end labels are still a line apart, inside the panel",
+      all(diff(sort(R$own$y)) / diff(R$own$yr) >= R$own$line * 0.98) && all(R$own$y > R$own$yr[1] & R$own$y < R$own$yr[2]))
 check("phenotype heatmap: more than four metrics are turned, each name on one line", R$ph_n > 4L && length(R$ph_labs) == R$ph_n && !any(grepl("\n", R$ph_labs, fixed = TRUE)))
 
 cat("\n--- the AUC figure with long sample names ---\n")

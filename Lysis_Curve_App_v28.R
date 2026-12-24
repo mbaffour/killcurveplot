@@ -14076,7 +14076,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                               "Axis title, range, tick step and text size: This figure's own settings"),
                   conditionalPanel("input.panel_size_mode == 'fixed'",
                     checkboxInput("auc_lock_size","Keep the whole AUC figure at journal width and height",TRUE),
-                    helpText("An explicit AUC panel size takes priority. In fit mode the export dimensions set the page.")),
+                    helpText("An explicit AUC panel size takes priority. In fit mode the export dimensions set the page. With sample names too long to leave room for the panel on the page, the figure is drawn larger than the page and the panel keeps its size.")),
                   p(style = "font-size:.78em;color:#777;",
                     "The area under each replicate curve (baseline and window as set under Statistics > Area under the curve), the mean and the main ",
                     "figure's error measure. The table with the relative AUC and the comparisons is on the Statistics tab.")),
@@ -22051,9 +22051,11 @@ server <- function(input, output, session) {
           tr <- function(v) if (logy) log10(v) else v
           yy <- c(pd$mean_value, pk$lo, pk$hi, if (!is.null(st) && nrow(st)) st$y); yy <- yy[is.finite(yy) & (!logy | yy > 0)]
           r0 <- range(tr(yy)); ex <- if (logy) c(0.05, 0.05) else c(0.04, 0.12); rr <- c(r0[1] - ex[1] * diff(r0), r0[2] + ex[2] * diff(r0))
-          ph <- nin("panel_height_mm", nin("panel_width_mm", 65)); if (!is.finite(ph) || ph < 10) ph <- 65
+          own <- c(af_n("ymin"), af_n("ymax")); own[!is.finite(own) | (logy & own <= 0)] <- NA     # the figure's own y range is what the panel shows
+          if (is.finite(own[1])) rr[1] <- tr(own[1]); if (is.finite(own[2])) rr[2] <- tr(own[2]); if (!(diff(rr) > 0)) stop("no range")
+          ph <- tryCatch(panel_dims_mm("per_time")[2], error = function(e) NA_real_); if (!is.finite(ph) || ph < 10) ph <- 65   # its own panel height, when one is typed
           h  <- min(1 / nrow(lab), nin("legend_font_size", 14) * 0.3528 * 1.2 / ph)      # one line of text, as a fraction of the panel's height
-          o  <- order(lab$mean_value); t <- (tr(pmax(lab$mean_value[o], if (logy) 10^rr[1] else -Inf)) - rr[1]) / diff(rr)
+          o  <- order(lab$mean_value); t <- pmin(pmax((tr(pmax(lab$mean_value[o], if (logy) 10^rr[1] else -Inf)) - rr[1]) / diff(rr), 0), 1)
           t  <- pmax(t, h / 2); for (i in seq_along(t)[-1]) t[i] <- max(t[i], t[i - 1] + h)
           if (t[length(t)] > 1 - h / 2) { t[length(t)] <- 1 - h / 2; for (i in rev(seq_along(t))[-1]) t[i] <- min(t[i], t[i + 1] - h) }
           y <- rr[1] + t * diff(rr); out <- numeric(nrow(lab)); out[o] <- if (logy) 10^y else y; out
@@ -22335,8 +22337,12 @@ server <- function(input, output, session) {
     # v2.48.1: the time axis is ticked as the main figure's (its typed interval, else its automatic 10 / 30 / 60 rule), so
     # the panels of a composed figure read alike (the main figure said 0 / 60 / 120 / 180 beside a panel at 0 / 50 / 100 /
     # 150); no tick past the last reading. The figure's own tick step still wins.
-    if (is.finite(af_n("xstep"))) p <- afig_set_step(p, "x", af_n("xstep"))
-    else if (type %in% MAIN_TICK_FIGURES) { mts <- tryCatch(main_time_step(), error = function(e) c(NA_real_, NA_real_)); p <- afig_set_step(p, "x", mts[1], cap = mts[2]) }
+    if (is.finite(af_n("xstep"))) {
+      # the per-time figure's axis runs on past the last reading to make room for its end labels: no tick there either
+      cap <- if (identical(type, "per_time") && !is.finite(af_n("xmax"))) tryCatch({
+        mt <- suppressWarnings(max(prepare_plot_data()$time, na.rm = TRUE)); if (is.finite(mt)) ceiling(mt / af_n("xstep") - 1e-9) * af_n("xstep") else Inf }, error = function(e) Inf) else Inf
+      p <- afig_set_step(p, "x", af_n("xstep"), cap = cap)
+    } else if (type %in% MAIN_TICK_FIGURES) { mts <- tryCatch(main_time_step(), error = function(e) c(NA_real_, NA_real_)); p <- afig_set_step(p, "x", mts[1], cap = mts[2]) }
     p <- afig_set_step(p, "y", af_n("ystep"))
     if (isTRUE(input$custom_aspect_ratio)) p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
     else if (!fixed_mode() && square_boxes()) p <- p + theme(aspect.ratio=1)

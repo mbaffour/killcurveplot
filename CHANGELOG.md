@@ -13,10 +13,12 @@
   100), so the panels of a composed figure disagreed. A figure's own *tick step* still wins; the small multiples keep
   three ticks per panel.
 - **Per-time comparison**: the end labels are stacked in the order of their curves' ends, at least one line apart (labels
-  of curves that end together were printed over each other), and no tick is drawn past the last reading.
+  of curves that end together were printed over each other), following the figure's own panel height and y range. No tick
+  is drawn past the last reading, with the main figure's step or the figure's own.
 - **Phenotype heatmap**: turned column names are one line each (two-line names ran into each other).
 
-Tests: `tests/test_v2481_figure_fixes.R` (13 checks, the demo data).
+Tests: `tests/test_v2481_figure_fixes.R` (16 checks, the demo data). Two older legend-key tests follow v2.48.0's legend
+text and its two new axis-named figures.
 
 ## v2.48.0 — 2026-12-24
 
