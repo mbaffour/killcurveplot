@@ -1809,6 +1809,7 @@ compute_one_curve_metrics <- function(t_vec, od_vec, sample_name,
     #     one acquisition interval and not comparable across sampling rates.
     # rate  = linear-regression slope from peak to the post-peak trough
     lysis_time <- NA_real_; lysis_rate <- NA_real_; lysis_complete_time <- NA_real_
+    lysis_rate_10_90 <- NA_real_; lysis_duration_10_90 <- NA_real_; lysis_rate_constant <- NA_real_   # v2.48.0
     od_drop <- NA_real_; residual_od <- NA_real_; recovery_slope <- NA_real_
     noise_sd <- curve_noise_sd(od_vec)
     if (max_idx < n_pts) {
@@ -1870,6 +1871,35 @@ compute_one_curve_metrics <- function(t_vec, od_vec, sample_name,
         post_min    <- min(od_vec[post_peak], na.rm = TRUE)
         od_drop     <- max_od - post_min
         residual_od <- post_min
+        # v2.48.0: the speed of the fall itself, between 10 % and 90 % of the drop. lysis_rate (above) is a line from the
+        # peak to the lowest later reading, so a long flat tail after lysis makes it smaller: it measures how long the run
+        # was. Here: t90 = the first time after the peak the curve is below peak - 0.9 * drop, t10 = the crossing of
+        # peak - 0.1 * drop that leads into it (the last reading at or above that level before t90), both by linear
+        # interpolation. duration = t90 - t10; rate = 0.8 * drop / duration, a positive number (OD lost per time unit);
+        # rate constant = ln(9) / duration, exactly k for an exponential fall to a floor and independent of the culture's
+        # density. All three NA when lysis is not detected (the gate of the other lysis metrics).
+        if (is.finite(od_drop) && od_drop > 0) {
+          lv10 <- max_od - 0.1 * od_drop; lv90 <- max_od - 0.9 * od_drop
+          kb <- which(is.finite(od_vec[post_peak]) & od_vec[post_peak] < lv90)
+          if (length(kb)) {
+            jb  <- post_peak[kb[1]]
+            seg <- max_idx:(jb - 1L); ia <- seg[is.finite(od_vec[seg]) & od_vec[seg] >= lv10]
+            if (length(ia)) {
+              ia <- max(ia)
+              xt <- function(i0, i1, lev) {            # where the line from reading i0 to reading i1 crosses `lev`
+                y0 <- od_vec[i0]; y1 <- od_vec[i1]
+                if (is.finite(y0) && is.finite(y1) && y0 > y1 && y0 >= lev && y1 <= lev) t_vec[i0] + (t_vec[i1] - t_vec[i0]) * (y0 - lev) / (y0 - y1) else NA_real_
+              }
+              t90 <- xt(jb - 1L, jb, lv90); if (!is.finite(t90)) t90 <- t_vec[jb]
+              t10 <- if (ia < jb) xt(ia, ia + 1L, lv10) else NA_real_; if (!is.finite(t10)) t10 <- t_vec[ia]
+              if (is.finite(t90 - t10) && t90 > t10) {
+                lysis_duration_10_90 <- t90 - t10
+                lysis_rate_10_90     <- 0.8 * od_drop / lysis_duration_10_90
+                lysis_rate_constant  <- log(9) / lysis_duration_10_90
+              }
+            }
+          }
+        }
         if (trough_idx < n_pts) {
           rw <- trough_idx:n_pts
           if (length(rw) >= 3) {
@@ -1970,6 +2000,9 @@ compute_one_curve_metrics <- function(t_vec, od_vec, sample_name,
       centroid_x      = unname(cen[["x"]]),
       centroid_y      = unname(cen[["y"]]),
       lysis_complete_time = lysis_complete_time,   # v2.28.3 (last column: earlier columns keep their places)
+      lysis_rate_10_90     = lysis_rate_10_90,     # v2.48.0 (appended: earlier columns keep their places)
+      lysis_duration_10_90 = lysis_duration_10_90,
+      lysis_rate_constant  = lysis_rate_constant,
       stringsAsFactors = FALSE
     )
 }
@@ -2223,7 +2256,7 @@ METRIC_DEFINITIONS <- c(
   lag_phase       = "First time at which the rolling ln-slope reaches 10% of mu_max",
   stat_phase_dur  = "Duration of the longest contiguous run of points within 95% of the peak (separate near-peak episodes are not joined across a dip)",
   lysis_time      = "Lysis onset: linearly interpolated time at which the mean falls the lysis threshold (adjustable, default 5%) of the peak below the peak. Called only when the post-peak decline exceeds max(threshold x peak, 3 x the curve's noise SD) for 2 consecutive points, so noise on an uninfected plateau is not scored as lysis, and (v2.31.0) the curve falls at least the minimum depth (default 20 % of the peak, a 3-point running median) below it at some later reading; NA otherwise",
-  lysis_rate      = "Linear-regression slope of the mean from the peak to the post-peak trough (negative = decline)",
+  lysis_rate      = "Linear-regression slope of the mean from the peak to the post-peak trough (negative = decline). It depends on how long the curve was read after lysis (a long flat tail moves the trough later and makes the slope smaller): to compare how fast samples lyse use lysis_rate_10_90",
   od_drop         = "Peak minus post-peak minimum (absolute decline)",
   residual_od     = "Post-peak minimum (residual OD after lysis) -- this is the post-lysis floor; see global_min_od for the curve's overall minimum",
   recovery_slope  = "Positive linear-regression slope from the post-peak trough to the end (regrowth / burst proxy); NA if no recovery",
@@ -2232,7 +2265,7 @@ METRIC_DEFINITIONS <- c(
   fold_change_final_vs_initial = "final_od / initial_od (NA if initial is 0)",
   pct_drop_from_max = "(max_od - final_od) / max_od x 100",
   t_half_max_decline = "First time after the peak at which the mean falls below 50% of the peak (linear interpolation); NA if never",
-  steepest_decline_rate = "Most negative slope between consecutive mean points",
+  steepest_decline_rate = "Most negative slope between consecutive mean points (one reading interval: it depends on the interval and on noise; see lysis_rate_10_90)",
   steepest_decline_interval = "Time interval over which the steepest decline occurs",
   first_peak_od   = "OD at the first prominent peak: the earliest local maximum of the 3-point smoothed curve whose prominence is at least 5% of the curve's range (Blazanin et al., PNAS 2025); the global maximum when there is no prominent peak. Unlike max_od it is not displaced by regrowth that overtakes the first peak",
   t_first_peak    = "Time of the first prominent peak (see first_peak_od)",
@@ -2240,6 +2273,9 @@ METRIC_DEFINITIONS <- c(
   centroid_x      = "Time coordinate of the centroid of the area under the mean curve (exact trapezoid-strip centroid)",
   centroid_y      = "OD coordinate of the centroid of the area under the mean curve (exact trapezoid-strip centroid)",
   lysis_complete_time = "Lysis complete: first time after the peak at which the curve falls below the 'lysis complete' OD (0.1 by default; linear interpolation); NA if lysis never completes or is not detected",
+  lysis_rate_10_90     = "Lysis rate over 10-90 % of the drop: 0.8 x od_drop / (t90 - t10), where t10 and t90 are the times the curve has lost 10 % and 90 % of od_drop after the peak (linear interpolation; t10 is the crossing that leads into t90). A positive number (OD lost per time unit). Unlike lysis_rate it does not depend on how long the curve was read after lysis. NA if lysis is not detected",
+  lysis_duration_10_90 = "Lysis duration: t90 - t10, the time the curve takes to go from 10 % to 90 % of od_drop (see lysis_rate_10_90); NA if lysis is not detected",
+  lysis_rate_constant  = "Lysis rate constant: ln(9) / lysis_duration_10_90, per time unit. Equal to k for an exponential fall to a floor; independent of the culture's density, so cultures that lyse at different OD can be compared",
   relative_growth    = "auc / auc(reference sample), with the AUC as set under Statistics > Area under the curve",
   infection_strength = "1 - auc / auc(reference sample), with the AUC as set under Statistics > Area under the curve",
   relative_mu_max    = "mu_max / mu_max(reference sample)",
@@ -3704,7 +3740,10 @@ ANALYSIS_METRIC_LABELS <- c(
   centroid_y         = "Centroid OD",
   centroid_index     = "Centroid index",
   local_virulence    = "Local virulence",
-  lysis_complete_time = "Lysis complete"   # v2.28.3: time the OD falls below the 'lysis complete' OD (0.1)
+  lysis_complete_time = "Lysis complete",   # v2.28.3: time the OD falls below the 'lysis complete' OD (0.1)
+  lysis_rate_10_90     = "Lysis rate, 10\u201390 % of the drop",   # v2.48.0: the fall itself, whatever the length of the tail
+  lysis_duration_10_90 = "Lysis duration, 10\u201390 %",
+  lysis_rate_constant  = "Lysis rate constant"
 )
 # The analysis figures, with the labels the Analysis tab and the figure composer both use.
 ANALYSIS_FIGURE_CHOICES <- c("Metric summary (replicates, mean \u00b1 SD)" = "metric_summary",
@@ -3758,10 +3797,11 @@ PHENO_DEFAULT_METRICS <- c("lysis_time", "od_drop", "lysis_efficiency", "mu_max"
 metric_axis_label <- function(m, tunit = "min", ylab = "OD") {
   base <- metric_label(m)
   if (m %in% c("lysis_time", "t_half_max_decline", "doubling_time", "lag_phase", "time_max_od",
-               "t_first_peak", "extinction_time", "centroid_x", "lysis_complete_time"))
+               "t_first_peak", "extinction_time", "centroid_x", "lysis_complete_time", "lysis_duration_10_90"))
     paste0(base, " (", tunit, ")")
   else if (m == "mu_max") paste0("\u03bcmax (", tunit, "\u207b\u00b9)")
-  else if (m %in% c("lysis_rate", "recovery_slope"))
+  else if (m == "lysis_rate_constant") paste0(base, " (", tunit, "\u207b\u00b9)")
+  else if (m %in% c("lysis_rate", "recovery_slope", "lysis_rate_10_90"))
     paste0(base, " (", ylab, " per ", tunit, ")")
   else if (m %in% c("od_drop", "residual_od", "max_od", "final_od", "first_peak_od", "centroid_y"))
     paste0(base, " (", ylab, ")")
@@ -6785,8 +6825,12 @@ slope_points_table <- function(long, scale = c("linear", "ln", "log10"), method 
 # slopes: slope_table()'s `replicates` frame (or the whole list). Returns list(table, warnings, p_min). Two things are said
 # in slope terms: `result` ("falls faster", never a bare "lower", which for a falling curve means steeper), and the change
 # in %, which is of the steepness: the ratio of the mean slopes when both rise or both fall (empty when they differ in sign).
-slope_direction_text <- function(direction, a, b) {
+# v2.48.0: a slope whose own confidence interval includes 0 is "flat", not rising or falling by the sign of its mean.
+slope_direction_text <- function(direction, a, b, a_flat = FALSE, b_flat = FALSE) {
   if (!direction %in% c("higher", "lower") || !is.finite(a) || !is.finite(b)) return(direction)
+  if (isTRUE(a_flat) && isTRUE(b_flat)) return(paste(direction, "slope"))
+  if (isTRUE(a_flat)) return(paste0("flat, the control ", if (b < 0) "falls" else "rises"))
+  if (isTRUE(b_flat)) return(paste0(if (a < 0) "falls" else "rises", ", the control is flat"))
   if (a < 0 && b < 0) return(if (a < b) "falls faster" else "falls more slowly")
   if (a > 0 && b > 0) return(if (a > b) "rises faster" else "rises more slowly")
   if (a < 0 && b > 0) return("falls, the control rises")
@@ -6807,10 +6851,25 @@ slope_compare <- function(slopes, control, method = c("welch", "nonparametric"),
   both <- is.finite(tab$mean) & is.finite(tab$mean_control) & tab$mean < 0 & tab$mean_control < 0
   k <- match(tab$sample, neg$sample)
   for (cn in c("pct_change", "pct_low", "pct_high")) tab[[cn]][both] <- neg[[cn]][k[both]]
-  tab$result <- vapply(seq_len(nrow(tab)), function(i) slope_direction_text(tab$direction[i], tab$mean[i], tab$mean_control[i]), "")
+  # v2.48.0: flat = the CI of the group's mean slope includes 0 (2 or more replicates); no % of a flat slope
+  flat_of <- function(smp) { v <- rm$slope[rm$sample == smp]; v <- v[is.finite(v)]
+    if (length(v) < 2 || stats::sd(v) == 0) return(FALSE)
+    h <- stats::qt(1 - (1 - level) / 2, length(v) - 1) * stats::sd(v) / sqrt(length(v)); abs(mean(v)) <= h }
+  fl_s <- vapply(tab$sample, flat_of, logical(1)); fl_c <- flat_of(control)
+  for (cn in c("pct_change", "pct_low", "pct_high")) tab[[cn]][fl_s | fl_c] <- NA_real_
+  tab$result <- vapply(seq_len(nrow(tab)), function(i) slope_direction_text(tab$direction[i], tab$mean[i], tab$mean_control[i], fl_s[i], fl_c), "")
+  # v2.48.0: say so when the lines were not fitted over the same readings (a log scale leaves out readings <= 0)
+  wn <- res$warnings
+  if (is.data.frame(slopes) && all(c("n_points", "t_start", "t_end") %in% names(slopes))) {
+    u <- slopes[is.finite(slopes$slope) & as.character(slopes$sample) %in% c(tab$sample, control), , drop = FALSE]
+    if (nrow(u) && (length(unique(u$n_points)) > 1 || length(unique(signif(u$t_start, 8))) > 1 || length(unique(signif(u$t_end, 8))) > 1))
+      wn <- c(wn, paste0("The lines were not fitted over the same readings for every curve (", min(u$n_points), " to ", max(u$n_points),
+                         " readings, from ", signif(min(u$t_start), 4), "-", signif(max(u$t_start), 4), " to ", signif(min(u$t_end), 4), "-", signif(max(u$t_end), 4),
+                         "): a logarithmic scale leaves out readings at or below zero, and curves may start or stop at different times. Type a time window every curve covers."))
+  }
   list(table = tab[c("sample", "control", "n", "n_control", "mean", "sd", "mean_control", "sd_control", "difference", "ci_low", "ci_high",
                      "pct_change", "pct_low", "pct_high", "test", "p", "p_adj", "stars", "result")],
-       warnings = res$warnings, p_min = if (length(pm) == nrow(tab)) pm else rep(NA_real_, nrow(tab)))
+       warnings = wn, p_min = if (length(pm) == nrow(tab)) pm else rep(NA_real_, nrow(tab)))
 }
 
 # ── 8. One-sample tests ───────────────────────────────────────────────────────
@@ -7635,7 +7694,10 @@ TCMP_METRIC_CHOICES <- c(
   "Doubling time"                                           = "doubling_time",
   "OD drop (peak minus the lowest OD after it)"             = "od_drop",
   "Lysis efficiency (fraction of the peak lost)"            = "lysis_efficiency",
-  "Lysis rate"                                              = "lysis_rate",
+  "Lysis rate, 10\u201390 % of the drop (how fast the OD falls)"  = "lysis_rate_10_90",       # v2.48.0
+  "Lysis duration, 10\u201390 % of the drop"                    = "lysis_duration_10_90",
+  "Lysis rate constant (per time; independent of the OD)"   = "lysis_rate_constant",
+  "Lysis rate, peak to lowest reading (depends on the run length)" = "lysis_rate",
   "Time to half peak"                                       = "t_half_max_decline",
   "Residual OD after lysis"                                 = "residual_od",
   "Final OD"                                                = "final_od",
@@ -7838,7 +7900,7 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
                                            else paste0(ctl, " got there before the run ended; ", who, " never did"),
                             "; by at least ", fmt(abs(x$difference)), unit, ")")
       }
-      floor_note <- if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates p cannot go below ", fmt_p(x$p_min)) else ""
+      floor_note <- if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates the unadjusted p cannot go below ", fmt_p(x$p_min)) else ""
       return(paste0(x$metric_label, ": ", got, "; ", if (nzchar(padj)) paste0(verdict, " [", padj, floor_note, "]") else x$test, ".")) }
     size <- if (is.finite(x$z)) ""
             else if (tm[i] && is.finite(x$difference)) paste0(" by ", fmt(abs(x$difference)), unit)
@@ -7854,7 +7916,7 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
       "no significant difference" = paste0("no significant difference from ", ctl),
       paste0(x$direction, " than ", ctl, size))
     paste0(x$metric_label, ": ", who, " ", verdict, reach, if (identical(x$direction, "not tested") && nzchar(raw_dir)) paste0("; not tested (", why, ")"),
-           if (nzchar(padj)) paste0(" [", padj, if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates p cannot go below ", fmt_p(x$p_min)), "]"), ".")
+           if (nzchar(padj)) paste0(" [", padj, if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates the unadjusted p cannot go below ", fmt_p(x$p_min)), "]"), ".")
   }, character(1))
   tab$z <- NULL
   if (any(grepl("^exact log-rank", tab$test)))
@@ -23912,6 +23974,7 @@ server <- function(input, output, session) {
                     ", p Holm-adjusted across the samples. The control and the test are the ones chosen under Treatment comparison (above). ",
                     "The change in % is of the steepness, given when both slopes have the same sign."),
              if (length(pm) && min(pm) >= 0.05) paste0("With these replicates the Mann-Whitney test cannot give p below ", format(signif(min(pm), 2)),
+                                                       if (length(pm) > 1) paste0(" (", format(signif(min(1, length(pm) * min(pm)), 2)), " after the Holm adjustment for ", length(pm), " samples)") else "",
                                                        ", however different the slopes are: use Welch's t test or more replicates.") else NA_character_,
              if (length(res$warnings)) relabel_text(res$warnings, rv$display_names) else NA_character_)
   })
