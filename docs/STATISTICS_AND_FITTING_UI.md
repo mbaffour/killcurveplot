@@ -73,6 +73,9 @@ y-axis* (log10 on a log y-axis, else linear), linear, ln (the specific rate; ln 
 log scale a reading of 0 or below is left out. Four CSV files (per sample, per replicate, per time point, per time point and
 replicate), Copy table on each table, and the statistics archive. The tables and a methods sentence join the reports and the
 methods draft once the section has been opened.
+**Compared with the control** (v2.47.0): each sample's per-replicate whole-curve slopes against the control, with the control
+and the test (Welch's t or Mann-Whitney) of *Treatment comparison*, Holm-adjusted: the difference with its 95 % CI, the change
+in steepness in %, and the result in words (*falls faster*, *rises more slowly*).
 
 ### Outliers  (Prism: Identify outliers)
 Grubbs, MAD or IQR screening of the replicate values of each metric within each sample, and a screen of whole replicate curves (mean absolute

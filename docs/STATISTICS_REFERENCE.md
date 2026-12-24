@@ -218,6 +218,13 @@ time unit, written out under the tables.
   *Specific growth rate* figure.
 * `from` / `to` are the first and last readings a slope uses. Replicates are matched by exact time for the summary.
 
+`slope_compare(slopes, control, method = c("welch", "nonparametric"), level)` (v2.47.0) returns `list(table, warnings, p_min)`:
+`treatment_comparison()` run on the per-replicate slopes, one row per sample. `difference` is sample minus control with
+Welch's CI (none for Mann-Whitney); `p_adj` is Holm across the samples. `pct_change` is the change in steepness, the ratio of
+the mean slopes minus 1 with a log-delta CI, given when both means have the same sign. `result` puts a significant difference
+in words. `p_min` is the smallest p the group sizes allow (3 vs 3, Mann-Whitney: 0.1). Checked in
+`tests/test_v247_slope_compare.R` against `t.test()`, `wilcox.test()` and `p.adjust()`.
+
 Checked in `tests/test_v246_slopes.R` against `lm()`, hand-computed slopes on an uneven grid, and the engine's dOD/dt, growth
 rate, steepest decline and lysis rate.
 

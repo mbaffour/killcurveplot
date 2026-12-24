@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.46.0"
+APP_VERSION <- "2.47.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -6777,6 +6777,39 @@ slope_points_table <- function(long, scale = c("linear", "ln", "log10"), method 
   }))
   smp <- smp[order(match(smp$sample, unique(rep_df$sample)), smp$time), , drop = FALSE]; rownames(smp) <- NULL
   list(replicates = rep_df, summary = smp)
+}
+
+# v2.47.0: the whole-curve slopes of each sample against the control: treatment_comparison() on the per-replicate slopes
+# (Welch's t or Mann-Whitney, Holm across the samples; the control and the test are those of the Treatment comparison).
+# slopes: slope_table()'s `replicates` frame (or the whole list). Returns list(table, warnings, p_min). Two things are said
+# in slope terms: `result` ("falls faster", never a bare "lower", which for a falling curve means steeper), and the change
+# in %, which is of the steepness: the ratio of the mean slopes when both rise or both fall (empty when they differ in sign).
+slope_direction_text <- function(direction, a, b) {
+  if (!direction %in% c("higher", "lower") || !is.finite(a) || !is.finite(b)) return(direction)
+  if (a < 0 && b < 0) return(if (a < b) "falls faster" else "falls more slowly")
+  if (a > 0 && b > 0) return(if (a > b) "rises faster" else "rises more slowly")
+  if (a < 0 && b > 0) return("falls, the control rises")
+  if (a > 0 && b < 0) return("rises, the control falls")
+  paste(direction, "slope")
+}
+slope_compare <- function(slopes, control, method = c("welch", "nonparametric"), level = 0.95) {
+  method <- match.arg(method)
+  if (is.list(slopes) && !is.data.frame(slopes) && "replicates" %in% names(slopes)) slopes <- slopes$replicates
+  if (is.null(slopes) || !all(c("sample", "slope") %in% names(slopes)) || !any(is.finite(slopes$slope)))
+    return(list(table = NULL, warnings = "No slope to compare in this window.", p_min = numeric(0)))
+  rm <- data.frame(sample = as.character(slopes$sample), slope = slopes$slope, stringsAsFactors = FALSE)
+  run <- function(d) treatment_comparison(d, control, metrics = "slope", method = method, level = level)
+  res <- run(rm); tab <- res$table
+  if (is.null(tab) || !nrow(tab)) return(list(table = NULL, warnings = res$warnings, p_min = numeric(0)))
+  pm <- attr(tab, "p_min")
+  neg <- run(transform(rm, slope = -slope))$table                      # both fall: the same ratio, of two positive numbers
+  both <- is.finite(tab$mean) & is.finite(tab$mean_control) & tab$mean < 0 & tab$mean_control < 0
+  k <- match(tab$sample, neg$sample)
+  for (cn in c("pct_change", "pct_low", "pct_high")) tab[[cn]][both] <- neg[[cn]][k[both]]
+  tab$result <- vapply(seq_len(nrow(tab)), function(i) slope_direction_text(tab$direction[i], tab$mean[i], tab$mean_control[i]), "")
+  list(table = tab[c("sample", "control", "n", "n_control", "mean", "sd", "mean_control", "sd_control", "difference", "ci_low", "ci_high",
+                     "pct_change", "pct_low", "pct_high", "test", "p", "p_adj", "stars", "result")],
+       warnings = res$warnings, p_min = if (length(pm) == nrow(tab)) pm else rep(NA_real_, nrow(tab)))
 }
 
 # ── 8. One-sample tests ───────────────────────────────────────────────────────
@@ -14479,12 +14512,16 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
               uiOutput("s22_slope_note"),
               h5("Whole-curve slope per sample"),
               div(style = "overflow-x:auto;", tableOutput("s22_slope_table")),
+              h5("Whole-curve slope compared with the control"),   # v2.47.0
+              uiOutput("s22_slope_compare_note"),
+              div(style = "overflow-x:auto;", tableOutput("s22_slope_compare_table")),
               h5("Whole-curve slope per replicate"),
               div(style = "overflow-x:auto;", tableOutput("s22_slope_rep_table")),
               h5("Slope at each time point (mean across replicates)"),
               div(style = "overflow-x:auto;max-height:360px;overflow-y:auto;", tableOutput("s22_slope_points_table")),
               downloadButton("downloadSlopeCSV", "Slopes per sample (CSV)"),
               downloadButton("downloadSlopeRepCSV", "Slopes per replicate (CSV)"),
+              downloadButton("downloadSlopeCompareCSV", "Slope comparison (CSV)"),
               downloadButton("downloadSlopePointsCSV", "Slope at each time point (CSV)"),
               downloadButton("downloadSlopePointsRepCSV", "Slope at each time point, per replicate (CSV)"))),
           tags$details(class = "stats-section",
@@ -23724,6 +23761,38 @@ server <- function(input, output, session) {
   output$s22_slope_points_table <- renderTable({
     req(rv$data, sel_samples()); d <- s22_slope_points_display(); req(d); d$n <- as.integer(d$n); s22_show(d)
   }, striped = TRUE, spacing = "xs")
+  # v2.47.0: each sample's whole-curve slope against the control (the Treatment comparison's control and test)
+  s22_slope_compare_current <- reactive({
+    ref <- s22_ref(); if (!nzchar(ref)) return(NULL)
+    slope_compare(s22_order(s22_slope_current()$replicates), ref, method = s22_choice(input$tcmp_method, c("welch", "nonparametric"), "welch"))
+  })
+  output$s22_slope_compare_note <- renderUI({
+    req(rv$data, sel_samples()); ref <- s22_ref()
+    if (!nzchar(ref)) return(s22_note("Choose the control sample under Treatment comparison (above) to compare the slopes with it."))
+    res <- s22_slope_compare_current(); mw <- identical(input$tcmp_method, "nonparametric")
+    pm <- res$p_min[is.finite(res$p_min)]
+    s22_note(paste0("Each sample's per-replicate slopes against the control '", dname(ref), "', by ", if (mw) "the Mann-Whitney test" else "Welch's t test",
+                    ", p Holm-adjusted across the samples. The control and the test are the ones chosen under Treatment comparison (above). ",
+                    "The change in % is of the steepness, given when both slopes have the same sign."),
+             if (length(pm) && min(pm) >= 0.05) paste0("With these replicates the Mann-Whitney test cannot give p below ", format(signif(min(pm), 2)),
+                                                       ", however different the slopes are: use Welch's t test or more replicates.") else NA_character_,
+             if (length(res$warnings)) relabel_text(res$warnings, rv$display_names) else NA_character_)
+  })
+  s22_slope_compare_display <- function() {
+    d <- s22_slope_compare_current()$table; if (is.null(d) || !nrow(d)) return(NULL)
+    f <- function(x) ifelse(is.finite(x), vapply(x, function(v) format(signif(v, 3), trim = TRUE, scientific = abs(v) < 1e-3 && v != 0), ""), "")
+    pm <- function(m, s) ifelse(is.finite(m), paste0(f(m), ifelse(is.finite(s), paste0(" \u00b1 ", f(s)), "")), "")
+    ci <- function(e, lo, hi) ifelse(is.finite(e), paste0(f(e), ifelse(is.finite(lo) & is.finite(hi), paste0(" (", f(lo), " to ", f(hi), ")"), "")), "")
+    data.frame(Sample = display_name_of(d$sample, rv$display_names), n = paste0(d$n, " / ", d$n_control),
+               `Slope, mean ± SD` = pm(d$mean, d$sd), `Control, mean ± SD` = pm(d$mean_control, d$sd_control),
+               `Difference (95 % CI)` = ci(d$difference, d$ci_low, d$ci_high), `Steepness vs control, % (95 % CI)` = ci(d$pct_change, d$pct_low, d$pct_high),
+               Test = d$test, p = d$p, `p (Holm)` = d$p_adj, ` ` = d$stars, Result = d$result, check.names = FALSE, stringsAsFactors = FALSE)
+  }
+  output$s22_slope_compare_table <- renderTable({
+    req(rv$data, sel_samples()); d <- s22_slope_compare_display(); req(d); s22_sig(d, 3)
+  }, striped = TRUE, spacing = "xs")
+  s22_slope_compare_csv <- function() { d <- s22_slope_compare_current()$table; if (is.null(d) || !nrow(d)) NULL else s22_display(d, rv$display_names, c("sample", "control"), keep_raw = TRUE) }
+  s22_dl("downloadSlopeCompareCSV", "slope_comparison", s22_slope_compare_csv)
   s22_dl("downloadSlopeCSV", "slopes_per_sample", function() s22_csv_df(s22_slope_display()))
   s22_dl("downloadSlopeRepCSV", "slopes_per_replicate", function() s22_csv_df(s22_order(s22_slope_current()$replicates)))
   s22_dl("downloadSlopePointsCSV", "slopes_per_time_point", function() s22_csv_df(s22_slope_points_display()))
@@ -23738,7 +23807,10 @@ server <- function(input, output, session) {
              central = "as the centred difference between the neighbouring readings",
              backward = "as the difference from the preceding reading",
              rolling = paste0("by a least-squares line over ", smooth_win(), " consecutive readings centred on it")),
-           "; slopes were summarised per sample as mean with ", .s22_pct(0.95), "% confidence interval.")
+           "; slopes were summarised per sample as mean with ", .s22_pct(0.95), "% confidence interval.",
+           if (!is.null(tryCatch(s22_slope_compare_current()$table, error = function(e) NULL)))   # v2.47.0
+             paste0(" The whole-curve slopes of each sample were compared with those of the control (", dname(s22_ref()), ") by ",
+                    if (identical(input$tcmp_method, "nonparametric")) "the Mann-Whitney test" else "Welch's t test", " with Holm-adjusted p-values.") else "")
   }
 
   # ── v2.30.0: Treatment comparison (each treatment vs the control) ───────────────────────────────────────────────────
@@ -24254,6 +24326,9 @@ server <- function(input, output, session) {
           add("slopes_per_sample.csv", "Whole-curve slope", paste0("Least-squares slope of each replicate curve (", s22_slope_unit(), "); mean, SD, SEM and 95 % CI per sample."),
               s22_csv_df(sl), { z <- sl; z$n <- as.integer(z$n); s22_show(z) })
           add("slopes_per_replicate.csv", "Whole-curve slope per replicate", "", s22_csv_df(s22_order(s22_slope_current()$replicates)), NULL)
+          sc <- tc(s22_slope_compare_csv())   # v2.47.0
+          if (!is.null(sc)) add("slope_comparison.csv", "Whole-curve slope compared with the control", paste0("Per-replicate slopes (", s22_slope_unit(), ") of each sample against the control ", dname(s22_ref()), "; p Holm-adjusted across the samples."),
+                                sc, tc(s22_sig(s22_slope_compare_display(), 3)))
         }
         spt <- tc(s22_slope_points_display())
         if (!is.null(spt)) {

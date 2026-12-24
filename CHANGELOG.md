@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.47.0 — 2026-12-24
+
+**Slopes compared with the control (Statistics > Slopes).**
+- **Whole-curve slope compared with the control**: each sample's per-replicate slopes, inside the *From time* / *To time*
+  window and on the scale of the section, against the control. The control and the test (Welch's t or Mann-Whitney) are the
+  ones chosen under *Treatment comparison*, so they are set once for the whole app; p is Holm-adjusted across the samples.
+- The table gives the difference with its 95 % CI, the change in steepness in %, also for two falling curves, and the result
+  in words: *falls faster*, *falls more slowly*, *rises faster* (a bare "lower" would be ambiguous for a falling curve).
+- With 3 against 3 replicates the Mann-Whitney test cannot give p below 0.1; the note under the table says so.
+- **Slope comparison (CSV)**, Copy table, the statistics archive, and a methods sentence once the section has been opened.
+- The window only chooses the readings the line is fitted to: the curve on the figure is not cut.
+
+Tests: `tests/test_v247_slope_compare.R` (against `t.test()`, `wilcox.test()` and `p.adjust()`).
+
 ## v2.46.0 — 2026-12-22
 
 **Slopes: for each sample's whole curve, and at each time point (Statistics > Slopes).**
