@@ -1,0 +1,107 @@
+# ============================================================================
+# v2.49.0: crowding in figures
+#   - a key that "Inside: emptiest corner" put over what a figure draws moves to a clear place inside the panel (a panel
+#     of a composed figure may use up to three columns); beside the panel only when no place inside is clear
+#   - per-time comparison: a long end label is wrapped and takes at most 45 % of the panel; the stars of several samples
+#     at one time point are stacked, not printed over each other
+#   - difference figure: the asterisks of samples that coincide at one time are stacked
+# Built-in demo data only (one sample renamed to a long made-up name).
+# Run from the repository root:  Rscript tests/test_v249_crowding.R
+# ============================================================================
+suppressPackageStartupMessages({
+  library(shiny); library(tidyverse); library(ggpubr); library(scales)
+  library(ggrepel); library(ggprism); library(svglite); library(jsonlite)
+})
+if (!file.exists("Lysis_Curve_App_v28.R")) stop("Run from the repository root: Rscript tests/test_v249_crowding.R")
+Sys.setenv(CFU_PAPER_STYLE = file.path(tempdir(), "no_paper_style_here.json"))
+options(killcurve.themes_dir = file.path(tempdir(), paste0("kc_cr_", Sys.getpid())))
+pass <- 0L; fail <- 0L
+check <- function(desc, cond) { if (isTRUE(cond)) { pass <<- pass + 1L; cat("PASS:", desc, "\n") } else { fail <<- fail + 1L; cat("FAIL:", desc, "\n") } }
+env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
+check("APP_VERSION is 2.49.0 or later", package_version(env$APP_VERSION) >= "2.49.0")
+
+cat("\n--- helpers ---\n")
+sa <- env$stack_apart
+check("things at one place are moved one height apart, the lowest staying where it is", isTRUE(all.equal(sa(c(0.3, 0.3, 0.3), 0.1), c(0.3, 0.4, 0.5))))
+check("things already apart are not moved", isTRUE(all.equal(sa(c(0.2, 0.5, 0.8), 0.1), c(0.2, 0.5, 0.8))))
+check("a stack that would leave the top moves down instead", isTRUE(all.equal(sa(c(0.95, 0.96), 0.1), c(0.85, 0.95))))
+check("each thing has its own height (a two-line label needs two lines)", isTRUE(all.equal(sa(c(0.5, 0.5), c(0.1, 0.2)), c(0.5, 0.65))))
+check("the order given is kept, whatever the order asked for", isTRUE(all.equal(sa(c(0.5, 0.5, 0.2), 0.1, ord = c(3L, 2L, 1L)), c(0.6, 0.5, 0.2))))
+ob <- data.frame(u = c(0.05, 0.5, 0.95), v = c(0.95, 0.5, 0.05))
+check("a key box counts what lies under it at a corner", env$legend_spot_hits(ob, 0.3, 0.2, 0, 1) == 1L && env$legend_spot_hits(ob, 0.3, 0.2, 1, 1) == 0L && env$legend_spot_hits(ob, 0.3, 0.2, 1, 0) == 1L)
+
+fig_legend <- function(p) tryCatch({ g <- env$kc_with_scratch_device(function() ggplot2::ggplotGrob(p))
+  i <- which(grepl("guide-box", g$layout$name, fixed = TRUE) & !vapply(g$grobs, inherits, NA, "zeroGrob")); unlist(lapply(g$grobs[i], env$legend_key_labels)) }, error = function(e) character(0))
+klabs <- function(k) if (is.null(k)) character(0) else env$legend_key_labels(k)
+gt_layers <- function(p, cl) which(vapply(p$layers, function(l) class(l$geom)[1], "") == cl)
+
+R <- list()
+suppressWarnings(testServer(app, {
+  S <- session$setInputs
+  ingest_data(env$make_demo_data("moi_series"), "Demo"); do.call(S, env$APP_DEFAULTS)
+  v <- rv$od_vars; S(selected_samples = v, metrics_ref_sample = v[1], export_format = "svg"); session$flushReact()
+  pmm <- panel_dims_mm("main")
+  # how a figure's key lies: where it is, and how many plotted things are under it
+  key_state <- function(p, kind = "main") {
+    pos <- as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1]
+    if (!identical(pos, "inside")) return(list(pos = pos, hits = NA_integer_, labs = fig_legend(p)))
+    b <- ggplot_build(p); sz <- legend_box_as_drawn(p); just <- p$theme$legend.justification.inside
+    list(pos = pos, hits = env$legend_spot_hits(figure_obstacles(b, pmm, inherits(p$coordinates, "CoordFlip")), sz[1] / pmm[1], sz[2] / pmm[2], just[1], just[2]),
+         w = sz[1] / pmm[1], labs = fig_legend(p), just = just)
+  }
+  # per-time comparison: stars and end labels
+  S(analysis_type = "per_time"); pt <- generate_analysis_plot("per_time"); b <- ggplot_build(pt); tx <- gt_layers(pt, "GeomText")
+  st <- b$data[[tx[1]]]; yr <- b$layout$panel_params[[1]]$y.range; star_mm <- st$size[1] * ggplot2::.pt * 0.3528
+  R$star_gap <- min(unlist(lapply(split(st$y, st$x), function(y) if (length(y) > 1L) diff(sort(y)) / diff(yr) * pmm[2] else Inf)))
+  R$star_mm <- star_mm; R$star_n <- max(table(st$x))
+  # the difference figure's asterisks
+  S(analysis_type = "difference"); df <- generate_analysis_plot("difference"); bd <- ggplot_build(df)
+  li <- which(vapply(seq_along(df$layers), function(i) inherits(df$layers[[i]]$geom, "GeomPoint") && all(bd$data[[i]]$shape == 8), NA))
+  mk <- bd$data[[li[1]]]; yrd <- bd$layout$panel_params[[1]]$y.range
+  R$ast_gap <- min(unlist(lapply(split(mk$y, mk$x), function(y) if (length(y) > 1L) diff(sort(y)) / diff(yrd) * pmm[2] else Inf))); R$ast_n <- max(table(mk$x))
+  # a composed figure of six samples: the keys of its panels
+  S(compose_panels = c("main", "normalized", "growth_rate", "auc")); session$flushReact()
+  pl <- compose_info()$panels; R$comp <- lapply(pl, key_state); R$comp_names <- names(pl)
+  R$comp_key_same <- vapply(pl, function(z) { k <- klabs(legend_key_for(z)); f <- fig_legend(z); !length(f) || identical(k, f) }, NA)
+  R$comp_ncol <- vapply(pl, function(z) { n <- tryCatch(z$guides$guides$colour$params$ncol, error = function(e) NULL); if (is.null(n)) 1L else as.integer(n) }, 1L)
+  # a corner that was chosen stays, even over the curves
+  S(legend_position = "inside-top-left"); session$flushReact(); R$chosen <- key_state(compose_info()$panels$main)
+  S(legend_position = "inside-auto"); session$flushReact()
+  R <<- R
+}))
+check("per-time comparison: several samples carry a star at one time point (four lysed cultures at the floor)", R$star_n >= 3L)
+check("their stars are at least half a star's height apart (they were printed over each other)", is.finite(R$star_gap) && R$star_gap >= 0.55 * R$star_mm)
+check("difference figure: asterisks that coincide at one time are stacked apart", R$ast_n >= 2L && is.finite(R$ast_gap) && R$ast_gap >= 1.5)
+ins <- vapply(R$comp, function(k) identical(k$pos, "inside"), NA)
+check("composed figure: no panel's key lies over what the panel draws", all(vapply(R$comp[ins], function(k) k$hits == 0L, NA)) && all(vapply(R$comp, function(k) k$pos %in% c("inside", "right", "none"), NA)))
+check("the lysis curve's key stays inside its panel, in more than one column", identical(R$comp$main$pos, "inside") && R$comp_ncol[["main"]] >= 2L && length(R$comp$main$labs) == 6L)
+check("the downloaded key of every panel reads as the key on the panel", all(R$comp_key_same))
+check("a corner that was chosen is kept, even over the curves", identical(R$chosen$pos, "inside") && identical(as.numeric(R$chosen$just), c(0, 1)) && R$chosen$hits > 0L)
+
+cat("\n--- a long sample name ---\n")
+L <- list()
+dat <- env$make_demo_data("lysis"); u <- unique(names(dat)[-1]); long <- "Host strain K-12 with phage (MOI 0.01)"; names(dat)[names(dat) == u[2]] <- long
+suppressWarnings(testServer(app, {
+  S <- session$setInputs; ingest_data(dat, "Demo"); do.call(S, env$APP_DEFAULTS)
+  v <- rv$od_vars; S(selected_samples = v, metrics_ref_sample = v[1], export_format = "svg"); session$flushReact(); pmm <- panel_dims_mm("main")
+  S(analysis_type = "per_time"); pt <- generate_analysis_plot("per_time"); b <- ggplot_build(pt); tx <- gt_layers(pt, "GeomText"); lb <- b$data[[max(tx)]]
+  xr <- b$layout$panel_params[[1]]$x.range; L$curve_share <- (max(prepare_plot_data()$time) - xr[1]) / diff(xr)
+  L$labels <- lb$label; L$lab_y <- lb$y; L$yr <- b$layout$panel_params[[1]]$y.range; L$line <- nin("legend_font_size", 14) * 0.3528 * 1.2 / pmm[2]
+  S(analysis_type = "difference"); df <- generate_analysis_plot("difference")
+  pos <- as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + df$theme))[1]; L$diff_pos <- pos
+  if (identical(pos, "inside")) { sz <- legend_box_as_drawn(df); just <- df$theme$legend.justification.inside
+    L$diff_hits <- env$legend_spot_hits(figure_obstacles(ggplot_build(df), pmm), sz[1] / pmm[1], sz[2] / pmm[2], just[1], just[2]) }
+  L$diff_labs <- fig_legend(df); L$diff_key <- klabs(legend_key_for(df))
+  L <<- L
+}))
+wr <- grepl("\n", L$labels, fixed = TRUE)
+check("per-time comparison: the curves keep more than half of the panel (a 38-character name squeezed them into a tenth)", L$curve_share >= 0.5)
+check("the long name is wrapped onto lines, whole, and the short names are not", sum(wr) == 1L && identical(gsub("\\s+", " ", trimws(gsub("\n", " ", L$labels[wr]))), long))
+o <- order(L$lab_y); gap <- diff(L$lab_y[o]) / diff(L$yr); need <- (lengths(strsplit(L$labels[o], "\n", fixed = TRUE))[-1] + lengths(strsplit(L$labels[o], "\n", fixed = TRUE))[-length(o)]) / 2 * L$line
+check("a wrapped label keeps the room of its lines from the next label", all(gap >= need * 0.98))
+check("difference figure: the key with the long name is not over the curves (inside and clear, or beside the panel)",
+      (identical(L$diff_pos, "inside") && identical(L$diff_hits, 0L)) || identical(L$diff_pos, "right"))
+check("its downloaded key still reads as the key on the figure", length(L$diff_labs) >= 2L && identical(L$diff_labs, L$diff_key))
+
+cat(sprintf("\n%d passed, %d failed\n", pass, fail))
+if (fail > 0) quit(status = 1)
