@@ -1,5 +1,41 @@
 # Changelog
 
+## v2.48.0 — 2026-12-24
+
+**An improvement round: the page, the figures and the metrics.** Found by a click-through and two reviews (figures, metrics).
+
+*Metrics*
+- **Lysis rate, 10–90 % of the drop** (`lysis_rate_10_90`): 0.8 × the OD drop / the time the curve takes to go from 10 % to
+  90 % of the drop. The existing lysis rate is a line from the peak to the lowest later reading, so a long flat tail after
+  lysis makes it smaller: the same lysis read for 300 or 720 min gave rates 11-fold apart, and the built-in MOI series was
+  ranked backwards. The new rate does not move with the run length. A positive number (OD lost per time unit).
+- **Lysis duration, 10–90 %** (`lysis_duration_10_90`) and **Lysis rate constant** (`lysis_rate_constant` = ln 9 /
+  duration, per time unit): the constant equals k for an exponential fall and does not depend on the culture's density, so
+  samples that lyse at different OD can be compared.
+- All three are in the metric tables and CSVs, the metric summary figure and the Treatment comparison. The old `lysis_rate`
+  is unchanged and still offered, labelled *peak to lowest reading (depends on the run length)*.
+
+*Figures*
+- **Slope fit** (Analysis figures): the lines of *Statistics > Slopes* drawn on the curves, on the slope's scale (linear, ln
+  or log10). Readings outside the time window are faded, a typed window is marked, and the legend text gives each sample's
+  slope. It has its legend key, legend text, own settings and Copy data like every analysis figure.
+- **Metric summary**: a control that never reaches an event (marked *n.r.*) keeps its place in the sample order; it used to
+  move to the right-hand end, behind the treatments.
+
+*Statistics*
+- Slopes compared with the control: a slope whose confidence interval includes 0 is called **flat** (*flat, the control
+  falls*), with no % change of it; a warning when the lines were not fitted over the same readings.
+- The sentence about the smallest p of a small Mann-Whitney or log-rank comparison now says it is the unadjusted p.
+
+*The page*
+- **Analysis figures**: the figure is now above its options and stays in view while they scroll (when *Keep the figure in
+  view* is ticked and the figure leaves room). The options used to fill up to 1300 px above the figure.
+- **Start**: *Choose a file* and *Load demo data* buttons where the figure will appear.
+- **Dashboard**: the key-metrics rows follow the figure's sample order (the control first).
+- **Statistics**: *Find a section* by a word in its title, with *Open all* / *Close all*.
+
+Tests: `tests/test_v248_improvements.R` (30 checks: hand-computed and known-truth curves, the demo data).
+
 ## v2.47.0 — 2026-12-24
 
 **Slopes compared with the control (Statistics > Slopes).**

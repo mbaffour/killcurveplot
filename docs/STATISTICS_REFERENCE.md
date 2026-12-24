@@ -222,7 +222,8 @@ time unit, written out under the tables.
 `treatment_comparison()` run on the per-replicate slopes, one row per sample. `difference` is sample minus control with
 Welch's CI (none for Mann-Whitney); `p_adj` is Holm across the samples. `pct_change` is the change in steepness, the ratio of
 the mean slopes minus 1 with a log-delta CI, given when both means have the same sign. `result` puts a significant difference
-in words. `p_min` is the smallest p the group sizes allow (3 vs 3, Mann-Whitney: 0.1). Checked in
+in words; since v2.48.0 a group whose own CI of the mean slope includes 0 is *flat* (no % change of it), and a warning says when
+the lines were not fitted over the same readings. `p_min` is the smallest p the group sizes allow (3 vs 3, Mann-Whitney: 0.1). Checked in
 `tests/test_v247_slope_compare.R` against `t.test()`, `wilcox.test()` and `p.adjust()`.
 
 Checked in `tests/test_v246_slopes.R` against `lm()`, hand-computed slopes on an uneven grid, and the engine's dOD/dt, growth
@@ -260,7 +261,7 @@ compares every sample of the per-replicate metrics `rm` with `control`, metric b
   (some reached, some not, in a group) the log-rank test is kept: setting a never-reached time to the run end would
   shrink that group's spread and make p too small.
 * Every exact log-rank row carries `p_min`, the smallest p its group sizes allow; when it is at or above 0.05 the
-  sentence says "with these replicates p cannot go below 0.10", and a warning names the two ways out (the run-end test,
+  sentence says "with these replicates the unadjusted p cannot go below 0.10", and a warning names the two ways out (the run-end test,
   more replicates: 4 vs 4 gives 0.029, 5 vs 5 gives 0.008).
 * Mann-Whitney rows carry `p_min = 2 / choose(n + m, n)` too (3 vs 3: 0.1). When it is at or above 0.05 the sentence
   says so and a warning points to Welch's t test (which has no such floor) or more replicates: with 3 against 3, a
