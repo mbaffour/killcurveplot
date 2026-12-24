@@ -26,15 +26,19 @@
 - Slopes compared with the control: a slope whose confidence interval includes 0 is called **flat** (*flat, the control
   falls*), with no % change of it; a warning when the lines were not fitted over the same readings.
 - The sentence about the smallest p of a small Mann-Whitney or log-rank comparison now says it is the unadjusted p.
+- Replicate statistics (Analysis figures, the all-metrics table): when some replicates of a sample never reached an event
+  (lysed in 2 of 3), a note says they are left out of that test, which overstates the evidence, and points to the Treatment
+  comparison, which counts them as not reached.
 
 *The page*
 - **Analysis figures**: the figure is now above its options and stays in view while they scroll (when *Keep the figure in
   view* is ticked and the figure leaves room). The options used to fill up to 1300 px above the figure.
 - **Start**: *Choose a file* and *Load demo data* buttons where the figure will appear.
-- **Dashboard**: the key-metrics rows follow the figure's sample order (the control first).
+- **Dashboard**: the key-metrics rows follow the figure's sample order (the control first), with the new lysis rate and
+  duration; the demo menu in the sidebar is no longer cut off.
 - **Statistics**: *Find a section* by a word in its title, with *Open all* / *Close all*.
 
-Tests: `tests/test_v248_improvements.R` (30 checks: hand-computed and known-truth curves, the demo data).
+Tests: `tests/test_v248_improvements.R` (31 checks: hand-computed and known-truth curves, the demo data).
 
 ## v2.47.0 — 2026-12-24
 
