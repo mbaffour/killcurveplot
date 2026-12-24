@@ -4,21 +4,25 @@
 
 **Crowding in figures.** Found by rendering every figure with six samples, with three, and with one long sample name.
 
-- **A key over the curves** (legend position *Inside: emptiest corner*). The key of a composed figure's panel always
-  stayed inside it, in the corner with the least data, and with six samples that corner still held curves. The key is
-  now measured against what the panel draws: when it covers something it moves to a place inside the panel that is
-  clear, in up to three columns in a composed panel. When no place inside is clear, or the key is wider than the panel
-  (a long sample name), it goes beside the panel; the panel keeps its size and the figure grows. The same check runs on
-  an analysis figure on its own (one column there). A key that covers nothing is not moved, and a place you chose (a
-  fixed corner, a dragged key, the figure's own legend setting) is kept. The downloaded key has the same columns.
+- **A key over the curves** (legend positions *Inside: emptiest corner* and *a clear spot*). The key of a composed
+  figure's panel always stayed inside it, in the corner with the least data, and with six samples that corner still
+  held curves. The key is now measured against what the panel draws. When it covers something it moves to a place
+  inside the panel that is clear, in up to three columns. A key wider than its panel (a long sample name) has the name
+  wrapped onto lines of about one length; the downloaded key is wrapped the same and the legend text keeps the name on
+  one line. When no place inside is clear (a panel that is busy everywhere), the key stays inside where it covers the
+  least and a message names the panel. Panels keep their size and their keys, as agreed for multi-panel figures.
+- **The same check on an analysis figure on its own** (one column there): a clear place inside, else the key goes
+  beside the panel, which keeps its size. A key that covers nothing is not moved, and a place you chose (a fixed
+  corner, a dragged key, the figure's own legend setting) is kept.
 - **Per-time comparison, long names.** A 38-character name took the whole panel for its end label and squeezed the
   curves into a sliver at the left edge, with the tick labels printed over each other. End labels now take at most
   45 % of the panel: a longer name is wrapped onto lines, and the labels are stacked by the lines each has.
 - **Per-time comparison, stars.** Stars of several samples at one time point were printed over each other where the
-  curves run together (lysed cultures at the floor). At each time point they are stacked, lowest curve first.
+  curves run together (lysed cultures at the floor). At each time point they are stacked, lowest curve first, clear of
+  the markers of every curve at that time.
 - **Separation from the reference.** Its asterisks are stacked the same way where curves coincide.
 
-Tests: `tests/test_v249_crowding.R` (19 checks, the demo data). The other figures render byte for byte as before
+Tests: `tests/test_v249_crowding.R` (34 checks, the demo data). The other figures render byte for byte as before
 (checked on 23 figures with six samples, 23 with three and 12 with a long name).
 
 ## v2.48.1 — 2026-12-24

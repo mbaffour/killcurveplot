@@ -1,7 +1,8 @@
 # ============================================================================
 # v2.49.0: crowding in figures
-#   - a key that "Inside: emptiest corner" put over what a figure draws moves to a clear place inside the panel (a panel
-#     of a composed figure may use up to three columns); beside the panel only when no place inside is clear
+#   - a key that "Inside: emptiest corner" put over what a figure draws moves to a clear place inside the panel. A panel
+#     of a composed figure keeps its key inside (up to three columns, long names wrapped, else where it covers least);
+#     an analysis figure on its own has it beside the panel when no place inside is clear
 #   - per-time comparison: a long end label is wrapped and takes at most 45 % of the panel; the stars of several samples
 #     at one time point are stacked, not printed over each other
 #   - difference figure: the asterisks of samples that coincide at one time are stacked
@@ -27,6 +28,10 @@ check("things already apart are not moved", isTRUE(all.equal(sa(c(0.2, 0.5, 0.8)
 check("a stack that would leave the top moves down instead", isTRUE(all.equal(sa(c(0.95, 0.96), 0.1), c(0.85, 0.95))))
 check("each thing has its own height (a two-line label needs two lines)", isTRUE(all.equal(sa(c(0.5, 0.5), c(0.1, 0.2)), c(0.5, 0.65))))
 check("the order given is kept, whatever the order asked for", isTRUE(all.equal(sa(c(0.5, 0.5, 0.2), 0.1, ord = c(3L, 2L, 1L)), c(0.6, 0.5, 0.2))))
+sc <- env$stack_clear
+check("marks at one place are stacked upwards, one height apart", isTRUE(all.equal(sc(c(0.3, 0.3, 0.3), 0.1), c(0.3, 0.4, 0.5))))
+check("a mark that would lie on a marker goes above it, and the next one above that", isTRUE(all.equal(sc(c(0.3, 0.3), 0.1, keep = cbind(0.33, 0.43)), c(0.48, 0.58))))
+check("a mark that fits between two markers stays there", isTRUE(all.equal(sc(c(0.3, 0.3), 0.1, keep = cbind(0.46, 0.5)), c(0.3, 0.4))))
 ob <- data.frame(u = c(0.05, 0.5, 0.95), v = c(0.95, 0.5, 0.05))
 check("a key box counts what lies under it at a corner", env$legend_spot_hits(ob, 0.3, 0.2, 0, 1) == 1L && env$legend_spot_hits(ob, 0.3, 0.2, 1, 1) == 0L && env$legend_spot_hits(ob, 0.3, 0.2, 1, 0) == 1L)
 
@@ -54,27 +59,44 @@ suppressWarnings(testServer(app, {
   st <- b$data[[tx[1]]]; yr <- b$layout$panel_params[[1]]$y.range; star_mm <- st$size[1] * ggplot2::.pt * 0.3528
   R$star_gap <- min(unlist(lapply(split(st$y, st$x), function(y) if (length(y) > 1L) diff(sort(y)) / diff(yr) * pmm[2] else Inf)))
   R$star_mm <- star_mm; R$star_n <- max(table(st$x))
+  mkp <- do.call(rbind, lapply(gt_layers(pt, "GeomPoint"), function(i) b$data[[i]][, c("x", "y")])); many <- as.numeric(names(which(table(st$x) > 1L)))
+  R$star_marker <- min(unlist(lapply(many, function(x0) { ys <- st$y[st$x == x0]; ym <- mkp$y[abs(mkp$x - x0) < 1e-6 & is.finite(mkp$y)]; min(abs(outer(ys, ym, "-"))) / diff(yr) * pmm[2] })))
   # the difference figure's asterisks
   S(analysis_type = "difference"); df <- generate_analysis_plot("difference"); bd <- ggplot_build(df)
   li <- which(vapply(seq_along(df$layers), function(i) inherits(df$layers[[i]]$geom, "GeomPoint") && all(bd$data[[i]]$shape == 8), NA))
   mk <- bd$data[[li[1]]]; yrd <- bd$layout$panel_params[[1]]$y.range
   R$ast_gap <- min(unlist(lapply(split(mk$y, mk$x), function(y) if (length(y) > 1L) diff(sort(y)) / diff(yrd) * pmm[2] else Inf))); R$ast_n <- max(table(mk$x))
+  dpt <- do.call(rbind, lapply(setdiff(gt_layers(df, "GeomPoint"), li), function(i) bd$data[[i]][, c("x", "y")])); manyd <- as.numeric(names(which(table(mk$x) > 1L)))
+  R$ast_marker <- min(unlist(lapply(manyd, function(x0) { ys <- mk$y[mk$x == x0]; ym <- dpt$y[abs(dpt$x - x0) < 1e-6 & is.finite(dpt$y)]; min(abs(outer(ys, ym, "-"))) / diff(yrd) * pmm[2] })))
+  # an analysis figure on its own: six samples do not fit clear of the normalized curves
+  S(analysis_type = "normalized"); R$alone <- key_state(generate_analysis_plot("normalized"), "normalized")
   # a composed figure of six samples: the keys of its panels
   S(compose_panels = c("main", "normalized", "growth_rate", "auc")); session$flushReact()
   pl <- compose_info()$panels; R$comp <- lapply(pl, key_state); R$comp_names <- names(pl)
+  R$base <- list(main = key_state(key_switch(with_panels_inside(generate_plot()), "compose")),                      # where the corner rule alone puts them
+                 normalized = key_state(key_switch(with_panels_inside(generate_analysis_plot("normalized")), "compose")))
+  R$base_growth <- key_state(key_switch(with_panels_inside(generate_analysis_plot("growth_rate")), "compose"))
   R$comp_key_same <- vapply(pl, function(z) { k <- klabs(legend_key_for(z)); f <- fig_legend(z); !length(f) || identical(k, f) }, NA)
   R$comp_ncol <- vapply(pl, function(z) { n <- tryCatch(z$guides$guides$colour$params$ncol, error = function(e) NULL); if (is.null(n)) 1L else as.integer(n) }, 1L)
   # a corner that was chosen stays, even over the curves
   S(legend_position = "inside-top-left"); session$flushReact(); R$chosen <- key_state(compose_info()$panels$main)
+  # "a clear spot (never over the curves)" is held to the same in the panels
+  S(legend_position = "inside-clear"); session$flushReact(); R$clear <- key_state(compose_info()$panels$main)
   S(legend_position = "inside-auto"); session$flushReact()
   R <<- R
 }))
 check("per-time comparison: several samples carry a star at one time point (four lysed cultures at the floor)", R$star_n >= 3L)
 check("their stars are at least half a star's height apart (they were printed over each other)", is.finite(R$star_gap) && R$star_gap >= 0.55 * R$star_mm)
+check("stacked stars are not on the marker of any curve at that time", is.finite(R$star_marker) && R$star_marker >= 0.3 * R$star_mm)
 check("difference figure: asterisks that coincide at one time are stacked apart", R$ast_n >= 2L && is.finite(R$ast_gap) && R$ast_gap >= 1.5)
-ins <- vapply(R$comp, function(k) identical(k$pos, "inside"), NA)
-check("composed figure: no panel's key lies over what the panel draws", all(vapply(R$comp[ins], function(k) k$hits == 0L, NA)) && all(vapply(R$comp, function(k) k$pos %in% c("inside", "right", "none"), NA)))
-check("the lysis curve's key stays inside its panel, in more than one column", identical(R$comp$main$pos, "inside") && R$comp_ncol[["main"]] >= 2L && length(R$comp$main$labs) == 6L)
+check("and are not on the marker of any curve at that time", is.finite(R$ast_marker) && R$ast_marker >= 0.8)
+check("the test has a crowded case: the corner rule alone puts both keys over the curves", R$base$main$hits > 0L && R$base$normalized$hits > 0L)
+check("composed figure: every panel with a key keeps it inside the panel", all(vapply(R$comp, function(k) k$pos %in% c("inside", "none"), NA)) && identical(R$comp$main$pos, "inside") && identical(R$comp$normalized$pos, "inside"))
+check("the lysis curve's key is clear of everything the panel draws, in more than one column", identical(R$comp$main$hits, 0L) && R$comp_ncol[["main"]] >= 2L && length(R$comp$main$labs) == 6L)
+check("a key with no clear place covers less than the corner rule left it covering", R$comp$normalized$hits < R$base$normalized$hits && R$comp$normalized$w < 0.96)
+check("a panel that is busy everywhere (growth rate with its bands) keeps its key inside, covering no more than before", identical(R$comp$growth_rate$pos, "inside") && R$comp$growth_rate$hits <= R$base_growth$hits)
+check("an analysis figure on its own: the key is clear inside, or beside the panel", (identical(R$alone$pos, "inside") && identical(R$alone$hits, 0L)) || identical(R$alone$pos, "right"))
+check("legend position 'a clear spot': the panel's key is inside and clear too", identical(R$clear$pos, "inside") && identical(R$clear$hits, 0L))
 check("the downloaded key of every panel reads as the key on the panel", all(R$comp_key_same))
 check("a corner that was chosen is kept, even over the curves", identical(R$chosen$pos, "inside") && identical(as.numeric(R$chosen$just), c(0, 1)) && R$chosen$hits > 0L)
 
@@ -92,6 +114,13 @@ suppressWarnings(testServer(app, {
   if (identical(pos, "inside")) { sz <- legend_box_as_drawn(df); just <- df$theme$legend.justification.inside
     L$diff_hits <- env$legend_spot_hits(figure_obstacles(ggplot_build(df), pmm), sz[1] / pmm[1], sz[2] / pmm[2], just[1], just[2]) }
   L$diff_labs <- fig_legend(df); L$diff_key <- klabs(legend_key_for(df))
+  # composed: the key with the long name stays inside its panel, the name on two lines
+  S(compose_panels = c("main", "normalized")); session$flushReact(); pl <- compose_info()$panels
+  L$comp <- lapply(pl, function(z) { sz <- legend_box_as_drawn(z); just <- z$theme$legend.justification.inside
+    list(pos = as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + z$theme))[1], w = sz[1] / pmm[1], h = sz[2] / pmm[2],
+         hits = env$legend_spot_hits(figure_obstacles(ggplot_build(z), pmm), sz[1] / pmm[1], sz[2] / pmm[2], just[1], just[2]),
+         raw = unname(unlist(lapply(z$scales$scales, function(s) if (is.character(s$labels)) s$labels))), same = identical(fig_legend(z), klabs(legend_key_for(z)))) })
+  L$comp_text <- figure_legend_text_for(pl$main)
   L <<- L
 }))
 wr <- grepl("\n", L$labels, fixed = TRUE)
@@ -102,6 +131,12 @@ check("a wrapped label keeps the room of its lines from the next label", all(gap
 check("difference figure: the key with the long name is not over the curves (inside and clear, or beside the panel)",
       (identical(L$diff_pos, "inside") && identical(L$diff_hits, 0L)) || identical(L$diff_pos, "right"))
 check("its downloaded key still reads as the key on the figure", length(L$diff_labs) >= 2L && identical(L$diff_labs, L$diff_key))
+check("composed figure: a key wider than its panel stays inside, its long name on lines", all(vapply(L$comp, function(k) identical(k$pos, "inside") && k$w < 0.96 && k$h < 0.96, NA)) &&
+        all(vapply(L$comp, function(k) any(grepl("\n", k$raw, fixed = TRUE)) && sub("\n", " ", grep("\n", k$raw, fixed = TRUE, value = TRUE)[1], fixed = TRUE) == long, NA)))
+check("the lines are of about one length (no last word alone)", all(vapply(L$comp, function(k) { z <- strsplit(grep("\n", k$raw, fixed = TRUE, value = TRUE)[1], "\n", fixed = TRUE)[[1]]; length(z) == 2L && min(nchar(z)) >= 12L }, NA)))
+check("the lysis curve's wrapped key covers nothing", identical(L$comp$main$hits, 0L))
+check("the downloaded key of each panel reads as its wrapped key", all(vapply(L$comp, function(k) k$same, NA)))
+check("the legend text names the sample on one line", grepl(long, paste(L$comp_text, collapse = " "), fixed = TRUE))
 
 cat(sprintf("\n%d passed, %d failed\n", pass, fail))
 if (fail > 0) quit(status = 1)
