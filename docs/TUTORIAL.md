@@ -699,6 +699,13 @@ the arrow follows.
   When the samples were read for different lengths of time, a note says which ones: type a window, or tick *Same
   time range for every curve*, so every AUC covers the same span.
 
+**How steep is a curve between two times?** Open *Statistics > Slopes*. Type *From time* and *To time* (leave both
+empty for the whole curve) and choose the scale: *Linear* for OD per minute, *ln* for the specific rate, or the y-axis
+scale. You get the slope of each replicate and each sample, and the slope at every time point. With a control chosen
+under *Treatment comparison*, the first table compares each sample's slope with the control: the difference, the change
+in steepness in %, the p-value and the result in words (*falls faster*). The window only chooses the readings the line
+is fitted to; the curve on the figure is not cut.
+
 **Curve fitting**: logistic, Gompertz and Baranyi growth models fitted up to the peak (or the whole curve) on the mean
 curve or each replicate, with the best model by AIC drawn, confidence or prediction bands, lysis-decay fits, the
 exponential-growth window and parameter intervals. Fit warnings (too few points, poorly determined parameters) are
