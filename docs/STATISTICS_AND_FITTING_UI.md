@@ -76,6 +76,8 @@ methods draft once the section has been opened.
 **Compared with the control** (v2.47.0): each sample's per-replicate whole-curve slopes against the control, with the control
 and the test (Welch's t or Mann-Whitney) of *Treatment comparison*, Holm-adjusted: the difference with its 95 % CI, the change
 in steepness in %, and the result in words (*falls faster*, *rises more slowly*).
+Since v2.48.0 a slope whose confidence interval includes 0 is called *flat*, and *Analysis figures > Slope fit* draws the lines on
+the curves. *Find a section* at the top of the tab filters the sections by a word in their title.
 
 ### Outliers  (Prism: Identify outliers)
 Grubbs, MAD or IQR screening of the replicate values of each metric within each sample, and a screen of whole replicate curves (mean absolute

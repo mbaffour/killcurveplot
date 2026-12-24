@@ -1,5 +1,67 @@
 # Changelog
 
+## v2.48.0 — 2026-12-24
+
+**An improvement round: the page, the figures and the metrics.** Found by a click-through and two reviews (figures, metrics).
+
+*Metrics*
+- **Lysis rate, 10–90 % of the drop** (`lysis_rate_10_90`): 0.8 × the OD drop / the time the curve takes to go from 10 % to
+  90 % of the drop. The existing lysis rate is a line from the peak to the lowest later reading, so a long flat tail after
+  lysis makes it smaller: the same lysis read for 300 or 720 min gave rates 11-fold apart, and the built-in MOI series was
+  ranked backwards. The new rate does not move with the run length. A positive number (OD lost per time unit).
+- **Lysis duration, 10–90 %** (`lysis_duration_10_90`) and **Lysis rate constant** (`lysis_rate_constant` = ln 9 /
+  duration, per time unit): the constant equals k for an exponential fall and does not depend on the culture's density, so
+  samples that lyse at different OD can be compared.
+- All three are in the metric tables and CSVs, the metric summary figure and the Treatment comparison. The old `lysis_rate`
+  is unchanged and still offered, labelled *peak to lowest reading (depends on the run length)*.
+- The all-metrics comparison tests every numeric metric, so it gains three rows for samples that lyse; its
+  Benjamini-Hochberg-adjusted p-values of the other rows can change slightly for that reason.
+
+*Figures*
+- **Slope fit** (Analysis figures): the lines of *Statistics > Slopes* drawn on the curves, on the slope's scale (linear, ln
+  or log10). Readings outside the time window are faded, a typed window is marked, and the legend text gives each sample's
+  slope. It has its legend key, legend text, own settings and Copy data like every analysis figure.
+- **Metric summary**: a control that never reaches an event (marked *n.r.*) keeps its place in the sample order; it used to
+  move to the right-hand end, behind the treatments.
+
+*Legend keys and legend text* (a review of every figure's key, key on the figure and legend text)
+- **Place the key on the figure** did nothing on the MOI dose-response and the replicate small multiples. Both now have a
+  working switch (off until ticked, as for the other figures that name their samples on an axis or above their panels).
+- The key of a **composed figure** cut off a panel heading longer than its entries; the key is now as wide as its widest
+  heading.
+- With its key on the figure, the **AUC**, **metric summary** and **time to threshold** figures put the key top left, over
+  the first sample's points. The key now goes to a corner that holds none of the figure's marks, or beside the panel when
+  no corner is free.
+- **Legend text**: axis names keep their spaces (*A550 relative to Uninfected*, not *A550relative to*); the landmark figure
+  names each marker and the phase figure each colour; a sample the figure draws no marker for is not given one; notes that
+  point into the app (*No times typed under Statistics > ...*) stay on the page; one *n* when every heatmap cell has the
+  same; the AUC baseline is named only when one is set.
+- **Separation from the reference**: its asterisks are explained (in the note and the legend text) and sit clear of the
+  markers.
+- **Dose-response**: the line joining samples of different colours is grey (it took the first sample's colour).
+- **Metric summary**: a sample with no value for a metric (the OD drop of a control that never lyses) is named in the note.
+- On the Analysis tab, the fitted-curves figure says that its key follows the Curve fitting tab's switch.
+- The main figure in panels: a sample given its own look in every panel is described per panel only.
+
+*Statistics*
+- Slopes compared with the control: a slope whose confidence interval includes 0 is called **flat** (*flat, the control
+  falls*), with no % change of it; a warning when the lines were not fitted over the same readings.
+- The sentence about the smallest p of a small Mann-Whitney or log-rank comparison now says it is the unadjusted p.
+- Replicate statistics (Analysis figures, the all-metrics table): when some replicates of a sample never reached an event
+  (lysed in 2 of 3), a note says they are left out of that test, which overstates the evidence, and points to the Treatment
+  comparison, which counts them as not reached.
+
+*The page*
+- **Analysis figures**: the figure is now above its options and stays in view while they scroll (when *Keep the figure in
+  view* is ticked and the figure leaves room). The options used to fill up to 1300 px above the figure.
+- **Start**: *Choose a file* and *Load demo data* buttons where the figure will appear.
+- **Dashboard**: the key-metrics rows follow the figure's sample order (the control first), with the new lysis rate and
+  duration; the demo menu in the sidebar is no longer cut off.
+- **Statistics**: *Find a section* by a word in its title, with *Open all* / *Close all*.
+
+Tests: `tests/test_v248_improvements.R` (47 checks: hand-computed and known-truth curves, the demo data; every analysis
+figure with its key switch on and off).
+
 ## v2.47.0 — 2026-12-24
 
 **Slopes compared with the control (Statistics > Slopes).**

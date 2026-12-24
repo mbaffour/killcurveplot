@@ -598,6 +598,10 @@ and phases, the MOI dose-response, heatmaps, the metric explorer, OD at chosen t
 fraction lysed, per-time comparisons, AUC and the rate of OD change. **Download this figure alone** under the figure
 saves the one shown (e.g. *AUC per sample*) on its own.
 
+Since v2.48.0 the figure is right under the **Figure** menu and its options are below it; the figure stays in view
+while you scroll through them (untick *Keep the figure in view* in the sidebar to turn that off). The picture above
+shows the earlier layout, with the options first. **Slope fit** draws the lines of *Statistics > Slopes* on the curves.
+
 **AUC per sample in your panels.** If the lysis curve is split into panels, the AUC figure is drawn as the same panels
 (tick or untick *Draw the main figure's panels*): each panel shows its own samples, all panels share one area axis that
 starts at 0, and the sample names are kept horizontal (a long name goes onto two lines; names that still do not fit are turned 45°).

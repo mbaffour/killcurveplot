@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.47.0"
+APP_VERSION <- "2.48.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -1809,6 +1809,7 @@ compute_one_curve_metrics <- function(t_vec, od_vec, sample_name,
     #     one acquisition interval and not comparable across sampling rates.
     # rate  = linear-regression slope from peak to the post-peak trough
     lysis_time <- NA_real_; lysis_rate <- NA_real_; lysis_complete_time <- NA_real_
+    lysis_rate_10_90 <- NA_real_; lysis_duration_10_90 <- NA_real_; lysis_rate_constant <- NA_real_   # v2.48.0
     od_drop <- NA_real_; residual_od <- NA_real_; recovery_slope <- NA_real_
     noise_sd <- curve_noise_sd(od_vec)
     if (max_idx < n_pts) {
@@ -1870,6 +1871,35 @@ compute_one_curve_metrics <- function(t_vec, od_vec, sample_name,
         post_min    <- min(od_vec[post_peak], na.rm = TRUE)
         od_drop     <- max_od - post_min
         residual_od <- post_min
+        # v2.48.0: the speed of the fall itself, between 10 % and 90 % of the drop. lysis_rate (above) is a line from the
+        # peak to the lowest later reading, so a long flat tail after lysis makes it smaller: it measures how long the run
+        # was. Here: t90 = the first time after the peak the curve is below peak - 0.9 * drop, t10 = the crossing of
+        # peak - 0.1 * drop that leads into it (the last reading at or above that level before t90), both by linear
+        # interpolation. duration = t90 - t10; rate = 0.8 * drop / duration, a positive number (OD lost per time unit);
+        # rate constant = ln(9) / duration, exactly k for an exponential fall to a floor and independent of the culture's
+        # density. All three NA when lysis is not detected (the gate of the other lysis metrics).
+        if (is.finite(od_drop) && od_drop > 0) {
+          lv10 <- max_od - 0.1 * od_drop; lv90 <- max_od - 0.9 * od_drop
+          kb <- which(is.finite(od_vec[post_peak]) & od_vec[post_peak] < lv90)
+          if (length(kb)) {
+            jb  <- post_peak[kb[1]]
+            seg <- max_idx:(jb - 1L); ia <- seg[is.finite(od_vec[seg]) & od_vec[seg] >= lv10]
+            if (length(ia)) {
+              ia <- max(ia)
+              xt <- function(i0, i1, lev) {            # where the line from reading i0 to reading i1 crosses `lev`
+                y0 <- od_vec[i0]; y1 <- od_vec[i1]
+                if (is.finite(y0) && is.finite(y1) && y0 > y1 && y0 >= lev && y1 <= lev) t_vec[i0] + (t_vec[i1] - t_vec[i0]) * (y0 - lev) / (y0 - y1) else NA_real_
+              }
+              t90 <- xt(jb - 1L, jb, lv90); if (!is.finite(t90)) t90 <- t_vec[jb]
+              t10 <- if (ia < jb) xt(ia, ia + 1L, lv10) else NA_real_; if (!is.finite(t10)) t10 <- t_vec[ia]
+              if (is.finite(t90 - t10) && t90 > t10) {
+                lysis_duration_10_90 <- t90 - t10
+                lysis_rate_10_90     <- 0.8 * od_drop / lysis_duration_10_90
+                lysis_rate_constant  <- log(9) / lysis_duration_10_90
+              }
+            }
+          }
+        }
         if (trough_idx < n_pts) {
           rw <- trough_idx:n_pts
           if (length(rw) >= 3) {
@@ -1970,6 +2000,9 @@ compute_one_curve_metrics <- function(t_vec, od_vec, sample_name,
       centroid_x      = unname(cen[["x"]]),
       centroid_y      = unname(cen[["y"]]),
       lysis_complete_time = lysis_complete_time,   # v2.28.3 (last column: earlier columns keep their places)
+      lysis_rate_10_90     = lysis_rate_10_90,     # v2.48.0 (appended: earlier columns keep their places)
+      lysis_duration_10_90 = lysis_duration_10_90,
+      lysis_rate_constant  = lysis_rate_constant,
       stringsAsFactors = FALSE
     )
 }
@@ -2223,7 +2256,7 @@ METRIC_DEFINITIONS <- c(
   lag_phase       = "First time at which the rolling ln-slope reaches 10% of mu_max",
   stat_phase_dur  = "Duration of the longest contiguous run of points within 95% of the peak (separate near-peak episodes are not joined across a dip)",
   lysis_time      = "Lysis onset: linearly interpolated time at which the mean falls the lysis threshold (adjustable, default 5%) of the peak below the peak. Called only when the post-peak decline exceeds max(threshold x peak, 3 x the curve's noise SD) for 2 consecutive points, so noise on an uninfected plateau is not scored as lysis, and (v2.31.0) the curve falls at least the minimum depth (default 20 % of the peak, a 3-point running median) below it at some later reading; NA otherwise",
-  lysis_rate      = "Linear-regression slope of the mean from the peak to the post-peak trough (negative = decline)",
+  lysis_rate      = "Linear-regression slope of the mean from the peak to the post-peak trough (negative = decline). It depends on how long the curve was read after lysis (a long flat tail moves the trough later and makes the slope smaller): to compare how fast samples lyse use lysis_rate_10_90",
   od_drop         = "Peak minus post-peak minimum (absolute decline)",
   residual_od     = "Post-peak minimum (residual OD after lysis) -- this is the post-lysis floor; see global_min_od for the curve's overall minimum",
   recovery_slope  = "Positive linear-regression slope from the post-peak trough to the end (regrowth / burst proxy); NA if no recovery",
@@ -2232,7 +2265,7 @@ METRIC_DEFINITIONS <- c(
   fold_change_final_vs_initial = "final_od / initial_od (NA if initial is 0)",
   pct_drop_from_max = "(max_od - final_od) / max_od x 100",
   t_half_max_decline = "First time after the peak at which the mean falls below 50% of the peak (linear interpolation); NA if never",
-  steepest_decline_rate = "Most negative slope between consecutive mean points",
+  steepest_decline_rate = "Most negative slope between consecutive mean points (one reading interval: it depends on the interval and on noise; see lysis_rate_10_90)",
   steepest_decline_interval = "Time interval over which the steepest decline occurs",
   first_peak_od   = "OD at the first prominent peak: the earliest local maximum of the 3-point smoothed curve whose prominence is at least 5% of the curve's range (Blazanin et al., PNAS 2025); the global maximum when there is no prominent peak. Unlike max_od it is not displaced by regrowth that overtakes the first peak",
   t_first_peak    = "Time of the first prominent peak (see first_peak_od)",
@@ -2240,6 +2273,9 @@ METRIC_DEFINITIONS <- c(
   centroid_x      = "Time coordinate of the centroid of the area under the mean curve (exact trapezoid-strip centroid)",
   centroid_y      = "OD coordinate of the centroid of the area under the mean curve (exact trapezoid-strip centroid)",
   lysis_complete_time = "Lysis complete: first time after the peak at which the curve falls below the 'lysis complete' OD (0.1 by default; linear interpolation); NA if lysis never completes or is not detected",
+  lysis_rate_10_90     = "Lysis rate over 10-90 % of the drop: 0.8 x od_drop / (t90 - t10), where t10 and t90 are the times the curve has lost 10 % and 90 % of od_drop after the peak (linear interpolation; t10 is the crossing that leads into t90). A positive number (OD lost per time unit). Unlike lysis_rate it does not depend on how long the curve was read after lysis. NA if lysis is not detected",
+  lysis_duration_10_90 = "Lysis duration: t90 - t10, the time the curve takes to go from 10 % to 90 % of od_drop (see lysis_rate_10_90); NA if lysis is not detected",
+  lysis_rate_constant  = "Lysis rate constant: ln(9) / lysis_duration_10_90, per time unit. Equal to k for an exponential fall to a floor; independent of the culture's density, so cultures that lyse at different OD can be compared",
   relative_growth    = "auc / auc(reference sample), with the AUC as set under Statistics > Area under the curve",
   infection_strength = "1 - auc / auc(reference sample), with the AUC as set under Statistics > Area under the curve",
   relative_mu_max    = "mu_max / mu_max(reference sample)",
@@ -3704,7 +3740,10 @@ ANALYSIS_METRIC_LABELS <- c(
   centroid_y         = "Centroid OD",
   centroid_index     = "Centroid index",
   local_virulence    = "Local virulence",
-  lysis_complete_time = "Lysis complete"   # v2.28.3: time the OD falls below the 'lysis complete' OD (0.1)
+  lysis_complete_time = "Lysis complete",   # v2.28.3: time the OD falls below the 'lysis complete' OD (0.1)
+  lysis_rate_10_90     = "Lysis rate, 10\u201390 % of the drop",   # v2.48.0: the fall itself, whatever the length of the tail
+  lysis_duration_10_90 = "Lysis duration, 10\u201390 %",
+  lysis_rate_constant  = "Lysis rate constant"
 )
 # The analysis figures, with the labels the Analysis tab and the figure composer both use.
 ANALYSIS_FIGURE_CHOICES <- c("Metric summary (replicates, mean \u00b1 SD)" = "metric_summary",
@@ -3726,7 +3765,8 @@ ANALYSIS_FIGURE_CHOICES <- c("Metric summary (replicates, mean \u00b1 SD)" = "me
                              "Per-time comparisons vs reference (stars)" = "per_time",             # v2.22
                              "AUC per sample"                            = "auc",                  # v2.22
                              "Rate of OD change (dOD/dt)"                = "od_rate",              # v2.22
-                             "Treatment effects vs the control (% change, 95 % CI)" = "treatment_effects")   # v2.30.0
+                             "Treatment effects vs the control (% change, 95 % CI)" = "treatment_effects",   # v2.30.0
+                             "Slope fit (the fitted lines of Statistics > Slopes on the curves)" = "slope_fit")   # v2.48.0
 COMPOSE_PANEL_CHOICES <- c("Lysis curve (main)" = "main",
                            "Lysis curve, one panel per group" = "main_by_group",   # v2.18
                            ANALYSIS_FIGURE_CHOICES,
@@ -3757,10 +3797,11 @@ PHENO_DEFAULT_METRICS <- c("lysis_time", "od_drop", "lysis_efficiency", "mu_max"
 metric_axis_label <- function(m, tunit = "min", ylab = "OD") {
   base <- metric_label(m)
   if (m %in% c("lysis_time", "t_half_max_decline", "doubling_time", "lag_phase", "time_max_od",
-               "t_first_peak", "extinction_time", "centroid_x", "lysis_complete_time"))
+               "t_first_peak", "extinction_time", "centroid_x", "lysis_complete_time", "lysis_duration_10_90"))
     paste0(base, " (", tunit, ")")
   else if (m == "mu_max") paste0("\u03bcmax (", tunit, "\u207b\u00b9)")
-  else if (m %in% c("lysis_rate", "recovery_slope"))
+  else if (m == "lysis_rate_constant") paste0(base, " (", tunit, "\u207b\u00b9)")
+  else if (m %in% c("lysis_rate", "recovery_slope", "lysis_rate_10_90"))
     paste0(base, " (", ylab, " per ", tunit, ")")
   else if (m %in% c("od_drop", "residual_od", "max_od", "final_od", "first_peak_od", "centroid_y"))
     paste0(base, " (", ylab, ")")
@@ -3922,6 +3963,16 @@ compare_replicate_metric <- function(rm, metric, ref_sample = NULL,
     warns <- c(warns, paste0("Excluded (fewer than 2 finite values): ", paste(dropped, collapse = ", "), "."))
   if (length(keep) && any(ns[keep] < 3))
     warns <- c(warns, "Some groups have n < 3: low power -- a non-significant result is not evidence of no difference.")
+  # v2.48.0: an event some replicates never reached. This test only sees the replicates that got there (2 of 3 lysed:
+  # a t test on n = 2), which overstates the evidence; the Treatment comparison counts the others as not reached.
+  if (metric %in% EVENT_TIME_METRICS && "sample" %in% names(rm)) {
+    all_n <- table(as.character(rm$sample)); fin_n <- table(factor(as.character(d$sample), levels = names(all_n)))
+    part  <- names(all_n)[fin_n > 0 & fin_n < all_n]
+    if (length(part))
+      warns <- c(warns, paste0("Not every replicate reached this event (", paste0(part, ": ", fin_n[part], " of ", all_n[part], collapse = "; "),
+                               "). The replicates that never reached it are left out of this test, which overstates the evidence for a difference: ",
+                               "the Treatment comparison (Statistics tab) counts them as not reached (log-rank test)."))
+  }
   if (length(keep) < 2) {
     empty$warnings <- c(warns, "Need at least two samples with 2+ replicate values for this metric.")
     return(empty)
@@ -6784,8 +6835,12 @@ slope_points_table <- function(long, scale = c("linear", "ln", "log10"), method 
 # slopes: slope_table()'s `replicates` frame (or the whole list). Returns list(table, warnings, p_min). Two things are said
 # in slope terms: `result` ("falls faster", never a bare "lower", which for a falling curve means steeper), and the change
 # in %, which is of the steepness: the ratio of the mean slopes when both rise or both fall (empty when they differ in sign).
-slope_direction_text <- function(direction, a, b) {
+# v2.48.0: a slope whose own confidence interval includes 0 is "flat", not rising or falling by the sign of its mean.
+slope_direction_text <- function(direction, a, b, a_flat = FALSE, b_flat = FALSE) {
   if (!direction %in% c("higher", "lower") || !is.finite(a) || !is.finite(b)) return(direction)
+  if (isTRUE(a_flat) && isTRUE(b_flat)) return(paste(direction, "slope"))
+  if (isTRUE(a_flat)) return(paste0("flat, the control ", if (b < 0) "falls" else "rises"))
+  if (isTRUE(b_flat)) return(paste0(if (a < 0) "falls" else "rises", ", the control is flat"))
   if (a < 0 && b < 0) return(if (a < b) "falls faster" else "falls more slowly")
   if (a > 0 && b > 0) return(if (a > b) "rises faster" else "rises more slowly")
   if (a < 0 && b > 0) return("falls, the control rises")
@@ -6806,10 +6861,25 @@ slope_compare <- function(slopes, control, method = c("welch", "nonparametric"),
   both <- is.finite(tab$mean) & is.finite(tab$mean_control) & tab$mean < 0 & tab$mean_control < 0
   k <- match(tab$sample, neg$sample)
   for (cn in c("pct_change", "pct_low", "pct_high")) tab[[cn]][both] <- neg[[cn]][k[both]]
-  tab$result <- vapply(seq_len(nrow(tab)), function(i) slope_direction_text(tab$direction[i], tab$mean[i], tab$mean_control[i]), "")
+  # v2.48.0: flat = the CI of the group's mean slope includes 0 (2 or more replicates); no % of a flat slope
+  flat_of <- function(smp) { v <- rm$slope[rm$sample == smp]; v <- v[is.finite(v)]
+    if (length(v) < 2 || stats::sd(v) == 0) return(FALSE)
+    h <- stats::qt(1 - (1 - level) / 2, length(v) - 1) * stats::sd(v) / sqrt(length(v)); abs(mean(v)) <= h }
+  fl_s <- vapply(tab$sample, flat_of, logical(1)); fl_c <- flat_of(control)
+  for (cn in c("pct_change", "pct_low", "pct_high")) tab[[cn]][fl_s | fl_c] <- NA_real_
+  tab$result <- vapply(seq_len(nrow(tab)), function(i) slope_direction_text(tab$direction[i], tab$mean[i], tab$mean_control[i], fl_s[i], fl_c), "")
+  # v2.48.0: say so when the lines were not fitted over the same readings (a log scale leaves out readings <= 0)
+  wn <- res$warnings
+  if (is.data.frame(slopes) && all(c("n_points", "t_start", "t_end") %in% names(slopes))) {
+    u <- slopes[is.finite(slopes$slope) & as.character(slopes$sample) %in% c(tab$sample, control), , drop = FALSE]
+    if (nrow(u) && (length(unique(u$n_points)) > 1 || length(unique(signif(u$t_start, 8))) > 1 || length(unique(signif(u$t_end, 8))) > 1))
+      wn <- c(wn, paste0("The lines were not fitted over the same readings for every curve (", min(u$n_points), " to ", max(u$n_points),
+                         " readings, from ", signif(min(u$t_start), 4), "-", signif(max(u$t_start), 4), " to ", signif(min(u$t_end), 4), "-", signif(max(u$t_end), 4),
+                         "): a logarithmic scale leaves out readings at or below zero, and curves may start or stop at different times. Type a time window every curve covers."))
+  }
   list(table = tab[c("sample", "control", "n", "n_control", "mean", "sd", "mean_control", "sd_control", "difference", "ci_low", "ci_high",
                      "pct_change", "pct_low", "pct_high", "test", "p", "p_adj", "stars", "result")],
-       warnings = res$warnings, p_min = if (length(pm) == nrow(tab)) pm else rep(NA_real_, nrow(tab)))
+       warnings = wn, p_min = if (length(pm) == nrow(tab)) pm else rep(NA_real_, nrow(tab)))
 }
 
 # ── 8. One-sample tests ───────────────────────────────────────────────────────
@@ -7634,7 +7704,10 @@ TCMP_METRIC_CHOICES <- c(
   "Doubling time"                                           = "doubling_time",
   "OD drop (peak minus the lowest OD after it)"             = "od_drop",
   "Lysis efficiency (fraction of the peak lost)"            = "lysis_efficiency",
-  "Lysis rate"                                              = "lysis_rate",
+  "Lysis rate, 10\u201390 % of the drop (how fast the OD falls)"  = "lysis_rate_10_90",       # v2.48.0
+  "Lysis duration, 10\u201390 % of the drop"                    = "lysis_duration_10_90",
+  "Lysis rate constant (per time; independent of the OD)"   = "lysis_rate_constant",
+  "Lysis rate, peak to lowest reading (depends on the run length)" = "lysis_rate",
   "Time to half peak"                                       = "t_half_max_decline",
   "Residual OD after lysis"                                 = "residual_od",
   "Final OD"                                                = "final_od",
@@ -7837,7 +7910,7 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
                                            else paste0(ctl, " got there before the run ended; ", who, " never did"),
                             "; by at least ", fmt(abs(x$difference)), unit, ")")
       }
-      floor_note <- if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates p cannot go below ", fmt_p(x$p_min)) else ""
+      floor_note <- if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates the unadjusted p cannot go below ", fmt_p(x$p_min)) else ""
       return(paste0(x$metric_label, ": ", got, "; ", if (nzchar(padj)) paste0(verdict, " [", padj, floor_note, "]") else x$test, ".")) }
     size <- if (is.finite(x$z)) ""
             else if (tm[i] && is.finite(x$difference)) paste0(" by ", fmt(abs(x$difference)), unit)
@@ -7853,7 +7926,7 @@ treatment_comparison <- function(rm, control, metrics = TCMP_DEFAULT_METRICS, me
       "no significant difference" = paste0("no significant difference from ", ctl),
       paste0(x$direction, " than ", ctl, size))
     paste0(x$metric_label, ": ", who, " ", verdict, reach, if (identical(x$direction, "not tested") && nzchar(raw_dir)) paste0("; not tested (", why, ")"),
-           if (nzchar(padj)) paste0(" [", padj, if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates p cannot go below ", fmt_p(x$p_min)), "]"), ".")
+           if (nzchar(padj)) paste0(" [", padj, if (is.finite(x$p_min) && x$p_min >= alpha) paste0("; with these replicates the unadjusted p cannot go below ", fmt_p(x$p_min)), "]"), ".")
   }, character(1))
   tab$z <- NULL
   if (any(grepl("^exact log-rank", tab$test)))
@@ -8131,6 +8204,9 @@ lysed_fraction_t50 <- function(curves, level = 0.5) {
 # Phase order and a fixed, colour-blind-safe, muted palette (Okabe-Ito based): lag grey, exponential green,
 # deceleration yellow-green, stationary blue, lysis vermillion, recovery purple, post-lysis grey-blue.
 PHASE_LEVELS <- c("lag", "exponential", "deceleration", "stationary", "lysis", "recovery", "post-lysis")
+# v2.48.0: the landmark figure's markers in words, for its legend text (the shapes set in its scale_shape_manual)
+LANDMARK_MARK_WORDS <- c("Lag end" = "open circles", "\u03bcmax" = "open triangles", "Peak" = "filled circles", "Lysis onset" = "filled downward triangles",
+                         "Half of peak" = "crosses", "Trough" = "filled squares")
 PHASE_COLORS <- c(lag = "#9A9A9A", exponential = "#009E73", deceleration = "#B5C227", stationary = "#0072B2",
                   lysis = "#D55E00", recovery = "#CC79A7", `post-lysis` = "#6F8FAF")
 PHASE_BAND_ALPHA  <- 0.12     # full-height bands behind a single curve
@@ -10200,7 +10276,7 @@ AFIG_SORT_CHOICES <- c("As the legend order" = "", "Alphabetical" = "alpha", "By
 AFIG_BAR_FIGURES <- c("metric_summary", "auc", "time_to_threshold", "od_at_times")   # bars / dots per sample, with whisker caps
 afig_caps <- function(type) {
   time_x <- c("growth_rate", "od_rate", "normalized", "difference", "replicate_overlay", "landmarks", "phases",
-              "fit_overlay", "lysed_fraction", "per_time", "replicate_facets", "metric_explorer")
+              "fit_overlay", "lysed_fraction", "per_time", "replicate_facets", "metric_explorer", "slope_fit")
   no_y   <- c("heatmap", "phenotype_heatmap", "treatment_effects", "metric_summary")   # a sample / metric axis, or one free y per facet
   out <- c(FRAME_EDIT,FONT_EDIT,"title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y", "panel_w", "panel_h", "export_w", "export_h")
   if (type %in% setdiff(time_x,"metric_explorer")) out <- c(out,"curve_pt")
@@ -10219,13 +10295,15 @@ label_plain_text <- function(lab) {
   if (is.null(lab)) return("")
   if (is.character(lab)) return(paste(lab, collapse = " "))
   skip <- c("paste", "paste0", "[", "^", "list", "italic", "bold", "plain", "bolditalic", "symbol", "atop", "*", "~", "group", "bgroup", "''", "underline", "textstyle", "scriptstyle", "displaystyle")
+  # v2.48.0: plotmath's ~ is a space ("A550 relative to Uninfected" used to come out as "A550relative to Uninfected")
   walk <- function(e) {
     if (is.character(e) || is.numeric(e)) return(as.character(e))
     if (is.name(e)) { nm <- as.character(e); return(if (nm %in% skip) character(0) else nm) }
+    if (is.call(e) && identical(as.character(e[[1]])[1], "~")) return(paste(vapply(as.list(e)[-1], function(x) paste(walk(x), collapse = ""), ""), collapse = " "))
     if (is.call(e) || is.expression(e)) { parts <- as.list(e); if (is.call(e)) parts <- parts[-1]; return(unlist(lapply(parts, walk))) }
     character(0)
   }
-  paste(tryCatch(walk(lab), error = function(e) character(0)), collapse = "")
+  trimws(gsub("\\s+", " ", paste(tryCatch(walk(lab), error = function(e) character(0)), collapse = "")))
 }
 # A blank-free copy of one figure's settings (only known fields, one plain value each): what is saved and compared
 afig_clean <- function(cfg) {
@@ -10379,7 +10457,11 @@ stack_legend_keys <- function(keys, titles, font = "sans", size = 7, margin_mm =
                                                vp = grid::viewport(x = 0, just = "left", width = grid::unit(attr(keys[[i]], "width_in"), "in")))
     hs[[length(hs) + 1L]] <- grid::unit(attr(keys[[i]], "height_in"), "in")
   }
-  key <- gtable::gtable(widths = grid::unit(max(vapply(keys, function(k) attr(k, "width_in"), 0)), "in"), heights = do.call(grid::unit.c, hs))
+  # v2.48.0: as wide as its widest heading too (a panel name longer than its entries was cut off at the key's edge)
+  head_in <- tryCatch(kc_with_scratch_device(function() vapply(titles, function(t)
+    grid::convertWidth(grid::grobWidth(grid::textGrob(t, gp = grid::gpar(fontsize = size, fontface = "bold", fontfamily = font))), "in", valueOnly = TRUE), 0)),
+    error = function(e) nchar(titles) * size * 0.6 / 72) + 2 * margin_mm / 25.4
+  key <- gtable::gtable(widths = grid::unit(max(c(vapply(keys, function(k) attr(k, "width_in"), 0), head_in)), "in"), heights = do.call(grid::unit.c, hs))
   for (i in seq_along(parts)) key <- gtable::gtable_add_grob(key, parts[[i]], t = i, l = 1, name = paste0("part-", i), clip = "off")
   dims <- kc_with_scratch_device(function() c(grid::convertWidth(sum(key$widths), "in", valueOnly = TRUE), grid::convertHeight(sum(key$heights), "in", valueOnly = TRUE)))
   attr(key, "width_in") <- dims[1]; attr(key, "height_in") <- dims[2]
@@ -10595,14 +10677,20 @@ KC_A11Y_CSS <- paste(
 # v2.29.1 (audit gap 1): the metric summary, AUC, time to threshold and per-time figures name their samples on the axis (or
 # at the line ends), so they carry no key by default. The Analysis tab shows ONE switch at a time: for those figures it is
 # their own (off unless ticked), for every other figure the tab's switch as before.
-AXIS_NAMED_FIGURES <- c("metric_summary", "time_to_threshold", "per_time", "auc")
+# v2.48.0: the MOI dose-response (the MOI axis names its samples) and the replicate small multiples (each panel is titled
+# with its sample) are in this group too: their ordinary switch was shown ticked and did nothing
+AXIS_NAMED_FIGURES <- c("metric_summary", "time_to_threshold", "per_time", "auc", "dose_response", "replicate_facets")
 figure_key_tools_ui <- function(k) {
   sw <- checkboxInput(paste0(k, "_key_on_figure"), "Place the key on the figure", TRUE)
   if (identical(k, "analysis")) {
     is_axis <- paste0("['", paste(AXIS_NAMED_FIGURES, collapse = "','"), "'].indexOf(input.analysis_type) !== -1")
-    sw <- tagList(conditionalPanel(paste0("!(", is_axis, ")"), sw),
+    # v2.48.0: the fitted-curves figure is the Curve fitting tab's figure and follows that tab's switch; this tab's
+    # switch was shown for it and did nothing
+    sw <- tagList(conditionalPanel(paste0("!(", is_axis, ") && input.analysis_type !== 'fit_overlay'"), sw),
+                  conditionalPanel("input.analysis_type === 'fit_overlay'",
+                                   p(class = "kc-leg-help", style = "font-size:.78em;", "The key of this figure follows the switch on the Curve fitting tab (Place the key on the figure).")),
                   conditionalPanel(is_axis, checkboxInput("analysis_key_on_axis_figure", "Place the key on the figure", APP_DEFAULTS$analysis_key_on_axis_figure),
-                                   p(class = "kc-leg-help", style = "font-size:.78em;margin-top:-6px;", "This figure names its samples on its axis, so its key is off the figure unless you tick this.")))
+                                   p(class = "kc-leg-help", style = "font-size:.78em;margin-top:-6px;", "This figure names its samples on its axis or above its panels, so its key is off the figure unless you tick this.")))
   }
   div(class = "kc-key-tools", style = "margin-top:8px;", sw, uiOutput(paste0(k, "_legend_text")))
 }
@@ -11112,6 +11200,42 @@ ui <- fluidPage(lang = "en",
            if (t.classList.contains('kc-collapse-all')) { sections().forEach(function(o) { o.open = false; }); }
            else { var cb = document.getElementById('quick_edit_open'); if (cb) cb.click(); }
          });
+         // v2.48.0: Statistics > Find a section: shows the sections whose title holds every typed word; Open all / Close all
+         window.kcStatsFind = function(q) {
+           var words = String(q || '').toLowerCase().split(/\\s+/).filter(function(w) { return w.length > 0; });
+           var secs = document.querySelectorAll('details.stats-section'), shown = 0;
+           secs.forEach(function(d) {
+             var sm = d.querySelector('summary'); var t = (sm ? sm.textContent : '').toLowerCase();
+             var hit = words.every(function(w) { return t.indexOf(w) >= 0; });
+             d.classList.toggle('kc-stats-hidden', !hit); if (hit) shown++;
+           });
+           var n = document.getElementById('kc_stats_find_n');
+           if (n) n.textContent = words.length ? (shown + ' of ' + secs.length + ' sections') : '';
+         };
+         window.kcStatsOpen = function(open) {
+           document.querySelectorAll('details.stats-section:not(.kc-stats-hidden)').forEach(function(d) {
+             if (d.open !== open) { d.open = open; }
+           });
+         };
+         // v2.48.0: the analysis figure stays in view while its options (under it) scroll: only when the sidebar box Keep the
+         // figure in view is ticked and the figure leaves room for the options (at most 58 % of the window's height)
+         window.kcAfigStick = function() {
+           var b = document.getElementById('kc_afig_stick'); if (!b) return;
+           var cb = document.getElementById('sticky_figure');
+           b.classList.toggle('kc-afig-stuck', (!cb || cb.checked) && b.offsetHeight > 0 && b.offsetHeight <= window.innerHeight * 0.58);
+         };
+         (function() {
+           var seen = false;
+           function watch() {                                     // the box exists once the page is built
+             var b = document.getElementById('kc_afig_stick'); if (!b || seen) return;
+             seen = true;
+             if (window.ResizeObserver) new ResizeObserver(function() { window.kcAfigStick(); }).observe(b);
+             window.kcAfigStick();
+           }
+           window.addEventListener('resize', window.kcAfigStick);
+           document.addEventListener('DOMContentLoaded', watch);
+           if (window.jQuery) jQuery(document).on('shiny:value', function(ev) { if (ev.name === 'analysis_container') { watch(); setTimeout(window.kcAfigStick, 60); } });
+         })();
          // checkbox sticky_figure / quick_edit_open: pure client side, no round trip
          function qeLabel(on) { var b = document.getElementById('kc_qe_toggle'); if (b) b.textContent = on ? 'Hide quick edit' : 'Show quick edit'; }
          if (window.jQuery) jQuery(document).on('shiny:inputchanged', function(ev) {
@@ -11119,6 +11243,7 @@ ui <- fluidPage(lang = "en",
              var m = document.getElementById('main_panel');
              if (m) m.classList.toggle('kc-sticky', !!ev.value);
              if (window.kcReportSize) window.kcReportSize();
+             if (window.kcAfigStick) window.kcAfigStick();
            }
            else if (ev.name === 'quick_edit_open') qeLabel(!!ev.value);
          });
@@ -12511,6 +12636,7 @@ ui <- fluidPage(lang = "en",
       .kc-leg-sw { display:inline-block; width:14px; height:14px; border:1px solid #888; vertical-align:-2px; margin-right:6px; }
       .kc-qe-canvas .checkbox { margin:2px 0; font-weight:normal; }
       .kc-canvas { position:relative; }
+      .kc-start-actions { margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .kc-start-more { font-size:.88em; color:#777; }
       .kc-start-hint { margin:28px 8px; padding:18px 20px; max-width:560px; border:1px dashed #bbb; border-radius:6px; color:#555; background:#fafafa; font-size:.95em; line-height:1.5; }
       .kc-canvas img.kc-rc-img { position:absolute; left:0; top:0; width:100%; height:100%; opacity:0; pointer-events:none; z-index:45; -webkit-user-drag:none; }
       .kc-leg-drag { position:absolute; z-index:40; cursor:move; background:transparent; }
@@ -12562,6 +12688,11 @@ ui <- fluidPage(lang = "en",
       }
       .settings-status { padding:8px 12px; border-radius:4px; font-size:.85em; margin-top:6px; }
       #figure_legend_text { white-space: pre-wrap; font-size: .82em; line-height: 1.35; }
+      .kc-stats-find { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 10px 0; } .kc-stats-find label { margin:0; font-weight:600; }
+      .kc-stats-find input { flex:1 1 260px; max-width:420px; } .kc-stats-find-n { font-size:.86em; color:#595959; } .stats-section.kc-stats-hidden { display:none; }
+      .kc-afig-pick { padding-bottom:0; } .kc-afig-pick .form-group { margin-bottom:8px; } .kc-afig-pick-note { font-size:.86em; color:#595959; padding-top:24px; line-height:1.35; }
+      .kc-afig-stick.kc-afig-stuck { position:sticky; top:0; z-index:4; background:#fff; box-shadow:0 6px 6px -6px rgba(0,0,0,.25); }
+      body.kc-night .kc-afig-stick.kc-afig-stuck { background:#171b21; }
       .analysis-controls { background:#f8f9fa; border:1px solid #e9ecef; border-radius:6px; padding:10px 12px 0; margin-bottom:10px; }
       .dash-cards { display:flex; flex-wrap:wrap; gap:10px; }
       .dash-card  { flex:1 1 150px; background:#f8f9fa; border:1px solid #e9ecef; border-radius:6px; padding:10px 12px; }
@@ -12674,8 +12805,8 @@ ui <- fluidPage(lang = "en",
                    p(style = "font-size:.78em;color:#777;margin-top:-8px;",
                      "The transform changes every number downstream (figures, statistics, curve metrics, fits, exports). ",
                      "Growth-rate and lysis metrics are defined on the OD scale: keep the transform off for those.")),
-                 div(style = "display:flex;gap:6px;align-items:flex-start;margin:-8px 0 10px 0;",
-                     div(class = "demo-pick", style = "flex:1 1 55%;min-width:0;font-size:.85em;",
+                 div(style = "display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;margin:-8px 0 10px 0;",   # v2.48.0: wraps, so the menu's text is whole
+                     div(class = "demo-pick", style = "flex:1 1 170px;min-width:0;font-size:.85em;",
                          selectInput("demo_scenario", NULL, width = "100%",
                                      choices = c("Lysis curve (3 samples)"      = "lysis",
                                                  "MOI series (dose-response)"   = "moi_series",
@@ -12685,7 +12816,7 @@ ui <- fluidPage(lang = "en",
                                      selected = "lysis"),
                          tags$style(".demo-pick .form-group{margin-bottom:0;}")),
                      actionButton("load_demo", "Load Demo Data", icon = icon("flask"),
-                                  style = "flex:1 1 45%;font-size:.85em;")),
+                                  style = "flex:1 1 130px;font-size:.85em;")),
                  uiOutput("data_summary_ui"),
                  uiOutput("qc_flags_ui"),
 
@@ -13855,13 +13986,28 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
           )),
         # ── Analysis figures (v2.11) ──────────────────────────────────────────
         tabPanel("Analysis figures", br(),
+          # v2.48.0: the figure first. The tab used to open with every option of the figure (up to 1300 px of them), so the
+          # figure was never on screen while an option was changed. Now: choose the figure, see it, and its options are
+          # under it; the figure stays in view while they scroll (kcAfigStick: when it leaves room for them, and the
+          # sidebar's "Keep the figure in view" is ticked).
+          div(class = "analysis-controls kc-afig-pick",
+            fluidRow(
+              column(5,
+                selectInput("analysis_type", "Figure:",
+                            choices = ANALYSIS_FIGURE_CHOICES,
+                            selected = "metric_summary")
+              ),
+              column(3, textInput("analysis_panel_label", "Panel label:", APP_DEFAULTS$analysis_panel_label, placeholder = "b")),
+              column(4, div(class = "kc-afig-pick-note", "The options of this figure are under it. The figure stays in view while you change them.")))),
+          conditionalPanel("output.analysis_key_state === 'unavailable'",helpText("Figure unavailable. Check the message in the preview before exporting.")),
+          conditionalPanel("output.analysis_key_state === 'labels'",helpText("No separate graphic key. Use Copy legend text for the caption.")),
+          conditionalPanel("output.analysis_key_state === 'key' || output.analysis_key_state === 'labels'",canvas_tools("analysis")),
+          div(class = "kc-afig-work",
+            div(id = "kc_afig_stick", class = "kc-afig-stick", uiOutput("analysis_container")),
+          uiOutput("analysis_dl_under"),   # v2.37.0: the download, named, right under the figure
           div(class = "analysis-controls",
             fluidRow(
               column(3,
-                selectInput("analysis_type", "Figure:",
-                            choices = ANALYSIS_FIGURE_CHOICES,
-                            selected = "metric_summary"),
-                textInput("analysis_panel_label", "Panel label:", APP_DEFAULTS$analysis_panel_label, placeholder = "b"),
                 uiOutput("afig_settings_ui")   # v2.34.0: this figure's own title, axes, legend, size and style
               ),
               column(3,
@@ -13946,6 +14092,14 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                     "\u03bc(t) = d ln(OD)/dt per replicate by the same rolling regression as ",
                     "\u03bcmax (window under Stats & Reports), then mean \u00b1 SD (band). ",
                     "Lysis shows as a negative rate.")),
+                conditionalPanel("input.analysis_type == 'slope_fit'",   # v2.48.0
+                  p(style = "font-size:.78em;color:#777;",
+                    "The line of each sample is the least-squares fit of Statistics > Slopes: the mean of its replicates' lines, drawn ",
+                    "over the readings it was fitted to. The time window (From / To) and the scale (linear, ln, log10) are set there, ",
+                    "so the figure, the slope tables and the comparison with the control always agree. Faded points are outside the window."),
+                  tags$button(type = "button", class = "btn btn-default btn-sm",
+                              onclick = "var a=document.querySelector('a[data-value=\\'Statistics\\']'); if(a) a.click(); setTimeout(function(){var d=document.getElementById('guide_slopes'); if(d){d.open=true; d.scrollIntoView({block:'start'});}}, 400);",
+                              "Set the window: Statistics > Slopes")),
                 conditionalPanel("input.analysis_type == 'od_rate'",
                   p(style = "font-size:.78em;color:#777;",
                     "dOD/dt per replicate by the same centred rolling regression as \u03bcmax (window under Stats & Reports; base R), ",
@@ -14072,12 +14226,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                 downloadButton("downloadAnalysisStatsCSV", "Download statistics (CSV)", style = "width:100%;")
               )
             )
-          ),
-          conditionalPanel("output.analysis_key_state === 'unavailable'",helpText("Figure unavailable. Check the message in the preview before exporting.")),
-          conditionalPanel("output.analysis_key_state === 'labels'",helpText("No separate graphic key. Use Copy legend text for the caption.")),
-          conditionalPanel("output.analysis_key_state === 'key' || output.analysis_key_state === 'labels'",canvas_tools("analysis")),
-          uiOutput("analysis_container"),
-          uiOutput("analysis_dl_under"),   # v2.37.0: the download, named, right under the figure
+          )),   # analysis-controls, kc-afig-work
           conditionalPanel("input.analysis_type == 'metric_explorer'",
             h5("Correlation and straight-line fit", style = "margin-top:10px;"),
             uiOutput("explorer_stats_note"),
@@ -14225,6 +14374,16 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
           p(style = "font-size:.85em;color:#555;",
             "Everything the reports and CSV downloads contain, in one place: review it here, ",
             "download each table, and edit the Methods paragraph that goes into the reports."),
+          # v2.48.0: find a section by a word in its title (the tab has more than twenty), and open or close them all. Not a
+          # Shiny input (an <input> with no type attribute is a text box that Shiny does not bind), so it is no setting and
+          # is saved nowhere.
+          div(class = "kc-stats-find",
+              tags$label(`for` = "kc_stats_find", "Find a section:"),
+              tags$input(id = "kc_stats_find", class = "form-control input-sm", placeholder = "a word in its title: slope, AUC, outlier, bootstrap ...",
+                         autocomplete = "off", oninput = "window.kcStatsFind && window.kcStatsFind(this.value)"),
+              tags$button(type = "button", class = "btn btn-default btn-xs", onclick = "window.kcStatsOpen && window.kcStatsOpen(true)", "Open all"),
+              tags$button(type = "button", class = "btn btn-default btn-xs", onclick = "window.kcStatsOpen && window.kcStatsOpen(false)", "Close all"),
+              tags$span(id = "kc_stats_find_n", class = "kc-stats-find-n", `aria-live` = "polite")),
           # v2.30.0: the comparisons the lab makes most, in one place: each treatment against the control
           tags$details(open = NA, class = "stats-section", id = "tcmp_section",
             tags$summary(tags$b("Treatment comparison (each treatment vs the control)")),
@@ -19689,7 +19848,7 @@ server <- function(input, output, session) {
   fixed_mode <- function() identical(input$panel_size_mode, "fixed")
   CURVE_KINDS <- c("main", "main_by_group", "growth_rate", "od_rate", "normalized", "replicate_overlay", "landmarks", "dose_response",
                    "metric_explorer", "fit_overlay", "phases", "difference", "compare",
-                   "per_time", "qq", "fit_residuals")   # v2.19: the fit figure is square, v2.20: so are the phases and separation figures; the phenotype heatmap (like the OD heatmap) is not
+                   "per_time", "qq", "fit_residuals", "slope_fit")   # v2.19: the fit figure is square, v2.20: so are the phases and separation figures; the phenotype heatmap (like the OD heatmap) is not
   square_boxes <- function() isTRUE(input$panel_square %||% TRUE)
   # Square data areas are independent of outer margins and legends.
   panel_dims_mm <- function(kind = "main") {
@@ -20166,7 +20325,15 @@ server <- function(input, output, session) {
     if (is.null(rv$data))
       return(div(class = "kc-start-hint",
                  tags$b("No data yet."), " Choose a CSV or Excel file on the left (first column time, then one column per sample; replicate columns share a name), ",
-                 "or click ", tags$b("Load Demo Data"), " to try the app. The figure appears here."))
+                 "or click ", tags$b("Load Demo Data"), " to try the app. The figure appears here.",
+                 # v2.48.0: the two ways to start, as buttons right here (they press the sidebar's own file picker and demo
+                 # button, so there is one code path and no new setting)
+                 div(class = "kc-start-actions",
+                     tags$button(type = "button", class = "btn btn-primary btn-sm", onclick = "var e=document.getElementById('file'); if(e) e.click();",
+                                 icon("folder-open"), " Choose a file"),
+                     tags$button(type = "button", class = "btn btn-default btn-sm", onclick = "var e=document.getElementById('load_demo'); if(e) e.click();",
+                                 icon("flask"), " Load demo data"),
+                     tags$span(class = "kc-start-more", "More demo sets are in the menu beside ", tags$b("Load Demo Data"), " on the left."))))
     preview_container("od_plot", "od_plot_img")
   })
   register_preview("od_plot", "od_plot_img", main_plot_obj)
@@ -20379,7 +20546,13 @@ server <- function(input, output, session) {
     ss <- ss[ss %in% unique(as.character(pd$variable))]   # v2.29.0 (audit gap 4): a sample with no reading left (time filter, its own window, every replicate excluded) is not drawn, so not named
     lab_plain <- markup_to_plain(unname(aes_v$leg_labels[ss]))
     cw <- colour_words(unname(aes_v$colors[ss]))      # v2.23.6: "dark blue" / "light blue" when two curves share a colour word
-    s2 <- paste0("Curves: ", paste(vapply(seq_along(ss), function(i)
+    # v2.48.0: a sample given its own look in every panel it is drawn in is described there ("Panels: ..."); its look
+    # outside the panels is drawn nowhere, so "Curves:" only names it
+    restyled <- tryCatch({
+      pm0 <- if (isTRUE(input$facet_by_group) && panel_legend_mode()) panel_membership_now(ss, aes_v) else NULL
+      if (is.null(pm0)) character(0) else ss[vapply(ss, function(x) { gs <- pm0$levels[vapply(pm0$levels, function(g) g %in% pm0$map[[x]], NA)]
+        length(gs) > 0L && all(vapply(gs, function(g) !is.null(panel_smp_get(g, x)[[x]]), NA)) }, NA)] }, error = function(e) character(0))
+    s2 <- paste0("Curves: ", paste(vapply(seq_along(ss), function(i) if (ss[i] %in% restyled) lab_plain[i] else
             legend_sample_text(lab_plain[i], aes_v$colors[[ss[i]]], aes_v$shapes[[ss[i]]], aes_v$filled_map[[ss[i]]], aes_v$line_types[[ss[i]]],
                                show_points = isTRUE(input$show_points), show_lines = !isTRUE(input$hide_lines), word = cw[i]), ""), collapse = "; "), ".")
     n_rng <- suppressWarnings(range(pd$n, na.rm = TRUE))
@@ -20596,6 +20769,11 @@ server <- function(input, output, session) {
     filled <- vapply(seq_along(keys), function(i) if (is.na(pch[i])) TRUE else if (pch[i] %in% 21:25) !white(fill[i]) else !(pch[i] %in% c(0L, 1L, 2L, 5L, 6L)), NA)
     shp <- vapply(pch, function(v) if (is.na(v)) NA_integer_ else if (as.character(v) %in% names(base)) base[[as.character(v)]] else v, 1L)
     en <- data.frame(key = keys, label = lab, colour = col, fill = as.character(fill), pch = pch, shape = shp, filled = filled, linetype = lty, stringsAsFactors = FALSE)
+    # v2.48.0: a sample that no point layer draws (the lysed fraction marks only the samples that reach one half) is not
+    # said to have a marker in the legend text; matched by the colour the layer draws, so only told apart where colours differ
+    pcol <- unique(unlist(lapply(which(vapply(ly, function(l) !isFALSE(l$show.legend) && is_g(l, c("GeomPoint", "GeomPointrange")), NA)), function(i) as.character(b$data[[i]]$colour))))
+    en$point <- if (length(pts) && !identical(main_ae, "shape") && !anyDuplicated(col)) tolower(col) %in% tolower(pcol) else TRUE
+    if (!any(en$point)) en$point <- TRUE   # the points are not drawn in the samples' colours (dark circles on bars): nothing to tell apart
     attr(en, "has_bar") <- length(bars) > 0L; attr(en, "has_point") <- length(pts) > 0L && !length(bars); attr(en, "has_line") <- length(lns) > 0L && !length(bars)
     # the order of a figure whose x axis lists the samples
     xo <- tryCatch({ xs <- b$layout$panel_params[[1]]$x; as.character(xs$get_labels()) }, error = function(e) character(0))
@@ -21100,14 +21278,27 @@ server <- function(input, output, session) {
           z <- names(k)[k == 0]; if (!length(z)) return(NULL)
           data.frame(metric = metric_axis_label(m, tunit = tunit, ylab = input$y_axis_label %||% "OD"), raw = z, n = as.integer(n[z]), stringsAsFactors = FALSE)
         }))
+        # v2.48.0: the same for a metric that is not an event time (OD drop of a control that never lyses): the empty
+        # column is named in the note, so a missing sample is not a puzzle
+        nv <- unlist(lapply(setdiff(mets, c(EVENT_TIME_METRICS, "time_max_od")), function(m) {
+          v <- rm[as.character(rm$sample) %in% samps, c("sample", m), drop = FALSE]
+          k <- tapply(is.finite(suppressWarnings(as.numeric(v[[m]]))), as.character(v$sample), sum); z <- intersect(samps, names(k)[k == 0])
+          if (length(z)) paste0(metric_axis_label(m, tunit = tunit, ylab = input$y_axis_label %||% "OD"), ": ", paste(vapply(z, dname, ""), collapse = ", ")) }))
+        if (length(nv)) fig_notes <- c(fig_notes, paste0("No value (no point drawn): ", paste(nv, collapse = "; "), "."))
         if (!is.null(nr) && nrow(nr)) {
           by_m <- split(paste0(vapply(nr$raw, dname, ""), " (0 of ", nr$n, ")"), factor(nr$metric, levels = unique(nr$metric)))
           fig_notes <- c(fig_notes, paste0("Not reached in the run (no point drawn): ", paste0(names(by_m), ": ", vapply(by_m, paste, "", collapse = ", "), collapse = "; "), "."))
           if (isTRUE(input$stats_mark) && nzchar(ref) && !brk) {
             nr$sample <- factor(unname(labs_v[nr$raw]), levels = levels(long$sample)); nr$metric <- factor(nr$metric, levels = levels(long$metric))
             nr <- nr[!is.na(nr$sample) & !is.na(nr$metric), , drop = FALSE]
-            if (nrow(nr)) g <- g + geom_text(data = nr, aes(x = sample, y = -Inf, label = "n.r."), vjust = -0.8, colour = "grey35",
-                                             size = (nin("axis_text_font_size", 8)) / ggplot2::.pt, inherit.aes = FALSE)
+            if (nrow(nr)) {
+              g <- g + geom_text(data = nr, aes(x = sample, y = -Inf, label = "n.r."), vjust = -0.8, colour = "grey35",
+                                 size = (nin("axis_text_font_size", 8)) / ggplot2::.pt, inherit.aes = FALSE)
+              # v2.48.0: a sample with no point keeps its place in the sample order (a control that never lyses used to move
+              # to the right-hand end, behind the treatments, because the axis took it from the "n.r." layer last)
+              xs <- g$scales$get_scales("x")
+              if (!is.null(xs)) xs$limits <- levels(long$sample)[levels(long$sample) %in% c(as.character(long$sample), as.character(nr$sample))]
+            }
           }
         }
         g
@@ -21213,9 +21404,11 @@ server <- function(input, output, session) {
         summ <- summ[order(summ$series, summ$moi), , drop = FALSE]
         series_levels <- unique(summ$series[order(match(as.character(summ$sample), samps))])
         # series colour = colour of the series' first sample (selection order)
+        # v2.48.0: a series whose samples have different colours is joined by a grey line (it used to take the first
+        # sample's colour, so an orange line ran through blue and green points)
         series_col <- vapply(series_levels, function(sr) {
-          smp <- samps[samps %in% as.character(summ$sample[summ$series == sr])][1]
-          unname(cols[smp]) }, "")
+          smp <- samps[samps %in% as.character(summ$sample[summ$series == sr])]
+          if (length(unique(unname(cols[smp]))) > 1L) "grey40" else unname(cols[smp[1]]) }, "")
         leg_xy <- list(x = log10(summ$moi), y = summ$mean)
         g <- ggplot(summ, aes(x = moi, y = mean))
         for (sr in series_levels) {
@@ -21395,7 +21588,8 @@ server <- function(input, output, session) {
         if (isTRUE(input$diff_mark %||% TRUE) && "p_adj_holm" %in% names(d)) {
           mk <- d[is.finite(d$p_adj_holm) & d$p_adj_holm < 0.05, , drop = FALSE]
           if (nrow(mk)) {
-            mk$ymark <- mk$diff + 0.04 * span
+            mk$ymark <- mk$diff + 0.075 * span   # v2.48.0: clear of the marker below it (was 0.04: the asterisk touched it)
+            fig_notes <- c(fig_notes, paste0("Asterisks: the sample differs from '", ref_lab, "' at that time (Welch t on the replicates, p adjusted across the sample's time points by Holm, p < 0.05)."))
             g <- g + geom_point(data = mk, aes(x = time, y = ymark, color = variable), shape = 8, size = ptsz * 0.5,
                                 stroke = pt2lw(0.5), show.legend = FALSE, inherit.aes = FALSE)   # an asterisk marker, readable at any font size
           }
@@ -21721,9 +21915,12 @@ server <- function(input, output, session) {
         n_pan <- length(smp)
         fig_notes <- c(fig_notes, "Thin lines: the replicates, darkest = replicate 1 and lighter for the next ones (three shades, repeated beyond three); bold: the mean. The y axis is shared by all panels.")
         g <- ggplot() +
-          geom_line(data = rp, aes(x = time, y = value, group = curve, color = col), linewidth = lw * 0.5) +
+          geom_line(data = rp, aes(x = time, y = value, group = curve, color = col), linewidth = lw * 0.5, show.legend = FALSE) +
           geom_line(data = pd, aes(x = time, y = mean_value, group = panel, color = col), linewidth = lw * 1.3) +
-          scale_color_identity() +
+          # v2.48.0: with its key switch ticked the figure carries the key (one bold line per sample, in its colour);
+          # two samples drawn in one colour cannot be told apart by a colour key, so then there is none
+          (if (axis_key && !anyDuplicated(unname(cols[smp]))) scale_color_identity(guide = "legend", breaks = unname(cols[smp]), labels = unname(labs_m[smp]), name = NULL)
+           else scale_color_identity()) +
           facet_wrap(~ panel, ncol = if (n_pan <= 3) n_pan else ceiling(sqrt(n_pan)), labeller = facet_strip_labeller(levels(pd$panel))) +
           scale_x_continuous(breaks = scales::breaks_pretty(n = 3)) +
           labs(x = x_label_obj(), y = axis_y_label(y_axis_label_now()))
@@ -21812,7 +22009,7 @@ server <- function(input, output, session) {
           st$variable <- factor(st$sample, levels = sample_levels(samps))
         }
         fig_notes <- c(fig_notes, paste0("Stars: p < 0.05 (*), < 0.01 (**), < 0.001 (***) against the reference '", unname(labs_v[ref]), "' (Welch t at that time, p adjusted across the sample's time points by ",
-                                         s22_choice(input$tc_adjust, c("sidak", "holm", "bonferroni"), "sidak"), "). ",
+                                         c(sidak = "\u0160id\u00e1k", holm = "Holm", bonferroni = "Bonferroni")[[s22_choice(input$tc_adjust, c("sidak", "holm", "bonferroni"), "sidak")]], "). ",
                                          test_count_note(pt, sum(is.finite(pt$p_adj) & pt$p_adj < 0.05))))
         lab <- do.call(rbind, lapply(split(pd, pd$sample), function(z) z[which.max(z$time), , drop = FALSE]))
         lab$name <- paste0("  ", unname(labs_v[as.character(lab$sample)]))
@@ -21879,7 +22076,8 @@ server <- function(input, output, session) {
         n_clip <- sum(grepl("clipped",rep_df$note[is.finite(rep_df$auc)]))
         win_set <- any(is.finite(suppressWarnings(as.numeric(c(input$auc_from, input$auc_to)))))
         clipped <- n_clip > 0L
-        fig_notes <- c(fig_notes,"Each point is one replicate. Trapezoidal integration counts only area above the baseline.",
+        fig_notes <- c(fig_notes, paste0("Each point is one replicate. Trapezoidal integration",   # v2.48.0: the baseline is named only when one is set
+                                         if (is.null(st_auc) || identical(st_auc$baseline %||% "none", "none")) "." else " counts only area above the baseline."),
                        if (clipped && win_set) "Some intervals were clipped to observed readings. Check the common time window before comparing areas. AUC stars are hidden."
                        else if (clipped) sprintf("%d replicate%s stop%s before the end of the run, so %s area covers a shorter time. AUC stars are hidden.", n_clip, if (n_clip == 1L) "" else "s", if (n_clip == 1L) "s" else "", if (n_clip == 1L) "its" else "their"),
                        if (any(!is.finite(rep_df$auc))) sprintf("%d replicate areas unavailable.",sum(!is.finite(rep_df$auc))))
@@ -21909,6 +22107,54 @@ server <- function(input, output, session) {
           if (!is.null(ns_note)) fig_notes <- c(fig_notes, ns_note)
         }
         ga
+      },
+      slope_fit = {
+        # v2.48.0: Statistics > Slopes drawn on the curves. The mean of the replicates at each time on the slope's scale
+        # (linear, ln or log10: the logarithm is taken per replicate, as the slope is), and one line per sample: the mean of
+        # its replicates' least-squares lines, over the readings they were fitted to. Readings outside the window are faded,
+        # a typed From / To is a dashed line. One computation (s22_slope_current()) feeds this figure and the tables.
+        sc <- s22_slope_scale(); sl <- s22_slope_current()$replicates
+        sl <- sl[is.finite(sl$slope) & is.finite(sl$intercept) & as.character(sl$sample) %in% samps, , drop = FALSE]
+        if (!nrow(sl)) stop("No slope to draw: the time window under Statistics > Slopes holds fewer than 2 readings of each curve.")
+        d <- .s22_as_long(s22_curves()$rp, "od", "time", "sample", "well")   # the readings as slope_table() takes them
+        if (is.null(d)) stop("No data to draw.")
+        d <- d[as.character(d$sample) %in% samps & is.finite(d$od), , drop = FALSE]
+        d$y <- if (identical(sc, "linear")) d$od else slope_transform(d$od, sc)
+        if (any(!is.finite(d$y))) fig_notes <- c(fig_notes, "Readings at or below zero are not drawn (no logarithm).")
+        d <- d[is.finite(d$y), , drop = FALSE]
+        if (!nrow(d)) stop("No data to draw.")
+        pd <- as.data.frame(d %>% group_by(sample, time) %>% summarise(y = mean(y), .groups = "drop"))
+        pd$sample <- as.character(pd$sample)
+        s_in <- intersect(sample_levels(samps), unique(as.character(sl$sample)))
+        ln <- do.call(rbind, lapply(s_in, function(sm) {
+          r <- sl[as.character(sl$sample) == sm, , drop = FALSE]
+          data.frame(sample = sm, x = min(r$t_start), xend = max(r$t_end), b = mean(r$slope), a = mean(r$intercept),
+                     sd = if (nrow(r) >= 2) stats::sd(r$slope) else NA_real_, n = nrow(r), stringsAsFactors = FALSE)
+        }))
+        ln$y <- ln$a + ln$b * ln$x; ln$yend <- ln$a + ln$b * ln$xend
+        k <- match(pd$sample, ln$sample)
+        pd$inwin <- !is.na(k) & pd$time >= ln$x[k] - 1e-9 & pd$time <= ln$xend[k] + 1e-9
+        pd$variable <- factor(pd$sample, levels = sample_levels(samps)); ln$variable <- factor(ln$sample, levels = sample_levels(samps))
+        pin <- pd[pd$inwin, , drop = FALSE]; pout <- pd[!pd$inwin, , drop = FALSE]
+        leg_xy <- list(x = pd$time, y = pd$y, g = pd$variable)
+        typed <- suppressWarnings(as.numeric(trimws(c(input$slope_from %||% "", input$slope_to %||% "")))); typed <- typed[is.finite(typed)]
+        g <- ggplot()
+        if (length(typed)) g <- g + geom_vline(xintercept = typed, linewidth = pt2lw(0.5), colour = "grey55", linetype = "dashed")
+        if (nrow(pout)) {
+          g <- g + geom_point(data = pout, aes(x = time, y = y, shape = variable, color = variable, fill = variable), alpha = 0.35, size = ptsz, show.legend = FALSE)
+          fig_notes <- c(fig_notes, "Faded points: readings outside the time window (not used for the line).")
+        }
+        f3 <- function(x) ifelse(is.finite(x), formatC(signif(x, 3), format = "g"), "n/a")
+        fig_notes <- c(fig_notes, paste0(
+          "Lines: least-squares fit to the readings", if (length(typed)) paste0(" from ", f3(min(ln$x)), " to ", f3(max(ln$xend)), " ", tunit) else " of the whole curve",
+          ". Slope in ", s22_slope_unit(), ", mean", if (any(ln$n >= 2)) " \u00b1 SD" else "", " of the replicates: ",
+          paste0(vapply(ln$sample, dname, ""), " ", f3(ln$b), ifelse(is.finite(ln$sd), paste0(" \u00b1 ", f3(ln$sd)), ""), " (n = ", ln$n, ")", collapse = "; "), "."))
+        yl <- input$y_axis_label %||% "OD"
+        g + geom_segment(data = ln, aes(x = x, xend = xend, y = y, yend = yend, color = variable), linewidth = lw, key_glyph = "path") +   # the key: line and marker, as drawn
+          geom_point(data = pin, aes(x = time, y = y, color = variable, shape = variable, fill = variable), size = ptsz) +
+          scale_color_manual(values = cols, labels = labs_v, limits = sample_levels(samps), name = NULL) +
+          marker_scales(samps, aes_v, labs_m, limits = sample_levels(samps)) +   # same limits: one merged key
+          labs(x = x_label_obj(), y = axis_y_label(switch(sc, ln = paste0("ln ", yl), log10 = paste0("log10 ", yl), y_axis_label_now())))
       },
       treatment_effects = {
         # v2.30.0: Statistics > Treatment comparison drawn: one row per metric, one point per treatment at its change from the
@@ -22021,8 +22267,8 @@ server <- function(input, output, session) {
     if (type == "heatmap")        p <- p + theme(legend.position = "right")
     if (type == "phenotype_heatmap")   # v2.19: a tile figure: the colour key sits outside, no grid
       p <- p + theme(legend.position = "right", panel.grid = element_blank())
-    if (type == "dose_response" && isTRUE(dose_no_legend))
-      p <- p + theme(legend.position = "none")   # x axis already says it; the key would hide points
+    if (type == "dose_response" && isTRUE(dose_no_legend) && !axis_key)
+      p <- p + theme(legend.position = "none")   # x axis already says it; the key would hide points (v2.48.0: unless its switch is ticked)
     if (type == "landmarks")   # nine legend entries: outside, never over the curves
       p <- p + theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA))
     if (type == "phases")      # v2.20: the phase key sits outside the panel, never over the strips
@@ -22031,8 +22277,8 @@ server <- function(input, output, session) {
       p <- p + theme(legend.position = "none")
     if (type %in% c("per_time", "auc") && !axis_key)   # v2.22: the curves are labelled at their ends / the x axis names the samples
       p <- p + theme(legend.position = "none")
-    if (type == "replicate_facets")    # v2.21: strips name the samples (like the metric summary's facets)
-      p <- p + theme(legend.position = "none",
+    if (type == "replicate_facets")    # v2.21: strips name the samples (like the metric summary's facets); v2.48.0: the key beside the panels when asked for
+      p <- p + theme(legend.position = if (axis_key) "right" else "none",
                      strip.text = element_text(size = nin("axis_label_font_size"), face = "plain"),
                      strip.background = element_blank())
     if (type == "od_at_times" && !key_inside_panel)   # v2.21: bars fill the panel, so the key sits outside (v2.29.3: unless a corner of a composed panel is free)
@@ -22104,6 +22350,17 @@ server <- function(input, output, session) {
       attr(p,"kc_summary_n") <- summ$n
       attr(p,"kc_summary_boot") <- used_boot
     }
+    # v2.48.0: the key of a figure that names its samples on its axis, when it is placed on the figure by "Inside: the
+    # emptiest corner". These figures gave the placement no positions, so the key always went top left, over the first
+    # sample's points. Now: the corner whose box holds none of the figure's marks; with none free, beside the panel (inside
+    # a composed panel: the corner holding the fewest).
+    if (axis_key && type %in% c("metric_summary", "auc", "time_to_threshold") && !nzchar(af_leg) &&
+        sel1("legend_position", "right") %in% c("inside-auto", "inside-clear") &&
+        identical(tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], error = function(e) ""), "inside")) {
+      sk <- tryCatch(slot_key_corner(p, flip = af_flip, n_entries = length(samps), label_chars = max(nchar(unname(labs_v)), 1), kind = type), error = function(e) NULL)
+      if (!is.null(sk)) p <- p + (if (sk$hits == 0 || isTRUE(panel_ctx$inside) || !is.null(panel)) inside_legend_theme(sk$corner)
+                                  else theme(legend.position = "right", legend.background = element_rect(fill = NA, color = NA)))
+    }
     if (length(fig_notes)) attr(p, "figure_note") <- fig_notes   # v2.21: shown by output$analysis_figure_note
     if (type %in% AXIS_NAMED_FIGURES) attr(p, "kc_axis_type") <- type   # v2.29.1: legend_key_for() cuts its key from the legend this figure shows when its switch is on
     if (type == "auc") { attr(p, "kc_auc_left") <- auc_left; attr(p, "kc_auc_fits") <- auc_fits }
@@ -22114,6 +22371,49 @@ server <- function(input, output, session) {
     p
   }
   
+  # v2.48.0: for a figure with one slot per sample (dots, bars, a mean line, whiskers, stars): how many of its marks lie
+  # in the box a key takes in each corner. Read from the built figure: every layer's positions as fractions of its
+  # panel (bars and text included, which legend_obstacles() leaves out for the curve figure), a flipped figure turned.
+  # A corner belongs to one facet (top left = the first, ...); a corner with no facet under it (a short last row) is free.
+  # list(corner, hits): the corner holding the fewest marks, ties in the order top-left, top-right, bottom-left, bottom-right.
+  slot_key_corner <- function(p, flip = FALSE, n_entries = 3, label_chars = 12, kind = "main") {
+    b <- kc_with_scratch_device(function() ggplot2::ggplot_build(p)); lay <- b$layout$layout
+    pmm <- tryCatch(if (fixed_mode()) panel_dims_mm(kind) else panel_mm_for(NULL), error = function(e) c(65, 65))
+    box <- NULL
+    if (fixed_mode()) { sz <- legend_box_mm(p, 1L); if (!is.null(sz) && all(is.finite(sz)) && all(sz > 0)) box <- pmin(sz / pmm + 0.03, 0.95) }
+    if (is.null(box)) box <- inside_legend_box(n_entries, label_chars, font_pt = nin("legend_font_size", 6), key_mm = nin("legend_key_mm", 4))
+    nr <- max(lay$ROW); nc <- max(lay$COL)
+    host <- list("top-left" = c(1L, 1L), "top-right" = c(1L, max(lay$COL[lay$ROW == 1L])), "bottom-left" = c(nr, 1L), "bottom-right" = c(nr, nc))
+    num <- function(d, k) if (!is.null(d[[k]])) suppressWarnings(as.numeric(d[[k]])) else NULL
+    hits <- vapply(names(host), function(cn) {
+      k <- lay$PANEL[lay$ROW == host[[cn]][1] & lay$COL == host[[cn]][2]]; if (!length(k)) return(0)
+      pp <- b$layout$panel_params[[as.integer(k[1])]]
+      xr <- if (flip) pp$y.range else pp$x.range; yr <- if (flip) pp$x.range else pp$y.range   # the ranges of the x / y aesthetics (a flipped panel swaps them)
+      if (length(xr) != 2L || length(yr) != 2L || !all(is.finite(c(xr, yr))) || diff(xr) <= 0 || diff(yr) <= 0) return(0)
+      dat <- lapply(b$data, function(d) if (is.data.frame(d) && "PANEL" %in% names(d)) d[as.character(d$PANEL) == as.character(k[1]), , drop = FALSE] else d)
+      fb <- list(layout = list(panel_params = list(list(x.range = xr, y.range = yr))), data = dat, plot = b$plot)
+      ob <- legend_obstacles(fb, if (flip) rev(pmm) else pmm)
+      ex <- do.call(rbind, lapply(seq_along(dat), function(i) {   # bars (their whole box), and text (stars, "n.r.") at its anchor
+        d <- dat[[i]]; g <- b$plot$layers[[i]]$geom; if (!is.data.frame(d) || !nrow(d)) return(NULL)
+        nx <- function(v) (v - xr[1]) / diff(xr); ny <- function(v) (v - yr[1]) / diff(yr)
+        if (inherits(g, c("GeomRect", "GeomBar")) && !is.null(num(d, "xmin")) && !is.null(num(d, "ymin"))) {
+          gr <- expand.grid(i = seq_len(nrow(d)), fx = seq(0, 1, by = 0.25), fy = seq(0, 1, by = 0.05))
+          return(data.frame(u = nx(num(d, "xmin")[gr$i] + gr$fx * (num(d, "xmax") - num(d, "xmin"))[gr$i]),
+                            v = ny(num(d, "ymin")[gr$i] + gr$fy * (num(d, "ymax") - num(d, "ymin"))[gr$i])))
+        }
+        if (inherits(g, "GeomText") && !is.null(num(d, "x")) && !is.null(num(d, "y"))) {
+          v <- ny(num(d, "y")); v[!is.finite(v)] <- ifelse(num(d, "y")[!is.finite(v)] > 0, 1, 0)   # -Inf / Inf = the panel's edge
+          return(data.frame(u = nx(num(d, "x")), v = v))
+        }
+        NULL }))
+      ob <- rbind(ob, ex); ob <- ob[is.finite(ob$u) & is.finite(ob$v), , drop = FALSE]
+      if (flip) ob <- data.frame(u = ob$v, v = ob$u)
+      if (!nrow(ob)) return(0)
+      inx <- if (grepl("left", cn)) ob$u <= box[1] else ob$u >= 1 - box[1]; iny <- if (grepl("top", cn)) ob$v >= 1 - box[2] else ob$v <= box[2]
+      sum(inx & iny)
+    }, 0)
+    list(corner = names(hits)[which.min(hits)], hits = min(hits), all = hits)
+  }
   # v2.28.3: a figure tab's "Place the key on the figure" switch: off hides the legend on the figure (the downloaded key
   # is still cut from the same legend, so the two always match); attributes (figure notes, a matrix legend) are kept
   key_switch <- function(p, k) {
@@ -22140,15 +22440,17 @@ server <- function(input, output, session) {
       nr <- range(p$data$n, na.rm = TRUE)
       return(paste0("Heatmap of mean ", markup_to_plain(y_axis_label_now()), " by sample and time. ",
                     if (identical(sel1("y_scale_type"), "log")) "Colour shows log10 of the mean, floored at 0.000001. ",
-                    "Observations per cell range from ", nr[1], " to ", nr[2], "."))
+                    if (isTRUE(nr[1] == nr[2])) paste0("Each cell is the mean of n = ", nr[1], ".") else paste0("Observations per cell range from ", nr[1], " to ", nr[2], ".")))
     }
     en <- tryCatch(figure_key_entries(p), error = function(e) NULL)
     title <- if (isTRUE(ty %in% ANALYSIS_FIGURE_CHOICES)) sub(" [(].*$", "",names(ANALYSIS_FIGURE_CHOICES)[match(ty,ANALYSIS_FIGURE_CHOICES)]) else ""
     if (is.null(en) || !nrow(en)) return(paste(c(title,attr(p,"figure_note")),collapse=" "))
     cw <- colour_words(en$colour)
     pts <- isTRUE(attr(en, "has_point")); lns <- isTRUE(attr(en, "has_line"))
+    if (identical(ty, "landmarks")) pts <- FALSE   # v2.48.0: its markers are the landmarks (named in the intro below), not the samples
+    ept <- if (is.null(en$point)) rep(TRUE, nrow(en)) else en$point
     main <- paste0(paste(vapply(seq_len(nrow(en)), function(i) legend_sample_text(en$label[i], en$colour[i], en$shape[i], en$filled[i], en$linetype[i],
-                                                                                 show_points = pts, show_lines = lns, word = cw[i]), ""), collapse = "; "), ".")
+                                                                                 show_points = pts && isTRUE(ept[i]), show_lines = lns, word = cw[i]), ""), collapse = "; "), ".")
     if (isTRUE(attr(p, "kc_auc_split"))) {   # v2.45.0: the AUC figure in panels: each panel's samples as that panel draws them
       si <- tryCatch(auc_split_info(split_type_of(p)), error = function(e) NULL)
       per <- if (is.null(si)) NULL else vapply(seq_along(si$plots), function(k) {
@@ -22178,6 +22480,9 @@ server <- function(input, output, session) {
       # sentences that tell the user what to do in the app are left out; what the figure shows stays
       fn <- trimws(gsub("\\s*[(][^()]*>[^()]*[)]", "", fn))
       fn <- trimws(gsub("(^|\\.\\s+)(Check|Save|Use|Untick|Tick|Open|Choose|Set|Turn|Switch|See) [^.]*\\.", "\\1", fn))
+      # v2.48.0: a note that names a place in the app outside brackets ("No times typed under Statistics > OD at chosen
+      # times: ...") or points at a table on the page is for the app's user, not for a paper
+      fn <- fn[!grepl("[A-Za-z] > [A-Z]", fn) & !grepl("see the table", fn, fixed = TRUE)]
       fn <- trimws(gsub("\\s+", " ", fn)); fn <- fn[nzchar(fn) & fn != "."]
       intro <- switch(ty,
         growth_rate = paste("Mean replicate slopes of log signal over",smooth_win(),"readings. The dashed line marks zero."),
@@ -22185,12 +22490,18 @@ server <- function(input, output, session) {
         normalized = paste("The dashed line marks a ratio of one.",label_plain_text(p$labels$y)),
         difference = paste("Zero marks no difference.",label_plain_text(p$labels$y)),
         replicate_overlay = "Thin lines show replicates and thick lines show the sample means.",
-        landmarks = "Symbols mark estimates derived from the mean curves.",
-        phases = "Coloured regions indicate estimated phases of the mean curves.",
+        # v2.48.0: the second block of the key in words (which marker is which landmark, which colour is which phase)
+        landmarks = paste0("Lines show the mean curves. Symbols mark estimates derived from them", tryCatch({
+          lv <- intersect(names(LANDMARK_MARK_WORDS), unique(as.character(p$layers[[2]]$data$landmark)))
+          if (length(lv)) paste0(": ", paste0(LANDMARK_MARK_WORDS[lv], ", ", sub("^L", "l", sub("^([PTH])", "\\L\\1", lv, perl = TRUE)), collapse = "; ")) else "" }, error = function(e) "")),
+        phases = paste0("Coloured regions indicate estimated phases of the mean curves", tryCatch({
+          bk <- as.character(kc_with_scratch_device(function() ggplot2::ggplot_build(p))$plot$scales$get_scales("fill")$get_breaks()); bk <- bk[!is.na(bk) & bk %in% names(PHASE_COLORS)]
+          if (length(bk)) paste0(": ", paste0(bk, " (", colour_words(unname(PHASE_COLORS[bk])), ")", collapse = ", ")) else "" }, error = function(e) "")),
         dose_response = paste("Open circles show replicates and sample symbols show means on a logarithmic dose axis.",
           if (sel1("error_type","none")!="none") paste("Whiskers show",error_type_words(sel1("error_type"),long=TRUE)) else ""),
         metric_explorer = paste(label_plain_text(p$labels$y),"versus",label_plain_text(p$labels$x)),
         fit_overlay = "Lines show model fits to the observations.",
+        slope_fit = "Symbols show the mean of the replicates and lines the least-squares fit inside the time window",
         time_to_threshold = label_plain_text(p$labels$y),
         NULL)
       if (length(intro) && nzchar(intro)) title <- paste0(title,". ",sub("[.]$","",trimws(intro)))
@@ -22697,10 +23008,13 @@ server <- function(input, output, session) {
   output$dash_metrics_table <- renderTable({
     req(rv$data, sel_samples())
     m  <- tryCatch(curve_metrics_current(),     error = function(e) NULL); req(m)
+    # v2.48.0: the rows in the figure's sample order (the control first), not alphabetically
+    m  <- m[order(match(as.character(m$sample), sample_levels(sel_samples()))), , drop = FALSE]
     rm <- tryCatch(replicate_metrics_current(), error = function(e) NULL)
     cols <- c(sample = "Sample", max_od = "Peak OD", time_max_od = "t (peak)", mu_max = "μmax",
               doubling_time = "Doubling", lag_phase = "Lag", lysis_time = "Lysis onset",
-              od_drop = "OD drop", lysis_efficiency = "Lysis eff.", residual_od = "Residual OD",
+              od_drop = "OD drop", lysis_rate_10_90 = "Lysis rate 10\u201390 %", lysis_duration_10_90 = "Lysis duration",   # v2.48.0
+              lysis_efficiency = "Lysis eff.", residual_od = "Residual OD",
               recovery_slope = "Recovery", infection_strength = "Infection strength")
     cols <- cols[names(cols) %in% names(m)]
     out  <- m[, names(cols), drop = FALSE]
@@ -23775,6 +24089,7 @@ server <- function(input, output, session) {
                     ", p Holm-adjusted across the samples. The control and the test are the ones chosen under Treatment comparison (above). ",
                     "The change in % is of the steepness, given when both slopes have the same sign."),
              if (length(pm) && min(pm) >= 0.05) paste0("With these replicates the Mann-Whitney test cannot give p below ", format(signif(min(pm), 2)),
+                                                       if (length(pm) > 1) paste0(" (", format(signif(min(1, length(pm) * min(pm)), 2)), " after the Holm adjustment for ", length(pm), " samples)") else "",
                                                        ", however different the slopes are: use Welch's t test or more replicates.") else NA_character_,
              if (length(res$warnings)) relabel_text(res$warnings, rv$display_names) else NA_character_)
   })

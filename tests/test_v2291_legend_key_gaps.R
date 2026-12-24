@@ -110,6 +110,7 @@ testServer(app, {
   ingest_data(d4, "d.csv"); do.call(S, env$APP_DEFAULTS); S(selected_samples = rv$od_vars, export_format = "svg", metrics_ref_sample = "Host"); session$flushReact()
   for (ty in env$AXIS_NAMED_FIGURES) {
     S(analysis_type = ty, analysis_key_on_axis_figure = FALSE); p0 <- generate_analysis_plot(ty)
+    if (is_placeholder_plot(p0)) { A[[ty]] <- list(ph = TRUE); next }   # v2.48.0: the dose-response needs an MOI in the names (tests/test_v248_improvements.R checks its key)
     S(analysis_key_on_axis_figure = TRUE); p1 <- generate_analysis_plot(ty)
     A[[ty]] <- list(off_fig = fig_legend(p0), on_fig = fig_legend(p1), key_off = klabs(legend_key_for(p0)), key_on = klabs(legend_key_for(p1)),
                     bytes_same = identical(key_bytes(legend_key_for(p0)), key_bytes(legend_key_for(p1))),
@@ -122,7 +123,8 @@ testServer(app, {
   S(analysis_key_on_figure = TRUE, compose_panels = c("main", "metric_summary")); A$compose <- klabs(compose_legend_key())
 })
 rt <- htmltools::renderTags(env$ui); h <- paste(rt$head, rt$html)
-for (ty in env$AXIS_NAMED_FIGURES) { a <- A[[ty]]
+check("with these names (no MOI) only the dose-response has nothing to draw", identical(names(Filter(function(a) isTRUE(a$ph), mget(env$AXIS_NAMED_FIGURES, envir = A))), "dose_response"))
+for (ty in setdiff(env$AXIS_NAMED_FIGURES, "dose_response")) { a <- A[[ty]]
   check(paste0(ty, ": off (the default) the figure carries no key; on, it carries the key; the downloaded key is the same either way, entry for entry and byte for byte"),
         !isTRUE(a$ph) && length(a$off_fig) == 0L && length(a$on_fig) >= 2L && identical(a$key_off, a$on_fig) && identical(a$key_on, a$on_fig) && isTRUE(a$bytes_same)) }
 check("the tab's switch for the other figures does not put a key on, or take it off, an axis-named figure",

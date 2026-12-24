@@ -87,7 +87,8 @@ check("a crash below 0.1: onset as before, complete at the interpolated 0.1 cros
 check("'count only complete lysis': the drop that never reaches 0.1 is not lysis; the crash still is",
       is.na(m(half, 0.1, TRUE)$lysis_time) && is.finite(m(crash, 0.1, TRUE)$lysis_time))
 check("a plain threshold (nothing attached) behaves as before; the new column is last", identical(env$compute_one_curve_metrics(tt, half, "x", lysis_threshold = 0.05)$lysis_time, m(half, NA)$lysis_time) &&
-        identical(tail(names(m(crash, 0.1)), 1), "lysis_complete_time"))
+        # v2.48.0: three lysis-speed columns follow it; every earlier column keeps its place
+        identical(tail(names(m(crash, 0.1)), 4), c("lysis_complete_time", "lysis_rate_10_90", "lysis_duration_10_90", "lysis_rate_constant")))
 
 cat("\n--- help ---\n")
 f <- tempfile(fileext = ".md"); writeLines(c("# T", "", "See [x](#stats--reports-new).", "", "## Stats & Reports new", "", "[License](LICENSE)"), f)
