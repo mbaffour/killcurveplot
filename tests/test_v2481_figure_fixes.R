@@ -23,6 +23,12 @@ cat("\n--- tick helper ---\n")
 check("a step with a cap draws no tick past the cap", identical(env$afig_step_breaks(60, cap = 240)(c(-5, 390)), c(0, 60, 120, 180, 240)) &&
         identical(env$afig_step_breaks(60)(c(-5, 390)), seq(0, 360, by = 60)))
 
+b_short <- tryCatch(env$afig_step_breaks(60)(c(10, 50)), error = function(e) NULL)
+check("a short axis with no multiple of the step inside it gets ggplot's ticks (it used to stop the figure)",
+      is.numeric(b_short) && length(b_short) >= 2L && all(b_short >= 10 & b_short <= 50))
+check("the main figure's step is used only when it gives two ticks or more; a typed step is kept as typed",
+      !identical(env$afig_step_breaks(60, 240, 2L)(c(7, 100)), 60) && identical(env$afig_step_breaks(60)(c(7, 100)), 60))
+
 xb <- function(p) { br <- ggplot_build(p)$layout$panel_params[[1]]$x$breaks; br[!is.na(br)] }
 R <- list()
 suppressWarnings(testServer(app, {

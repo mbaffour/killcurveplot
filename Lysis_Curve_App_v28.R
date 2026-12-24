@@ -10316,25 +10316,30 @@ afig_clean <- function(cfg) {
   out
 }
 # A continuous position scale's breaks every `step` data units (a log scale, or more than 200 ticks, keeps its own)
-afig_step_breaks <- function(step, cap = Inf) {   # cap (v2.48.1): no tick past this value (the end of the readings, where the axis runs on for end labels)
-  force(step); force(cap)
+# cap (v2.48.1): no tick past this value (the end of the readings, where the axis runs on for end labels). min_n: with
+# fewer ticks than this at the step (a short axis between two multiples of the step: growth rate of a 40 min run at a
+# 60 min step), ggplot's own ticks are drawn; an axis is never left without a tick (seq() used to stop the figure there).
+afig_step_breaks <- function(step, cap = Inf, min_n = 1L) {
+  force(step); force(cap); force(min_n)
   function(lims) {
     lims <- lims[is.finite(lims)]; if (length(lims) < 2L) return(numeric(0))
     lo <- min(lims); hi <- min(max(lims), cap); if (hi <= lo) return(numeric(0))
     if ((hi - lo) / step > 200) return(scales::extended_breaks()(c(lo, hi)))
     st <- ceiling(lo / step - 1e-9) * step
-    round(seq(st, hi + step * 1e-9, by = step), 10)
+    br <- if (st > hi + step * 1e-9) numeric(0) else round(seq(st, hi + step * 1e-9, by = step), 10)
+    if (length(br) < max(1L, min_n)) { br <- scales::extended_breaks()(c(lo, hi)); br <- br[is.finite(br) & br >= lo - 1e-9 & br <= hi + 1e-9] }
+    br
   }
 }
-afig_set_step <- function(p, aes, step, cap = Inf) {
+afig_set_step <- function(p, aes, step, cap = Inf, min_n = 1L) {
   if (!is.finite(step) || step <= 0) return(p)
   sl <- p$scales; idx <- which(vapply(sl$scales, function(sc) aes %in% sc$aesthetics, NA))
-  if (!length(idx)) return(p + (if (identical(aes, "x")) ggplot2::scale_x_continuous else ggplot2::scale_y_continuous)(breaks = afig_step_breaks(step, cap)))
+  if (!length(idx)) return(p + (if (identical(aes, "x")) ggplot2::scale_x_continuous else ggplot2::scale_y_continuous)(breaks = afig_step_breaks(step, cap, min_n)))
   sc <- sl$scales[[idx[1]]]
   if (!inherits(sc, "ScaleContinuousPosition")) return(p)                      # a sample / category axis
   tr <- tryCatch(sc$get_transformation(), error = function(e) sc$trans)
   if (!is.null(tr) && grepl("log|reverse|sqrt", tr$name %||% "")) return(p)    # log axes keep their decades
-  sc2 <- sc$clone(); sc2$breaks <- afig_step_breaks(step, cap); sl$scales[[idx[1]]] <- sc2
+  sc2 <- sc$clone(); sc2$breaks <- afig_step_breaks(step, cap, min_n); sl$scales[[idx[1]]] <- sc2
   p
 }
 # v2.48.1: the analysis figures with time on the x axis that take the main figure's tick spacing (the small multiples keep
@@ -22342,7 +22347,7 @@ server <- function(input, output, session) {
       cap <- if (identical(type, "per_time") && !is.finite(af_n("xmax"))) tryCatch({
         mt <- suppressWarnings(max(prepare_plot_data()$time, na.rm = TRUE)); if (is.finite(mt)) ceiling(mt / af_n("xstep") - 1e-9) * af_n("xstep") else Inf }, error = function(e) Inf) else Inf
       p <- afig_set_step(p, "x", af_n("xstep"), cap = cap)
-    } else if (type %in% MAIN_TICK_FIGURES) { mts <- tryCatch(main_time_step(), error = function(e) c(NA_real_, NA_real_)); p <- afig_set_step(p, "x", mts[1], cap = mts[2]) }
+    } else if (type %in% MAIN_TICK_FIGURES) { mts <- tryCatch(main_time_step(), error = function(e) c(NA_real_, NA_real_)); p <- afig_set_step(p, "x", mts[1], cap = mts[2], min_n = 2L) }
     p <- afig_set_step(p, "y", af_n("ystep"))
     if (isTRUE(input$custom_aspect_ratio)) p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
     else if (!fixed_mode() && square_boxes()) p <- p + theme(aspect.ratio=1)

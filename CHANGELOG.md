@@ -15,10 +15,13 @@
 - **Per-time comparison**: the end labels are stacked in the order of their curves' ends, at least one line apart (labels
   of curves that end together were printed over each other), following the figure's own panel height and y range. No tick
   is drawn past the last reading, with the main figure's step or the figure's own.
-- **Phenotype heatmap**: turned column names are one line each (two-line names ran into each other).
+- **Phenotype heatmap**: turned column names are one line each (two-line names ran into each other). With more than four
+  metrics the figure is about 6 mm taller for it.
+- A short time axis with no multiple of the tick step inside it gets ggplot's own ticks. A typed step could stop such a
+  figure with an error; the main figure's step is used only where it gives at least two ticks.
 
-Tests: `tests/test_v2481_figure_fixes.R` (16 checks, the demo data). Two older legend-key tests follow v2.48.0's legend
-text and its two new axis-named figures.
+Tests: `tests/test_v2481_figure_fixes.R` (18 checks, the demo data). Two older legend-key tests follow v2.48.0's legend
+text and its two new axis-named figures; the stored size of the phenotype heatmap in `tests/test_v222_hardening.R` is the new one.
 
 ## v2.48.0 — 2026-12-24
 
