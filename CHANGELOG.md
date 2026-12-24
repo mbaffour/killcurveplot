@@ -14,6 +14,8 @@
   samples that lyse at different OD can be compared.
 - All three are in the metric tables and CSVs, the metric summary figure and the Treatment comparison. The old `lysis_rate`
   is unchanged and still offered, labelled *peak to lowest reading (depends on the run length)*.
+- The all-metrics comparison tests every numeric metric, so it gains three rows for samples that lyse; its
+  Benjamini-Hochberg-adjusted p-values of the other rows can change slightly for that reason.
 
 *Figures*
 - **Slope fit** (Analysis figures): the lines of *Statistics > Slopes* drawn on the curves, on the slope's scale (linear, ln
