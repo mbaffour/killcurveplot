@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.48.1 — 2026-12-24
+
+**Figure fixes from the review of every figure.**
+
+- **AUC with long sample names**: a 34-character name shrank the panel to a third of the page, and a longer one left no
+  panel at all. When the names leave less than 40 % of the panel's set size on the journal page, the figure now grows
+  instead and the panel keeps its size (a message says so). Short names stay on the journal page as before.
+- **Time axes**: the analysis figures with time on the x axis (growth rate, dOD/dt, normalized, difference, replicate
+  overlay, landmarks, phases, fitted curves, lysed fraction, per-time comparison, slope fit, OD heatmap) are ticked as the
+  main figure: its typed tick interval, else its automatic rule (0 / 60 / 120 ...). They used ggplot's own ticks (0 / 50 /
+  100), so the panels of a composed figure disagreed. A figure's own *tick step* still wins; the small multiples keep
+  three ticks per panel.
+- **Per-time comparison**: the end labels are stacked in the order of their curves' ends, at least one line apart (labels
+  of curves that end together were printed over each other), and no tick is drawn past the last reading.
+- **Phenotype heatmap**: turned column names are one line each (two-line names ran into each other).
+
+Tests: `tests/test_v2481_figure_fixes.R` (13 checks, the demo data).
+
 ## v2.48.0 — 2026-12-24
 
 **An improvement round: the page, the figures and the metrics.** Found by a click-through and two reviews (figures, metrics).
