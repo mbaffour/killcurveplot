@@ -3726,7 +3726,8 @@ ANALYSIS_FIGURE_CHOICES <- c("Metric summary (replicates, mean \u00b1 SD)" = "me
                              "Per-time comparisons vs reference (stars)" = "per_time",             # v2.22
                              "AUC per sample"                            = "auc",                  # v2.22
                              "Rate of OD change (dOD/dt)"                = "od_rate",              # v2.22
-                             "Treatment effects vs the control (% change, 95 % CI)" = "treatment_effects")   # v2.30.0
+                             "Treatment effects vs the control (% change, 95 % CI)" = "treatment_effects",   # v2.30.0
+                             "Slope fit (the fitted lines of Statistics > Slopes on the curves)" = "slope_fit")   # v2.48.0
 COMPOSE_PANEL_CHOICES <- c("Lysis curve (main)" = "main",
                            "Lysis curve, one panel per group" = "main_by_group",   # v2.18
                            ANALYSIS_FIGURE_CHOICES,
@@ -10200,7 +10201,7 @@ AFIG_SORT_CHOICES <- c("As the legend order" = "", "Alphabetical" = "alpha", "By
 AFIG_BAR_FIGURES <- c("metric_summary", "auc", "time_to_threshold", "od_at_times")   # bars / dots per sample, with whisker caps
 afig_caps <- function(type) {
   time_x <- c("growth_rate", "od_rate", "normalized", "difference", "replicate_overlay", "landmarks", "phases",
-              "fit_overlay", "lysed_fraction", "per_time", "replicate_facets", "metric_explorer")
+              "fit_overlay", "lysed_fraction", "per_time", "replicate_facets", "metric_explorer", "slope_fit")
   no_y   <- c("heatmap", "phenotype_heatmap", "treatment_effects", "metric_summary")   # a sample / metric axis, or one free y per facet
   out <- c(FRAME_EDIT,FONT_EDIT,"title", "xlab", "ylab", "legend", "legend_title", "legend_x", "legend_y", "panel_w", "panel_h", "export_w", "export_h")
   if (type %in% setdiff(time_x,"metric_explorer")) out <- c(out,"curve_pt")
@@ -14004,6 +14005,14 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                     "\u03bc(t) = d ln(OD)/dt per replicate by the same rolling regression as ",
                     "\u03bcmax (window under Stats & Reports), then mean \u00b1 SD (band). ",
                     "Lysis shows as a negative rate.")),
+                conditionalPanel("input.analysis_type == 'slope_fit'",   # v2.48.0
+                  p(style = "font-size:.78em;color:#777;",
+                    "The line of each sample is the least-squares fit of Statistics > Slopes: the mean of its replicates' lines, drawn ",
+                    "over the readings it was fitted to. The time window (From / To) and the scale (linear, ln, log10) are set there, ",
+                    "so the figure, the slope tables and the comparison with the control always agree. Faded points are outside the window."),
+                  tags$button(type = "button", class = "btn btn-default btn-sm",
+                              onclick = "var a=document.querySelector('a[data-value=\\'Statistics\\']'); if(a) a.click(); setTimeout(function(){var d=document.getElementById('guide_slopes'); if(d){d.open=true; d.scrollIntoView({block:'start'});}}, 400);",
+                              "Set the window: Statistics > Slopes")),
                 conditionalPanel("input.analysis_type == 'od_rate'",
                   p(style = "font-size:.78em;color:#777;",
                     "dOD/dt per replicate by the same centred rolling regression as \u03bcmax (window under Stats & Reports; base R), ",
@@ -19752,7 +19761,7 @@ server <- function(input, output, session) {
   fixed_mode <- function() identical(input$panel_size_mode, "fixed")
   CURVE_KINDS <- c("main", "main_by_group", "growth_rate", "od_rate", "normalized", "replicate_overlay", "landmarks", "dose_response",
                    "metric_explorer", "fit_overlay", "phases", "difference", "compare",
-                   "per_time", "qq", "fit_residuals")   # v2.19: the fit figure is square, v2.20: so are the phases and separation figures; the phenotype heatmap (like the OD heatmap) is not
+                   "per_time", "qq", "fit_residuals", "slope_fit")   # v2.19: the fit figure is square, v2.20: so are the phases and separation figures; the phenotype heatmap (like the OD heatmap) is not
   square_boxes <- function() isTRUE(input$panel_square %||% TRUE)
   # Square data areas are independent of outer margins and legends.
   panel_dims_mm <- function(kind = "main") {
@@ -21987,6 +21996,54 @@ server <- function(input, output, session) {
         }
         ga
       },
+      slope_fit = {
+        # v2.48.0: Statistics > Slopes drawn on the curves. The mean of the replicates at each time on the slope's scale
+        # (linear, ln or log10: the logarithm is taken per replicate, as the slope is), and one line per sample: the mean of
+        # its replicates' least-squares lines, over the readings they were fitted to. Readings outside the window are faded,
+        # a typed From / To is a dashed line. One computation (s22_slope_current()) feeds this figure and the tables.
+        sc <- s22_slope_scale(); sl <- s22_slope_current()$replicates
+        sl <- sl[is.finite(sl$slope) & is.finite(sl$intercept) & as.character(sl$sample) %in% samps, , drop = FALSE]
+        if (!nrow(sl)) stop("No slope to draw: the time window under Statistics > Slopes holds fewer than 2 readings of each curve.")
+        d <- .s22_as_long(s22_curves()$rp, "od", "time", "sample", "well")   # the readings as slope_table() takes them
+        if (is.null(d)) stop("No data to draw.")
+        d <- d[as.character(d$sample) %in% samps & is.finite(d$od), , drop = FALSE]
+        d$y <- if (identical(sc, "linear")) d$od else slope_transform(d$od, sc)
+        if (any(!is.finite(d$y))) fig_notes <- c(fig_notes, "Readings at or below zero are not drawn (no logarithm).")
+        d <- d[is.finite(d$y), , drop = FALSE]
+        if (!nrow(d)) stop("No data to draw.")
+        pd <- as.data.frame(d %>% group_by(sample, time) %>% summarise(y = mean(y), .groups = "drop"))
+        pd$sample <- as.character(pd$sample)
+        s_in <- intersect(sample_levels(samps), unique(as.character(sl$sample)))
+        ln <- do.call(rbind, lapply(s_in, function(sm) {
+          r <- sl[as.character(sl$sample) == sm, , drop = FALSE]
+          data.frame(sample = sm, x = min(r$t_start), xend = max(r$t_end), b = mean(r$slope), a = mean(r$intercept),
+                     sd = if (nrow(r) >= 2) stats::sd(r$slope) else NA_real_, n = nrow(r), stringsAsFactors = FALSE)
+        }))
+        ln$y <- ln$a + ln$b * ln$x; ln$yend <- ln$a + ln$b * ln$xend
+        k <- match(pd$sample, ln$sample)
+        pd$inwin <- !is.na(k) & pd$time >= ln$x[k] - 1e-9 & pd$time <= ln$xend[k] + 1e-9
+        pd$variable <- factor(pd$sample, levels = sample_levels(samps)); ln$variable <- factor(ln$sample, levels = sample_levels(samps))
+        pin <- pd[pd$inwin, , drop = FALSE]; pout <- pd[!pd$inwin, , drop = FALSE]
+        leg_xy <- list(x = pd$time, y = pd$y, g = pd$variable)
+        typed <- suppressWarnings(as.numeric(trimws(c(input$slope_from %||% "", input$slope_to %||% "")))); typed <- typed[is.finite(typed)]
+        g <- ggplot()
+        if (length(typed)) g <- g + geom_vline(xintercept = typed, linewidth = pt2lw(0.5), colour = "grey55", linetype = "dashed")
+        if (nrow(pout)) {
+          g <- g + geom_point(data = pout, aes(x = time, y = y, shape = variable, color = variable, fill = variable), alpha = 0.35, size = ptsz, show.legend = FALSE)
+          fig_notes <- c(fig_notes, "Faded points: readings outside the time window (not used for the line).")
+        }
+        f3 <- function(x) ifelse(is.finite(x), formatC(signif(x, 3), format = "g"), "n/a")
+        fig_notes <- c(fig_notes, paste0(
+          "Lines: least-squares fit to the readings", if (length(typed)) paste0(" from ", f3(min(ln$x)), " to ", f3(max(ln$xend)), " ", tunit) else " of the whole curve",
+          ". Slope in ", s22_slope_unit(), ", mean", if (any(ln$n >= 2)) " \u00b1 SD" else "", " of the replicates: ",
+          paste0(vapply(ln$sample, dname, ""), " ", f3(ln$b), ifelse(is.finite(ln$sd), paste0(" \u00b1 ", f3(ln$sd)), ""), " (n = ", ln$n, ")", collapse = "; "), "."))
+        yl <- input$y_axis_label %||% "OD"
+        g + geom_segment(data = ln, aes(x = x, xend = xend, y = y, yend = yend, color = variable), linewidth = lw, key_glyph = "path") +   # the key: line and marker, as drawn
+          geom_point(data = pin, aes(x = time, y = y, color = variable, shape = variable, fill = variable), size = ptsz) +
+          scale_color_manual(values = cols, labels = labs_v, limits = sample_levels(samps), name = NULL) +
+          marker_scales(samps, aes_v, labs_m, limits = sample_levels(samps)) +   # same limits: one merged key
+          labs(x = x_label_obj(), y = axis_y_label(switch(sc, ln = paste0("ln ", yl), log10 = paste0("log10 ", yl), y_axis_label_now())))
+      },
       treatment_effects = {
         # v2.30.0: Statistics > Treatment comparison drawn: one row per metric, one point per treatment at its change from the
         # control (% of the control mean) with the 95 % CI, a line at 0 (no change), stars = the Holm-adjusted p of the table.
@@ -22268,6 +22325,7 @@ server <- function(input, output, session) {
           if (sel1("error_type","none")!="none") paste("Whiskers show",error_type_words(sel1("error_type"),long=TRUE)) else ""),
         metric_explorer = paste(label_plain_text(p$labels$y),"versus",label_plain_text(p$labels$x)),
         fit_overlay = "Lines show model fits to the observations.",
+        slope_fit = "Symbols show the mean of the replicates and lines the least-squares fit inside the time window",
         time_to_threshold = label_plain_text(p$labels$y),
         NULL)
       if (length(intro) && nzchar(intro)) title <- paste0(title,". ",sub("[.]$","",trimws(intro)))
