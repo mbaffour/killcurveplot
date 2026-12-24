@@ -9,8 +9,14 @@
   held curves. The key is now measured against what the panel draws. When it covers something it moves to a place
   inside the panel that is clear, in up to three columns. A key wider than its panel (a long sample name) has the name
   wrapped onto lines of about one length; the downloaded key is wrapped the same and the legend text keeps the name on
-  one line. When no place inside is clear (a panel that is busy everywhere), the key stays inside where it covers the
-  least and the note under the composed figure names the panel. Panels keep their size and their keys, as agreed for multi-panel figures.
+  one line.
+- **A panel with no clear place for its key** (busy everywhere: six normalized curves, growth rates with their bands).
+  If another panel of the composed figure names the same samples in the same colours, the figure leaves that panel's
+  key out, so the samples are named once, where there is room. Of several such panels with no clear one beside them,
+  the one whose key covers the least keeps it. If no other panel names the samples, the key stays inside where it
+  covers the least. The note under the composed figure says which panels (no pop-up). Each panel downloaded alone,
+  the ZIP of every panel and the downloaded keys are unchanged: every panel keeps its key there. A corner chosen
+  under Legend position shows the key in every panel. Panels keep their size.
 - **The same check on an analysis figure on its own** (one column there): a clear place inside, else the key goes
   beside the panel, which keeps its size. A key that covers nothing is not moved, and a place you chose (a fixed
   corner, a dragged key, the figure's own legend setting) is kept.
@@ -22,7 +28,7 @@
   the markers of every curve at that time.
 - **Separation from the reference.** Its asterisks are stacked the same way where curves coincide.
 
-Tests: `tests/test_v249_crowding.R` (43 checks, the demo data). The other figures render byte for byte as before
+Tests: `tests/test_v249_crowding.R` (49 checks, the demo data). The other figures render byte for byte as before
 (checked on 23 figures with six samples, 23 with three and 12 with a long name).
 
 ## v2.48.1 — 2026-12-24

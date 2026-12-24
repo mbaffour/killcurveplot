@@ -79,7 +79,23 @@ suppressWarnings(testServer(app, {
                  normalized = key_state(key_switch(with_panels_inside(generate_analysis_plot("normalized")), "compose")))
   R$base_growth <- key_state(key_switch(with_panels_inside(generate_analysis_plot("growth_rate")), "compose"))
   R$crowded <- names(pl)[vapply(pl, function(z) isTRUE(attr(z, "kc_key_crowded")), NA)]
-  R$crowded_tags <- compose_info()$key_crowded; R$cnote <- paste(unlist(output$compose_note$html), collapse = " ")
+  ci <- compose_info(); R$crowded_tags <- ci$key_crowded; R$hidden <- ci$key_hidden; R$cnote <- paste(unlist(output$compose_note$html), collapse = " ")
+  R$drawn_labs <- lapply(ci$drawn, fig_legend)
+  # the figure as it is drawn: how often the first sample is named (once in the one key, once on the AUC panel's axis)
+  tf <- tempfile(fileext = ".svg"); svglite::svglite(tf, width = ci$width_mm / 25.4, height = ci$height_mm / 25.4)
+  if (inherits(ci$plot, "ggplot")) print(ci$plot) else grid::grid.draw(ci$plot); grDevices::dev.off()
+  R$named <- lengths(regmatches(paste(readLines(tf, warn = FALSE), collapse = " "), gregexpr(paste0(">", v[1], "<"), paste(readLines(tf, warn = FALSE), collapse = " "), fixed = TRUE)))
+  # panels in other colours are other samples to the reader: the key is not hidden
+  oc <- suppressMessages(pl$normalized + ggplot2::scale_colour_manual(values = setNames(rep("#123456", length(v)), figure_key_entries(pl$normalized)$key)))
+  attr(oc, "kc_key_crowded") <- TRUE; attr(oc, "kc_key_hits") <- 5
+  R$other_colours <- hide_repeated_keys(list(main = pl$main, normalized = oc))$donor
+  R$same_colours <- hide_repeated_keys(list(main = pl$main, normalized = pl$normalized))$donor
+  R$one_panel <- hide_repeated_keys(list(normalized = pl$normalized))$donor
+  # only panels with no clear place: the least covered one keeps the key
+  S(compose_panels = c("normalized", "growth_rate")); session$flushReact(); c2 <- compose_info()
+  R$two <- list(hidden = c2$key_hidden, crowded = c2$key_crowded, shown = vapply(c2$drawn, function(z) length(fig_legend(z)) > 0L, NA),
+                hits = vapply(c2$panels, function(z) as.numeric(attr(z, "kc_key_hits")), 0), names = names(c2$panels))
+  S(compose_panels = c("main", "normalized", "growth_rate", "auc")); session$flushReact()
   R$comp_key_same <- vapply(pl, function(z) { k <- klabs(legend_key_for(z)); f <- fig_legend(z); !length(f) || identical(k, f) }, NA)
   R$comp_ncol <- vapply(pl, function(z) { n <- tryCatch(z$guides$guides$colour$params$ncol, error = function(e) NULL); if (is.null(n)) 1L else as.integer(n) }, 1L)
   pw <- patchwork::wrap_plots(pl$main, pl$normalized); R$pw_same <- identical(uncrowd_inside_key(pw, "main", panel = TRUE), pw)
@@ -88,6 +104,7 @@ suppressWarnings(testServer(app, {
   dr <- generate_analysis_plot("normalized"); R$dragged <- list(pos = as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + dr$theme))[1], at = as.numeric(dr$theme$legend.position.inside))
   # a corner that was chosen stays, even over the curves
   S(legend_position = "inside-top-left"); session$flushReact(); R$chosen <- key_state(compose_info()$panels$main)
+  R$chosen_hidden <- compose_info()$key_hidden; R$chosen_drawn <- vapply(compose_info()$drawn[c("main", "normalized", "growth_rate")], function(z) length(fig_legend(z)) > 0L, NA)
   # "a clear spot (never over the curves)" is held to the same in the panels
   S(legend_position = "inside-clear"); session$flushReact(); R$clear <- key_state(compose_info()$panels$main)
   S(legend_position = "inside-auto"); session$flushReact()
@@ -104,8 +121,17 @@ check("the lysis curve's key is clear of everything the panel draws, in more tha
 check("a key with no clear place covers less than the corner rule left it covering", R$comp$normalized$hits < R$base$normalized$hits && R$comp$normalized$w < 0.96)
 check("a panel that is busy everywhere (growth rate with its bands) keeps its key inside, covering no more than before", identical(R$comp$growth_rate$pos, "inside") && R$comp$growth_rate$hits <= R$base_growth$hits)
 check("the panels with no clear place are marked", setequal(R$crowded, c("normalized", "growth_rate")))
-check("the note under the composed figure names them by their letters (b, c), in one sentence", identical(R$crowded_tags, c("b", "c")) && grepl("No place inside panels b, c is clear", R$cnote, fixed = TRUE))
-check("and it is a note, not a pop-up: building the figure shows no notification about the key", !any(grepl("No place inside|covers the least", NOTES)))
+check("in the figure as composed they do not draw their key: the lysis curve panel (a) names the same samples", identical(R$hidden, c(b = "a", c = "a")) && !length(R$crowded_tags) &&
+        !length(R$drawn_labs$normalized) && !length(R$drawn_labs$growth_rate) && length(R$drawn_labs$main) == 6L)
+check("the drawn figure names the first sample twice: in the one key and on the AUC panel's axis", identical(as.integer(R$named), 2L))
+check("the note under the composed figure says so, by the panels' letters, in one sentence", grepl("Panels b, c show no key here", R$cnote, fixed = TRUE) && grepl("panel a names the same samples", R$cnote, fixed = TRUE) &&
+        !grepl("covers the least", R$cnote, fixed = TRUE))
+check("and it is a note, not a pop-up: building the figure shows no notification about the key", !any(grepl("No place inside|covers the least|no key here", NOTES)))
+check("a panel whose samples are in other colours keeps its key; with the same colours it is the one hidden; a panel on its own keeps it",
+      identical(as.integer(R$other_colours), c(0L, 0L)) && identical(as.integer(R$same_colours), c(0L, 1L)) && identical(as.integer(R$one_panel), 0L))
+check("only panels with no clear place: one key stays, in the panel where it covers the least, and the note names both",
+      sum(R$two$shown) == 1L && length(R$two$hidden) == 1L && length(R$two$crowded) == 1L && identical(unname(which(R$two$shown)), unname(which.min(R$two$hits))))
+check("a chosen corner shows the key in every panel (nothing is hidden)", !length(R$chosen_hidden) && all(R$chosen_drawn))
 check("an analysis figure on its own: the key is clear inside, or beside the panel", (identical(R$alone$pos, "inside") && identical(R$alone$hits, 0L)) || identical(R$alone$pos, "right"))
 check("a figure already put together from panels is left as it is", isTRUE(R$pw_same))
 check("a key dragged on an analysis figure stays where it was dropped, even over the curves", identical(R$dragged$pos, "inside") && isTRUE(all.equal(R$dragged$at, c(0.5, 0.5), tolerance = 0.05)))
@@ -135,6 +161,7 @@ suppressWarnings(testServer(app, {
          raw = unname(unlist(lapply(z$scales$scales, function(s) if (is.character(s$labels)) s$labels))), same = identical(fig_legend(z), klabs(legend_key_for(z)))) })
   L$comp_text <- figure_legend_text_for(pl$main); L$comp_all_text <- compose_legend_text()
   ck <- compose_legend_key(); L$comp_key <- klabs(ck); L$comp_key_one <- identical(L$comp_key, klabs(legend_key_for(pl$main)))
+  L$hidden <- compose_info()$key_hidden
   L <<- L
 }))
 wr <- grepl("\n", L$labels, fixed = TRUE)
@@ -154,6 +181,7 @@ check("the lines are of about one length (no last word alone)", all(vapply(L$com
 check("the lysis curve's wrapped key covers nothing", identical(L$comp$main$hits, 0L))
 check("the downloaded key of each panel reads as its wrapped key", all(vapply(L$comp, function(k) k$same, NA)))
 check("the Compose tab's downloaded key is one key for panels with the same samples, as drawn in the first panel", length(L$comp_key) == 3L && isTRUE(L$comp_key_one))
+check("a name wrapped in one panel still counts as the same sample: the crowded panel's key is hidden for the first panel's", !length(L$hidden) || identical(L$hidden, c(b = "a")))
 check("the Compose tab's legend text has no line break in a name", !grepl("\n", L$comp_all_text, fixed = TRUE) && grepl(long, L$comp_all_text, fixed = TRUE))
 check("the legend text names the sample on one line", grepl(long, paste(L$comp_text, collapse = " "), fixed = TRUE))
 

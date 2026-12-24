@@ -22639,10 +22639,40 @@ server <- function(input, output, session) {
         if (is.null(best) || sp$hits < best$sp$hits) best <- list(sp = sp, q = q)
       }
       if (!isTRUE(panel)) return(keep(p + ggplot2::theme(legend.position = "right")))
-      crowded <- function(q) { attr(q, "kc_key_crowded") <- TRUE; q }       # the composed figure says which panels (one message)
-      if (!is.null(best) && best$sp$hits < now) return(crowded(keep(best$q + inside_legend_theme("custom", best$sp$fx, best$sp$fy, inset = TRUE))))
-      crowded(p)
+      crowded <- function(q, h) { attr(q, "kc_key_crowded") <- TRUE; attr(q, "kc_key_hits") <- h; q }       # the composed figure's note says which panels
+      if (!is.null(best) && best$sp$hits < now) return(crowded(keep(best$q + inside_legend_theme("custom", best$sp$fx, best$sp$fy, inset = TRUE)), best$sp$hits))
+      crowded(p, now)
     }, error = function(e) p)
+  }
+  # v2.49.0: in the composed figure, a panel whose key has no clear place does not draw it when another panel that shows
+  # its key names the same samples in the same colours (all of them). Panels are taken from the most covered to the
+  # least, so of several crowded panels with the same samples the least covered keeps its key: one key always stays.
+  # Only the figure as composed: the panels themselves (each alone, the ZIP, the canvas, the keys) keep theirs.
+  # Returns the panels as drawn and, for each hidden one, the panel that names its samples (0 = not hidden).
+  hide_repeated_keys <- function(plots) {
+    n <- length(plots); donor <- integer(n); out <- list(plots = plots, donor = donor)
+    cr <- vapply(plots, function(z) isTRUE(attr(z, "kc_key_crowded")), NA)
+    if (n < 2L || !any(cr)) return(out)
+    tryCatch({
+      ent <- lapply(plots, function(z) { en <- tryCatch(figure_key_entries(z), error = function(e) NULL)
+                                         if (is.null(en) || !nrow(en)) character(0) else paste(gsub("\\s+", " ", en$label), toupper(as.character(en$colour)), sep = "\r") })
+      shows <- vapply(plots, function(z) inherits(z, "ggplot") && !is_placeholder_plot(z) &&
+                        identical(tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + z$theme))[1], error = function(e) ""), "inside") &&
+                        !is.null(legend_box_as_drawn(z)), NA)
+      hits <- vapply(plots, function(z) { h <- attr(z, "kc_key_hits"); if (isTRUE(attr(z, "kc_key_crowded")) && is.numeric(h) && length(h) == 1L && !is.na(h)) as.numeric(h) else 0 }, 0)
+      todo <- which(cr); todo <- todo[order(-hits[todo], -todo)]
+      for (i in todo) {
+        cand <- setdiff(which(shows & donor == 0L), i)
+        cand <- cand[vapply(cand, function(j) length(ent[[i]]) > 0L && all(ent[[i]] %in% ent[[j]]), NA)]
+        if (length(cand)) donor[i] <- cand[order(hits[cand], cand)][1]
+      }
+      for (i in which(donor > 0L)) while (donor[donor[i]] > 0L) donor[i] <- donor[donor[i]]     # the panel that still shows the key
+      out$plots <- setNames(lapply(seq_len(n), function(i) { z <- plots[[i]]; if (donor[i] == 0L) return(z)
+        at <- attributes(z); q <- z + ggplot2::theme(legend.position = "none")
+        for (nm in setdiff(names(at), names(attributes(q)))) attr(q, nm) <- at[[nm]]
+        attr(q, "matrix_legend") <- NULL; attr(q, "kc_key_crowded") <- NULL; attr(q, "kc_key_hidden") <- TRUE; q }), names(plots))
+      out$donor <- donor; out
+    }, error = function(e) out)
   }
   # v2.28.3: a figure tab's "Place the key on the figure" switch: off hides the legend on the figure (the downloaded key
   # is still cut from the same legend, so the two always match); attributes (figure notes, a matrix legend) are kept
@@ -23011,10 +23041,14 @@ server <- function(input, output, session) {
     # v2.49.0: a panel's key stays inside it, in a place clear of its curves (up to three columns, long names wrapped), or where it covers the least
     plots   <- setNames(lapply(names(plots), function(nm) { ty <- sub(":.*$", "", nm)
       if (identical(nm, "main") || ty %in% ANALYSIS_FIGURE_CHOICES) uncrowd_inside_key(plots[[nm]], ty, panel = TRUE) else plots[[nm]] }), names(plots))
-    # (said in the note under the figure, not in a pop-up: it stays while it is true and does not come back on every build or export)
-    crowded <- which(vapply(plots, function(z) isTRUE(attr(z, "kc_key_crowded")), NA))
-    key_crowded <- if (!length(crowded)) character(0) else if (isTRUE(input$compose_tags %||% TRUE) && max(crowded) <= 26L)
-      (if (identical(sel1("compose_tag_case", "a"), "A")) LETTERS else letters)[crowded] else as.character(crowded)
+    # In the figure as composed, such a panel does not draw its key when another panel names the same samples (hide_repeated_keys());
+    # the panels themselves keep theirs. Both are said in the note under the figure, not in a pop-up: it stays while it is
+    # true and does not come back on every build or export.
+    hr <- hide_repeated_keys(plots); drawn <- hr$plots
+    tagof <- function(ix) if (isTRUE(input$compose_tags %||% TRUE) && length(plots) <= 26L)
+      (if (identical(sel1("compose_tag_case", "a"), "A")) LETTERS else letters)[ix] else as.character(ix)
+    key_crowded <- tagof(which(vapply(drawn, function(z) isTRUE(attr(z, "kc_key_crowded")), NA)))
+    key_hidden  <- setNames(tagof(hr$donor[hr$donor > 0L]), tagof(which(hr$donor > 0L)))       # hidden panel = the panel that names its samples
     n <- length(plots)
     ncol    <- min(num_or(sel1("compose_ncol"), 2, 1, 12), max(n, 1L))      # (round 3: 1 / 2 in the box; never NA)
     rows    <- if (n) ceiling(n / ncol) else 0L
@@ -23025,7 +23059,7 @@ server <- function(input, output, session) {
       # v2.29.3: and that size is one size, the main figure's panel (the phenotype heatmap's height followed its rows
       # and a single large metric panel was 1.5 x: on their own they still are, composed they match the other panels)
       pd_one <- panel_dims_mm("main")
-      items <- lapply(names(plots), function(nm) { p0 <- plots[[nm]]; ml <- attr(p0, "matrix_legend"); p0 <- p0 + labs(tag = NULL)
+      items <- lapply(names(drawn), function(nm) { p0 <- drawn[[nm]]; ml <- attr(p0, "matrix_legend"); p0 <- p0 + labs(tag = NULL)
                                                    if (!is.null(ml)) attr(p0, "matrix_legend") <- ml   # v2.26.1: kept through + labs()
                                                    fixed_figure(p0, sub(":.*$", "", nm), dims = pd_one) })
       g <- compose_fixed_figure(items, ncol = ncol, tag_size = nin("compose_tag_size", 8),
@@ -23034,7 +23068,7 @@ server <- function(input, output, session) {
       w_mm <- attr(g, "size_mm")[1]; h_mm <- attr(g, "size_mm")[2]
       g
     } else if (n >= 1)
-      compose_figure(lapply(plots,fit_cell,mm=c(w_mm/ncol,h_mm/rows)), ncol = ncol, tag_size = nin("compose_tag_size", 8),
+      compose_figure(lapply(drawn,fit_cell,mm=c(w_mm/ncol,h_mm/rows)), ncol = ncol, tag_size = nin("compose_tag_size", 8),
                      font = sel1("font_family", "Arial"), tag_case = input$compose_tag_case %||% "a",
                      tags_on = isTRUE(input$compose_tags %||% TRUE))
     else NULL
@@ -23053,7 +23087,9 @@ server <- function(input, output, session) {
     list(plot = fig, n = n, ncol = ncol, rows = rows, skipped = skipped,
          types = unique(sub(":.*$", "", names(plots))), width_mm = sz_mm[1], height_mm = sz_mm[2],
          panels = plots,   # v2.29.0: the composed panels themselves (their keys and legend text)
-         key_crowded = key_crowded,   # v2.49.0: the panels (by letter or number) whose key has no clear place inside
+         key_crowded = key_crowded,   # v2.49.0: the panels (by letter or number) whose key has no clear place inside and is drawn all the same
+         key_hidden = key_hidden,     # v2.49.0: the panels whose key the composed figure does not draw = the panel that names the same samples
+         drawn = drawn,               # the panels as the composed figure draws them (those keys hidden)
          size_clamped = isTRUE(attr(sz_mm, "clamped")))
   })
   compose_size_in <- function() { i <- compose_info(); c(safe_figure_size_in(i$width_mm / 25.4, i$height_mm / 25.4)) }
@@ -23084,6 +23120,12 @@ server <- function(input, output, session) {
         span(style = "color:#856404;", " Left out (not available for this selection): ",
              paste(i$skipped, collapse = "; "), "."),
       if (nzchar(warn)) span(style = "color:#856404;", warn),
+      if (length(i$key_hidden))
+        span(style = "color:#856404;", paste0(" ", paste(vapply(unique(unname(i$key_hidden)), function(d) { hp <- names(i$key_hidden)[i$key_hidden == d]
+          sprintf("Panel%s %s %s no key here: no place inside %s is clear of what %s, and panel %s names the same samples.",
+                  if (length(hp) > 1L) "s" else "", paste(hp, collapse = ", "), if (length(hp) > 1L) "show" else "shows",
+                  if (length(hp) > 1L) "them" else "it", if (length(hp) > 1L) "they draw" else "it draws", d) }, ""), collapse = " "),
+          " Downloaded alone, each keeps its key; a corner chosen under Legend position shows the key in every panel.")),
       if (length(i$key_crowded))
         span(style = "color:#856404;", sprintf(" No place inside panel%s %s is clear of what %s, so the key is where it covers the least. Fewer samples in the panel, or the key hidden there, would clear it.",
                                                if (length(i$key_crowded) > 1L) "s" else "", paste(i$key_crowded, collapse = ", "), if (length(i$key_crowded) > 1L) "they draw" else "it draws")))
