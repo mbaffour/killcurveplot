@@ -786,6 +786,8 @@ testServer(app, {
 # R2-REG01: the journal startup figure keeps the size it had at 8493b73 (stored golden numbers; no second app is sourced,
 # because a same-process old-vs-new diff cannot see device-dependent text measurement). The check runs once with the
 # default device option and once with options(device = "pdf") forced: both must give the same sizes.
+# v2.48.1: the phenotype heatmap's turned column names are one line each (two-line names ran into each other), so it is
+# 16.5 pt taller than at 8493b73 (237.78 pt); its width and every other figure are as stored.
 cat("\n--- R2-REG01: figure sizes are measured on an explicit pdf(NULL) device (golden sizes, any options(device)) ---\n")
 # v2.45.0: two sizes changed on purpose: the metric summary writes each metric's name beside its value axis (no strip above
 # the panels: wider, less tall), and the time-to-threshold figure's names are on one row (wrapped or turned, not staggered)
@@ -795,7 +797,7 @@ cat("\n--- R2-REG01: figure sizes are measured on an explicit pdf(NULL) device (
 # v2.32.0 (publication check), three sizes changed on purpose: heatmap (its colour-bar title at the axis-title size),
 # time_to_threshold (the y axis names the quantity) and lysed_fraction (the demo's rise at 75 min is in the corner the key
 # would take, so the key goes beside the panel)
-GOLD_SIZES <- c(main = "228.50x216.79", metric_summary = "459.06x205.45", growth_rate = "321.67x217.83", normalized = "320.47x217.83", difference = "232.92x217.83", replicate_overlay = "320.47x217.83", landmarks = "317.48x217.83", phases = "339.87x217.83", dose_response = "222.12x217.83", heatmap = "308.15x220.10", metric_explorer = "224.92x217.83", fit_overlay = "320.47x217.83", phenotype_heatmap = "302.30x237.78", od_at_times = "317.48x217.83", time_to_threshold = "220.92x205.45", replicate_facets = "606.39x228.74", lysed_fraction = "317.67x217.83", per_time = "228.92x217.83", auc = "238.11x184.25", od_rate = "236.92x217.83")
+GOLD_SIZES <- c(main = "228.50x216.79", metric_summary = "459.06x205.45", growth_rate = "321.67x217.83", normalized = "320.47x217.83", difference = "232.92x217.83", replicate_overlay = "320.47x217.83", landmarks = "317.48x217.83", phases = "339.87x217.83", dose_response = "222.12x217.83", heatmap = "308.15x220.10", metric_explorer = "224.92x217.83", fit_overlay = "320.47x217.83", phenotype_heatmap = "302.30x254.30", od_at_times = "317.48x217.83", time_to_threshold = "220.92x205.45", replicate_facets = "606.39x228.74", lysed_fraction = "317.67x217.83", per_time = "228.92x217.83", auc = "238.11x184.25", od_rate = "236.92x217.83")
 svg_size <- function(f) { l <- readLines(f, n = 3, warn = FALSE); m <- regmatches(l[2], regexec("width='([0-9.]+)pt' height='([0-9.]+)pt'", l[2]))[[1]]; paste0(m[2], "x", m[3]) }
 startup_sizes <- function() {
   got <- character(0); warn_txt <- character(0)

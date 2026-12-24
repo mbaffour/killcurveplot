@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.48.0"
+APP_VERSION <- "2.48.1"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -10316,27 +10316,36 @@ afig_clean <- function(cfg) {
   out
 }
 # A continuous position scale's breaks every `step` data units (a log scale, or more than 200 ticks, keeps its own)
-afig_step_breaks <- function(step) {
-  force(step)
+# cap (v2.48.1): no tick past this value (the end of the readings, where the axis runs on for end labels). min_n: with
+# fewer ticks than this at the step (a short axis between two multiples of the step: growth rate of a 40 min run at a
+# 60 min step), ggplot's own ticks are drawn; an axis is never left without a tick (seq() used to stop the figure there).
+afig_step_breaks <- function(step, cap = Inf, min_n = 1L) {
+  force(step); force(cap); force(min_n)
   function(lims) {
     lims <- lims[is.finite(lims)]; if (length(lims) < 2L) return(numeric(0))
-    lo <- min(lims); hi <- max(lims)
+    lo <- min(lims); hi <- min(max(lims), cap); if (hi <= lo) return(numeric(0))
     if ((hi - lo) / step > 200) return(scales::extended_breaks()(c(lo, hi)))
     st <- ceiling(lo / step - 1e-9) * step
-    round(seq(st, hi + step * 1e-9, by = step), 10)
+    br <- if (st > hi + step * 1e-9) numeric(0) else round(seq(st, hi + step * 1e-9, by = step), 10)
+    if (length(br) < max(1L, min_n)) { br <- scales::extended_breaks()(c(lo, hi)); br <- br[is.finite(br) & br >= lo - 1e-9 & br <= hi + 1e-9] }
+    br
   }
 }
-afig_set_step <- function(p, aes, step) {
+afig_set_step <- function(p, aes, step, cap = Inf, min_n = 1L) {
   if (!is.finite(step) || step <= 0) return(p)
   sl <- p$scales; idx <- which(vapply(sl$scales, function(sc) aes %in% sc$aesthetics, NA))
-  if (!length(idx)) return(p + (if (identical(aes, "x")) ggplot2::scale_x_continuous else ggplot2::scale_y_continuous)(breaks = afig_step_breaks(step)))
+  if (!length(idx)) return(p + (if (identical(aes, "x")) ggplot2::scale_x_continuous else ggplot2::scale_y_continuous)(breaks = afig_step_breaks(step, cap, min_n)))
   sc <- sl$scales[[idx[1]]]
   if (!inherits(sc, "ScaleContinuousPosition")) return(p)                      # a sample / category axis
   tr <- tryCatch(sc$get_transformation(), error = function(e) sc$trans)
   if (!is.null(tr) && grepl("log|reverse|sqrt", tr$name %||% "")) return(p)    # log axes keep their decades
-  sc2 <- sc$clone(); sc2$breaks <- afig_step_breaks(step); sl$scales[[idx[1]]] <- sc2
+  sc2 <- sc$clone(); sc2$breaks <- afig_step_breaks(step, cap, min_n); sl$scales[[idx[1]]] <- sc2
   p
 }
+# v2.48.1: the analysis figures with time on the x axis that take the main figure's tick spacing (the small multiples keep
+# three ticks per narrow panel; the metric explorer's x axis is a metric)
+MAIN_TICK_FIGURES <- c("growth_rate", "od_rate", "normalized", "difference", "replicate_overlay", "landmarks", "phases", "fit_overlay",
+                       "lysed_fraction", "per_time", "slope_fit", "heatmap")
 # Bar width and whisker-cap width as a share of their defaults (0.6 and 0.3 of one sample's slot): every column / bar and
 # every error bar of the figure. The layers are copied, never changed in place (a layer is shared by reference).
 afig_set_widths <- function(p, bar = NA_real_, cap = NA_real_) {
@@ -14072,7 +14081,7 @@ body.kc-night .kc-psmp-ed{background:#151a21;border-color:#3a4450}body.kc-night 
                               "Axis title, range, tick step and text size: This figure's own settings"),
                   conditionalPanel("input.panel_size_mode == 'fixed'",
                     checkboxInput("auc_lock_size","Keep the whole AUC figure at journal width and height",TRUE),
-                    helpText("An explicit AUC panel size takes priority. In fit mode the export dimensions set the page.")),
+                    helpText("An explicit AUC panel size takes priority. In fit mode the export dimensions set the page. With sample names too long to leave room for the panel on the page, the figure is drawn larger than the page and the panel keeps its size.")),
                   p(style = "font-size:.78em;color:#777;",
                     "The area under each replicate curve (baseline and window as set under Statistics > Area under the curve), the mean and the main ",
                     "figure's error measure. The table with the relative AUC and the comparisons is on the Statistics tab.")),
@@ -19887,10 +19896,14 @@ server <- function(input, output, session) {
           available <- page - (attr(probe,"size_mm") - 40)
           # Reserve a stable margin for tick labels, title and a window warning.
           side <- min(d[1],page[1]-28,page[2]-19,available)
-          if (is.finite(side) && side>=10) g <- fixed_panel_grob(pg,side,side,wrap_legend=FALSE)
+          # v2.48.1: long sample names took the room from the panel (a 34-character name left a sliver a third of the
+          # page wide; a longer one no panel at all, only overprinted text). Below 40 % of the panel's set size the
+          # page is given up instead: the panel keeps its size and the figure grows by the names, as every other figure.
+          if (is.finite(side) && side >= max(10, 0.4 * d[1])) g <- fixed_panel_grob(pg,side,side,wrap_legend=FALSE)
           else {
-            guard_notify("auc_small","Page too small for a square AUC panel. Increase page width or height.")
-            g <- kc_plot_grob(pg + theme(aspect.ratio=1))
+            guard_notify("auc_small", paste0("The sample names leave too little room for the AUC panel on the journal page, so the figure is drawn larger than the page and the panel keeps its size. ",
+                                             "Shorter display names, or a larger page, bring it back onto the page."), "message")
+            return(fixed_panel_grob(p, d[1], d[2]))
           }
         } else g <- kc_plot_grob(pg)
         attr(g,"size_mm") <- page
@@ -21032,6 +21045,16 @@ server <- function(input, output, session) {
   # samples / aes_over / panel / panel_w_mm / y_share / orient_over (v2.45.0): one panel of a figure split into the main
   # figure's panels (the AUC figure, a metric summary of one metric): its samples, their styles in that panel, its width,
   # the value range the panels share, and where the names go ("left", "below" or "angled") so every panel is drawn alike
+  # v2.48.1: the main figure's time-tick spacing and the last tick it would draw, c(step, cap); NA when the main figure
+  # leaves its ticks to ggplot (advanced ticks off, a log / square-root / reversed time axis, a converted time unit
+  # with no typed interval)
+  main_time_step <- function() {
+    if (!isTRUE(input$use_advanced_ticks) || sel1("x_scale_type", APP_DEFAULTS$x_scale_type) %in% c("log", "sqrt", "reverse")) return(c(NA_real_, NA_real_))
+    mt <- suppressWarnings(max(prepare_plot_data()$time, na.rm = TRUE)); if (!is.finite(mt)) return(c(NA_real_, NA_real_))
+    mi <- input$x_tick_interval
+    st <- if (is.numeric(mi) && length(mi) == 1L && is.finite(mi) && mi > 0) mi else if (identical(time_conv_k(), 1)) auto_x_interval(mt)[1] else NA_real_
+    c(st, if (is.finite(st)) ceiling(mt / st - 1e-9) * st else NA_real_)
+  }
   build_analysis_plot <- function(type, force_key = FALSE, samples = NULL, aes_over = NULL, panel = NULL, panel_w_mm = NULL, y_share = NULL, orient_over = NULL) {
     # v2.29.1: a figure that names its samples on the axis shows its key when its switch is on (force_key: for the
     # standalone key, which is cut from that same legend whether or not it is on the figure)
@@ -21763,7 +21786,8 @@ server <- function(input, output, session) {
                              na.rm = TRUE,
                              family = if (nzchar(sel1("font_family", ""))) sel1("font_family") else "") +
             scale_color_manual(values = c(`TRUE` = "white", `FALSE` = "black"), guide = "none")
-        g + scale_x_discrete(labels = scales::label_wrap(12), expand = c(0, 0),
+        # v2.48.1: turned labels are one line each (wrapped into two lines and turned 45 degrees they ran into each other)
+        g + scale_x_discrete(labels = if (x_angle_in() == 0 && n_met > 4) waiver() else scales::label_wrap(12), expand = c(0, 0),
                              guide = if (x_angle_in() != 0) waiver()
                                      else if (n_met > 4) guide_axis(angle = 45) else waiver()) +
           scale_y_discrete(expand = c(0, 0)) + labs(x = NULL, y = NULL)
@@ -22026,9 +22050,23 @@ server <- function(input, output, session) {
         lab_mm <- max(nchar(lab$name)) * nin("legend_font_size", 14) * 0.18 + 1
         pan_mm <- nin("panel_width_mm", 65); if (!is.finite(pan_mm) || pan_mm <= lab_mm + 10) pan_mm <- 65
         r_exp <- max(0.32, 1.02 * lab_mm / (pan_mm - lab_mm))
-        g <- g + ggrepel::geom_text_repel(data = lab, aes(x = time, y = mean_value, label = name, color = variable), hjust = 0, direction = "y", min.segment.length = Inf,
-                                          box.padding = 0.25, point.padding = 0, seed = 1, show.legend = FALSE, inherit.aes = FALSE,
-                                          size = (nin("legend_font_size", 14)) / ggplot2::.pt) +
+        # v2.48.1: the end labels are stacked, one line apart at least, in the order of their curves' ends (the repelled
+        # labels of curves that end together at the floor were printed over each other); each stays in its curve's colour
+        lab$y_lab <- tryCatch({
+          tr <- function(v) if (logy) log10(v) else v
+          yy <- c(pd$mean_value, pk$lo, pk$hi, if (!is.null(st) && nrow(st)) st$y); yy <- yy[is.finite(yy) & (!logy | yy > 0)]
+          r0 <- range(tr(yy)); ex <- if (logy) c(0.05, 0.05) else c(0.04, 0.12); rr <- c(r0[1] - ex[1] * diff(r0), r0[2] + ex[2] * diff(r0))
+          own <- c(af_n("ymin"), af_n("ymax")); own[!is.finite(own) | (logy & own <= 0)] <- NA     # the figure's own y range is what the panel shows
+          if (is.finite(own[1])) rr[1] <- tr(own[1]); if (is.finite(own[2])) rr[2] <- tr(own[2]); if (!(diff(rr) > 0)) stop("no range")
+          ph <- tryCatch(panel_dims_mm("per_time")[2], error = function(e) NA_real_); if (!is.finite(ph) || ph < 10) ph <- 65   # its own panel height, when one is typed
+          h  <- min(1 / nrow(lab), nin("legend_font_size", 14) * 0.3528 * 1.2 / ph)      # one line of text, as a fraction of the panel's height
+          o  <- order(lab$mean_value); t <- pmin(pmax((tr(pmax(lab$mean_value[o], if (logy) 10^rr[1] else -Inf)) - rr[1]) / diff(rr), 0), 1)
+          t  <- pmax(t, h / 2); for (i in seq_along(t)[-1]) t[i] <- max(t[i], t[i - 1] + h)
+          if (t[length(t)] > 1 - h / 2) { t[length(t)] <- 1 - h / 2; for (i in rev(seq_along(t))[-1]) t[i] <- min(t[i], t[i + 1] - h) }
+          y <- rr[1] + t * diff(rr); out <- numeric(nrow(lab)); out[o] <- if (logy) 10^y else y; out
+        }, error = function(e) lab$mean_value)
+        g <- g + geom_text(data = lab, aes(x = time, y = y_lab, label = name, color = variable), hjust = 0, show.legend = FALSE, inherit.aes = FALSE,
+                           size = (nin("legend_font_size", 14)) / ggplot2::.pt) +
           base_scales_nf + marker_scales(samps, aes_v, labs_m) +
           scale_x_continuous(expand = expansion(mult = c(0.02, r_exp))) +
           labs(x = input$x_axis_label, y = axis_y_label(y_axis_label_now()))
@@ -22301,7 +22339,16 @@ server <- function(input, output, session) {
       p <- p + inside_legend_theme("custom", if (is.finite(fx)) min(max(fx, 0), 1) else 0.98, if (is.finite(fy)) min(max(fy, 0), 1) else 0.98)
     } else if (startsWith(af_leg, "inside-")) p <- p + inside_legend_theme(sub("^inside-", "", af_leg))
     if (is.finite(af_n("bar_width")) || is.finite(af_n("cap_width"))) p <- afig_set_widths(p, af_n("bar_width"), af_n("cap_width"))
-    p <- afig_set_step(p, "x", af_n("xstep")); p <- afig_set_step(p, "y", af_n("ystep"))
+    # v2.48.1: the time axis is ticked as the main figure's (its typed interval, else its automatic 10 / 30 / 60 rule), so
+    # the panels of a composed figure read alike (the main figure said 0 / 60 / 120 / 180 beside a panel at 0 / 50 / 100 /
+    # 150); no tick past the last reading. The figure's own tick step still wins.
+    if (is.finite(af_n("xstep"))) {
+      # the per-time figure's axis runs on past the last reading to make room for its end labels: no tick there either
+      cap <- if (identical(type, "per_time") && !is.finite(af_n("xmax"))) tryCatch({
+        mt <- suppressWarnings(max(prepare_plot_data()$time, na.rm = TRUE)); if (is.finite(mt)) ceiling(mt / af_n("xstep") - 1e-9) * af_n("xstep") else Inf }, error = function(e) Inf) else Inf
+      p <- afig_set_step(p, "x", af_n("xstep"), cap = cap)
+    } else if (type %in% MAIN_TICK_FIGURES) { mts <- tryCatch(main_time_step(), error = function(e) c(NA_real_, NA_real_)); p <- afig_set_step(p, "x", mts[1], cap = mts[2], min_n = 2L) }
+    p <- afig_set_step(p, "y", af_n("ystep"))
     if (isTRUE(input$custom_aspect_ratio)) p <- p + theme(aspect.ratio = 1 / input$aspect_ratio)
     else if (!fixed_mode() && square_boxes()) p <- p + theme(aspect.ratio=1)
     # the figure's own ranges go into its one coordinate system (a flipped figure keeps its flip); with a range set the
