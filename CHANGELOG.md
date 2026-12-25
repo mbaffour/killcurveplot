@@ -1,5 +1,40 @@
 # Changelog
 
+## v2.50.0 — 2026-12-25
+
+**Keys clear of the curves in the main figure's own Panels mode** (*Split the lysis curve into panels*). v2.49.0
+checked the panels of a composed figure and the analysis figures; the lysis curve split into panels was left out.
+
+- **A legend in each panel** (the default). With six samples in one panel the key sat in the corner with the least
+  data and still covered curves. Each panel's key is now measured against what that panel draws, at the size the panel
+  is drawn at (full size, a share of the panel area, fitted to a journal column, or fitted to the export size). A key
+  that covers something moves to a clear place inside its panel, in up to three columns; a key wider than its panel has
+  its names wrapped. A key that covers nothing is not moved. A panel with a legend place of its own (a corner, a side,
+  a dragged key) or its own columns keeps them.
+- **A panel with no clear place** (six curves on a linear axis). As in a composed figure: when another panel of the
+  figure names the same samples, the figure leaves that panel's key out, and otherwise the key stays where it covers
+  the least. Two panels of one figure are compared by the whole key entry (colour, marker, fill, line type), so a
+  sample given another marker in one panel keeps both keys. A note under the figure says which panels (no pop-up).
+  One panel downloaded on its own, the ZIP of every panel, the downloaded key and the legend text are unchanged: every
+  panel keeps its key there.
+- **GIF frames** of a panel take the finished panel's key place, columns and wrapping, and a frame of the whole figure
+  leaves out the keys the finished figure leaves out, so nothing moves or appears between frames.
+- **One legend for the figure.** The single key sits in a corner of the block of panels, in the panel that owns that
+  corner; the corner was chosen from a rough box. The real key is now measured against what that panel draws. If it
+  covers something, another corner that is clear is used, then the key in two or three columns; if no corner is clear
+  the key goes beside the block of panels (the panels keep their size, the figure grows), as it already did for a key
+  of more than eight entries. A corner chosen under Legend position is kept.
+- **Lysis curve panels in a composed figure** get the same check, so the composed figure's note covers them too.
+
+Not changed: the AUC and metric summary figures split into panels name their samples on the axis and have no key
+unless one is switched on; that key keeps the v2.48.0 rule (the corner holding the fewest marks).
+
+Tests: `tests/test_v250_panel_keys.R` (26 checks, the demo data). Panels whose keys covered nothing render byte for
+byte as before (checked on seven Panels mode figures). One older check changed with the behaviour
+(`tests/test_v218_features.R`): two 30 mm panels sharing one key used to have the key's names drawn across the border
+between them; the key is now beside the block, and the check that the one key sits inside the block uses panels with
+room for it.
+
 ## v2.49.0 — 2026-12-24
 
 **Crowding in figures.** Found by rendering every figure with six samples, with three, and with one long sample name.
