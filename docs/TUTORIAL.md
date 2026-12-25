@@ -412,8 +412,8 @@ curves on a linear axis). If another panel of the figure names the same samples,
 leaves that panel's key out, so the samples are named once, where there is room; if none does, the key stays where it
 covers the least. A note under the figure says which panels. A panel downloaded on its own, the ZIP of every panel
 and the downloaded key always keep every panel's key, and a legend place chosen in a panel's settings is kept as set.
-With *One legend for all panels* the single key moves to a corner whose panel is clear there (in two or three columns
-if that is what fits), and goes beside the block of panels when no corner is clear.
+With *One legend for all panels* the single key moves to a clear place inside the block of panels (in two or three
+columns if that is what fits), never across two panels, and goes beside the block when no place inside is clear.
 
 **Move a panel's legend by dragging it** (v2.27.4): each panel's legend has its own handle on the figure. Drop it where
 you want it inside its panel (only that panel changes; its settings show *Inside: where dragged* with the x / y place),

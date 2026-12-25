@@ -19836,7 +19836,16 @@ server <- function(input, output, session) {
   # v2.39.0: `frame` = one GIF frame: frame$vis[[panel]] = the samples that panel shows so far, frame$grow = list(sample, panel
   # (NULL = every panel), tmax) the line being drawn, shown up to tmax. Each panel keeps the axes, legend place and key
   # width of the finished panel, so nothing moves between frames.
+  # v2.50.0: the finished panels of the figure split into panels are built once for everything that asks for them (the
+  # figure, the page's legend handles, the keys, the legend text, a download) until something they are built from
+  # changes; before, every caller built them again. A GIF frame, the composer's one-panel-per-group list and a figure
+  # that keeps its findings apart (Compare, the slides) are built as asked.
+  main_panels_built <- reactive(main_group_plots_now(2L))
   main_group_plots <- function(min_panels = 1L, frame = NULL) {
+    if (is.null(frame) && identical(as.integer(min_panels), 2L) && !isTRUE(seen_scratch) && !isTRUE(panel_ctx$inside)) main_panels_built()
+    else main_group_plots_now(min_panels, frame)
+  }
+  main_group_plots_now <- function(min_panels = 1L, frame = NULL) {
     samps <- sel_samples()
     aes_v <- resolve_aesthetics_drawn(samps)   # v2.28.0: the styles across panels
     gm    <- panel_membership_now(samps, aes_v, min_panels = min_panels)

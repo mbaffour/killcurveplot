@@ -19,12 +19,15 @@ checked the panels of a composed figure and the analysis figures; the lysis curv
   panel keeps its key there.
 - **GIF frames** of a panel take the finished panel's key place, columns and wrapping, and a frame of the whole figure
   leaves out the keys the finished figure leaves out, so nothing moves or appears between frames.
-- **One legend for the figure.** The single key sits in a corner of the block of panels, in the panel that owns that
-  corner; the corner was chosen from a rough box. The real key is now measured against what that panel draws. If it
-  covers something, another corner that is clear is used, then the key in two or three columns; if no corner is clear
-  the key goes beside the block of panels (the panels keep their size, the figure grows), as it already did for a key
-  of more than eight entries. A corner chosen under Legend position is kept.
+- **One legend for the figure.** The single key sits in a corner of the block of panels; the corner was chosen from a
+  rough box. The real key is now measured against everything the block of panels draws. A key that covers nothing
+  stays in its corner. If it covers something it goes to a clear place inside the block, in two or three columns when
+  one does not fit; the key never lies across two panels. If no place inside is clear the key goes beside the block of
+  panels (the panels keep their size, the figure grows), as it already did for a key of more than eight entries. A
+  corner chosen under Legend position is kept.
 - **Lysis curve panels in a composed figure** get the same check, so the composed figure's note covers them too.
+- **Faster redraw.** The finished panels are built once per change for everything that asks for them (the figure, the
+  legend handles on the page, the keys, the legend text, a download) instead of once for each.
 
 Not changed: the AUC and metric summary figures split into panels name their samples on the axis and have no key
 unless one is switched on; that key keeps the v2.48.0 rule (the corner holding the fewest marks).
