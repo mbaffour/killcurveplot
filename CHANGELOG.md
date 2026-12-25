@@ -24,17 +24,21 @@ checked the panels of a composed figure and the analysis figures; the lysis curv
   rough box. The real key is now measured against everything the block of panels draws. A key that covers nothing
   stays in its corner. If it covers something it goes to a clear place inside the block, in two or three columns when
   one does not fit; the key never lies across two panels. If no place inside is clear the key goes beside the block of
-  panels (the panels keep their size, the figure grows), as it already did for a key of more than eight entries. A
-  corner chosen under Legend position is kept.
+  panels, as it already did for a key of more than eight entries (at a fixed panel size the panels keep their size and
+  the figure grows; fitted to the export size, the panels give up the room). A corner chosen under Legend position and
+  a key that was dragged are kept. *Legend columns* at 1 still means automatic for this key, as since v2.40.0: set two
+  or more to choose.
 - **Lysis curve panels in a composed figure** get the same check, so the composed figure's note covers them too.
-- **Faster redraw.** The finished panels are built once per change for everything that asks for them (the figure, the
-  legend handles on the page, the keys, the legend text, a download) instead of once for each.
+- **Redraw time.** Measuring each panel's key as drawn takes about 0.1 s a panel, more for a panel whose key has to
+  move. To keep that from adding up, the finished panels are built once per change for everything that asks for them
+  (the figure, the legend handles on the page, the keys, the legend text, a download) instead of once for each. A
+  two-panel figure with a six-sample panel redraws in about 1.6 to 1.9 s after a change (v2.49.0: about 1.1 s).
 
 Not changed: the AUC and metric summary figures split into panels name their samples on the axis and have no key
 unless one is switched on; that key keeps the v2.48.0 rule (the corner holding the fewest marks).
 
 Tests: `tests/test_v250_panel_keys.R` (27 checks, the demo data). Panels whose keys covered nothing render byte for
-byte as before (checked on seven Panels mode figures). One older check changed with the behaviour
+byte as before (checked on eight Panels mode figures). One older check changed with the behaviour
 (`tests/test_v218_features.R`): two 30 mm panels sharing one key used to have the key's names drawn across the border
 between them; the key is now beside the block, and the check that the one key sits inside the block uses panels with
 room for it.
