@@ -23,7 +23,7 @@ manuscript without re-editing every figure.
 | Points | 2 (≈2 mm; 1.2 before) | easy to tell apart at print size; caps of error bars a marker would cover reach past it |
 | Tick length | 1.2 mm | compact |
 | Colours | Okabe–Ito (Black, Orange, Sky blue, Bluish green, Yellow, Blue, Vermillion, Reddish purple) | the exact palette Nature's figure guide lists as colour-blind friendly |
-| Legend | inside the panel in the emptiest corner (auto), no box border; outside right when there are more than 4 entries or the emptiest corner still overlaps data | journal panels rarely spend column width on an outside key; the corner with the fewest plotted points keeps the key off the data (top-left for a typical growth/lysis plot) |
+| Legend | inside the panel in the emptiest corner (auto), no box border; outside right when there are more than 4 entries or the emptiest corner still overlaps data; in a composed figure each panel keeps its key inside, moved clear of the curves; a panel with no clear place leaves it out when another panel names the same samples (v2.49.0) | journal panels rarely spend column width on an outside key; the corner with the fewest plotted points keeps the key off the data (top-left for a typical growth/lysis plot) |
 | Spacing base size | 9 pt | margins and gaps scale with the theme's base size, matched to the text |
 | Y tick labels | 0.01, 0.1, 1 (trailing zeros trimmed) | reads like a published log axis |
 | Error caption on the artwork | off | the measure and *n* go in the **Figure Legend Text** box (and the manuscript legend), not on the panel |

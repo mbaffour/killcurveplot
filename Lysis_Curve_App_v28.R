@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.48.1"
+APP_VERSION <- "2.49.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3216,6 +3216,62 @@ legend_obstacles <- function(b, pmm = NULL) {   # pmm: the panel's size (mm), so
 }
 # v2.40.0: the legend's columns, on every scale that feeds it (colour, line type, marker, fill), so it stays one legend.
 # Only colour carries override.aes (a duplicate is ignored with a warning).
+# v2.49.0: how many plotted things lie under a legend box of w x h (panel fractions) placed as inside_legend_theme()
+# places it at justification (fx, fy): a corner (0 / 1) or a spot found by legend_clear_spot()
+legend_spot_hits <- function(obs, w, h, fx, fy, pad = c(0.012, 0.012)) {
+  if (!nrow(obs) || !all(is.finite(c(w, h, fx, fy)))) return(0L)
+  x0 <- 0.02 + 0.96 * fx - fx * w - pad[1]; y0 <- 0.02 + 0.96 * fy - fy * h - pad[2]
+  sum(obs$u >= x0 & obs$u <= x0 + w + 2 * pad[1] & obs$v >= y0 & obs$v <= y0 + h + 2 * pad[2])
+}
+# v2.49.0: things drawn at t (fractions of the panel's height, 0 = bottom), each h high, moved apart until none overlaps
+# the next: centres at least half of both heights apart, in the order of `ord`, kept inside lo..hi when they fit there.
+# The lowest stays where it is unless the stack has to move down from the top. Returns the new centres, in the order given.
+stack_apart <- function(t, h, lo = 0, hi = 1, ord = order(t)) {
+  n <- length(t); if (!n) return(t)
+  h <- rep_len(h, n); t <- t[ord]; h <- h[ord]
+  t[1] <- max(t[1], lo + h[1] / 2)
+  if (n > 1L) for (i in 2:n) t[i] <- max(t[i], t[i - 1L] + (h[i] + h[i - 1L]) / 2)
+  if (t[n] > hi - h[n] / 2) {
+    t[n] <- max(hi - h[n] / 2, lo + sum(h) - h[n] / 2)       # a stack taller than the room starts at the bottom
+    if (n > 1L) for (i in (n - 1L):1L) t[i] <- min(t[i], t[i + 1L] - (h[i] + h[i + 1L]) / 2)
+  }
+  out <- numeric(n); out[ord] <- t; out
+}
+# v2.49.0: marks of one height h stacked upwards at one x, in the order of `ord`, each at its place t or the next free
+# one above it: never closer than h to the mark before, and clear of the things already drawn there (keep: a matrix of
+# lo, hi rows, panel fractions: the markers of every curve at that x). Returns the centres, in the order given.
+stack_clear <- function(t, h, keep = NULL, lo = 0, ord = order(t)) {
+  out <- numeric(length(t)); prev <- -Inf
+  for (i in ord) {
+    y <- max(t[i], lo + h / 2, prev + h)
+    if (!is.null(keep) && nrow(keep)) for (pass in seq_len(nrow(keep) + 1L)) {
+      hit <- which(y + h / 2 > keep[, 1] & y - h / 2 < keep[, 2]); if (!length(hit)) break
+      y <- max(keep[hit, 2]) + h / 2
+    }
+    out[i] <- y; prev <- y
+  }
+  out
+}
+# v2.49.0: a name on lines of at most `width` characters, of about one length (not a last word alone). Returns the lines.
+wrap_even <- function(z, width) {
+  ln <- strwrap(z, width = width); n <- length(ln); if (n < 2L) return(ln)
+  for (w in seq(min(ceiling(nchar(z) / n) + 1L, width), width)) { l2 <- strwrap(z, width = w); if (length(l2) == n) return(l2) }
+  ln
+}
+# v2.49.0: the sample names of a figure's key wrapped onto lines of at most `width` characters, of about one length (plain-text names; a figure whose
+# names are typeset expressions is returned as it is). The key downloaded from the figure is wrapped with it.
+wrap_key_labels <- function(p, width) {
+  sl <- p$scales; done <- FALSE
+  for (i in seq_along(sl$scales)) {
+    sc <- sl$scales[[i]]
+    if (!inherits(sc, "ScaleDiscrete") || !any(sc$aesthetics %in% c("colour", "fill", "shape", "linetype"))) next
+    lb <- sc$labels; if (!is.character(lb)) next
+    sc2 <- sc$clone(); sc2$labels <- stats::setNames(vapply(lb, function(z) paste(wrap_even(z, width), collapse = "\n"), ""), names(lb))
+    sl$scales[[i]] <- sc2; done <- TRUE
+  }
+  if (!done) return(NULL)
+  attr(p, "kc_key_wrapped") <- TRUE; p
+}
 legend_ncol_guides <- function(k) ggplot2::guides(shape = ggplot2::guide_legend(ncol = k), colour = ggplot2::guide_legend(ncol = k, override.aes = list(alpha = 1)),
                                                   linetype = ggplot2::guide_legend(ncol = k), fill = ggplot2::guide_legend(ncol = k))
 
@@ -20829,7 +20885,7 @@ server <- function(input, output, session) {
     if (!length(pl)) return(NULL)
     keys <- lapply(pl, function(z) tryCatch(legend_key_for(z), error = function(e) NULL))
     sig  <- vapply(pl, function(z) { en <- tryCatch(figure_key_entries(z), error = function(e) NULL)
-                                     if (is.null(en)) "" else paste(c(do.call(paste, c(en[c("label", "colour", "fill", "pch", "linetype")], sep = "|")), unlist(attributes(en)[c("has_point", "has_line", "has_bar")])), collapse = ";") }, "")
+                                     if (is.null(en)) "" else paste(c(do.call(paste, c(transform(en, label = gsub("\\s+", " ", label))[c("label", "colour", "fill", "pch", "linetype")], sep = "|")), unlist(attributes(en)[c("has_point", "has_line", "has_bar")])), collapse = ";") }, "")
     ok <- !vapply(keys, is.null, NA)
     if (!any(ok)) return(NULL)
     if (length(unique(sig[ok])) == 1L && all(nzchar(sig[ok]))) return(keys[ok][[1]])
@@ -21612,6 +21668,21 @@ server <- function(input, output, session) {
           mk <- d[is.finite(d$p_adj_holm) & d$p_adj_holm < 0.05, , drop = FALSE]
           if (nrow(mk)) {
             mk$ymark <- mk$diff + 0.075 * span   # v2.48.0: clear of the marker below it (was 0.04: the asterisk touched it)
+            # v2.49.0: where the curves run together, the asterisks of several samples at one time were printed over each
+            # other: there they are stacked upwards, one asterisk apart
+            mk$ymark <- tryCatch({
+              ph <- tryCatch(panel_dims_mm("difference")[2], error = function(e) NA_real_); if (!is.finite(ph) || ph < 10) ph <- 65
+              r0 <- range(c(d$diff, mk$ymark, 0), na.rm = TRUE); rr <- c(r0[1] - 0.06 * diff(r0), r0[2] + 0.14 * diff(r0))
+              own <- c(af_n("ymin"), af_n("ymax")); if (is.finite(own[1])) rr[1] <- own[1]; if (is.finite(own[2])) rr[2] <- own[2]
+              if (!(diff(rr) > 0)) stop("no range")
+              hs <- max(1.6, ptsz * 0.5 * ggplot2::.pt * 0.3528 + 0.9) / ph; y <- mk$ymark
+              for (tm in unique(mk$time[duplicated(mk$time)])) {
+                i <- which(mk$time == tm); t <- (y[i] - rr[1]) / diff(rr)
+                pts <- (d$diff[d$time == tm & is.finite(d$diff)] - rr[1]) / diff(rr); rad <- (ptsz / 2 + 0.3) / ph    # every curve's marker at this time
+                y[i] <- rr[1] + stack_clear(t, hs, keep = cbind(pts - rad, pts + rad), ord = order(round(t / (hs / 2)), as.integer(mk$variable[i]))) * diff(rr)
+              }
+              y
+            }, error = function(e) mk$ymark)
             fig_notes <- c(fig_notes, paste0("Asterisks: the sample differs from '", ref_lab, "' at that time (Welch t on the replicates, p adjusted across the sample's time points by Holm, p < 0.05)."))
             g <- g + geom_point(data = mk, aes(x = time, y = ymark, color = variable), shape = 8, size = ptsz * 0.5,
                                 stroke = pt2lw(0.5), show.legend = FALSE, inherit.aes = FALSE)   # an asterisk marker, readable at any font size
@@ -22032,6 +22103,31 @@ server <- function(input, output, session) {
           st$y <- if (logy) top[k] * 1.12 else top[k] + 0.05 * span
           st$variable <- factor(st$sample, levels = sample_levels(samps))
         }
+        # v2.49.0: the axis as drawn (the figure's own y range when typed) and the panel's height, for stacking the stars
+        # and the end labels: tr() / inv() go between a value and its place on the axis
+        pt_tr  <- function(v) if (logy) log10(v) else v
+        pt_inv <- function(v) if (logy) 10^v else v
+        pt_ph  <- tryCatch(panel_dims_mm("per_time")[2], error = function(e) NA_real_); if (!is.finite(pt_ph) || pt_ph < 10) pt_ph <- 65
+        pt_rng <- function(extra = NULL) {
+          yy <- c(pd$mean_value, pd$lo, pd$hi, extra); yy <- yy[is.finite(yy) & (!logy | yy > 0)]
+          r0 <- range(pt_tr(yy)); ex <- if (logy) c(0.05, 0.05) else c(0.04, 0.12); rr <- c(r0[1] - ex[1] * diff(r0), r0[2] + ex[2] * diff(r0))
+          own <- c(af_n("ymin"), af_n("ymax")); own[!is.finite(own) | (logy & own <= 0)] <- NA
+          if (is.finite(own[1])) rr[1] <- pt_tr(own[1]); if (is.finite(own[2])) rr[2] <- pt_tr(own[2])
+          if (!(diff(rr) > 0)) stop("no range"); rr
+        }
+        star_pt <- max(ptsz * 1.5, (nin("axis_text_font_size", 8)) / ggplot2::.pt) * ggplot2::.pt
+        # the stars of several samples at one time point were printed over each other where the curves run together (four
+        # lysed cultures at the floor): at each time they are stacked upwards, one star height apart, lowest curve first
+        # (and clear of the markers of the other curves at that time)
+        if (!is.null(st) && nrow(st) > 1L) st$y <- tryCatch({
+          rr <- pt_rng(st$y); hs <- star_pt * 0.3528 * 0.62 / pt_ph; y <- st$y; rad <- (ptsz / 2 + 0.3) / pt_ph
+          for (tm in unique(st$time[duplicated(st$time)])) {
+            i <- which(st$time == tm); t <- (pt_tr(y[i]) - rr[1]) / diff(rr)
+            mk <- (pt_tr(pd$mean_value[pd$time == tm & is.finite(pd$mean_value)]) - rr[1]) / diff(rr)     # every curve's marker at this time
+            y[i] <- pt_inv(rr[1] + stack_clear(t, hs, keep = cbind(mk - rad, mk + rad), ord = order(round(t / (hs / 2)), as.integer(st$variable[i]))) * diff(rr))
+          }
+          y
+        }, error = function(e) st$y)
         fig_notes <- c(fig_notes, paste0("Stars: p < 0.05 (*), < 0.01 (**), < 0.001 (***) against the reference '", unname(labs_v[ref]), "' (Welch t at that time, p adjusted across the sample's time points by ",
                                          c(sidak = "\u0160id\u00e1k", holm = "Holm", bonferroni = "Bonferroni")[[s22_choice(input$tc_adjust, c("sidak", "holm", "bonferroni"), "sidak")]], "). ",
                                          test_count_note(pt, sum(is.finite(pt$p_adj) & pt$p_adj < 0.05))))
@@ -22047,26 +22143,28 @@ server <- function(input, output, session) {
         if (!is.null(st) && nrow(st))
           g <- g + geom_text(data = st, aes(x = time, y = y, label = stars, color = variable), vjust = 0.45, size = max(ptsz * 1.5, (nin("axis_text_font_size", 8)) / ggplot2::.pt), fontface = "bold", show.legend = FALSE, inherit.aes = FALSE)
         # v2.33.0: room on the right for the longest end label at its size (it ran past the panel at 8 pt)
-        lab_mm <- max(nchar(lab$name)) * nin("legend_font_size", 14) * 0.18 + 1
-        pan_mm <- nin("panel_width_mm", 65); if (!is.finite(pan_mm) || pan_mm <= lab_mm + 10) pan_mm <- 65
+        # v2.49.0: at most 45 % of the panel: a longer name is wrapped onto more lines (a 38-character name took the
+        # whole panel and squeezed the curves into a sliver at its left edge)
+        lab_pt <- nin("legend_font_size", 14); mm_ch <- lab_pt * 0.18
+        pan_mm <- tryCatch(panel_dims_mm("per_time")[1], error = function(e) NA_real_); if (!is.finite(pan_mm) || pan_mm < 10) pan_mm <- 65
+        max_ch <- max(8L, as.integer(floor((0.45 * pan_mm - 1) / mm_ch)) - 2L)
+        raw_nm <- trimws(lab$name)
+        lines  <- lapply(raw_nm, function(z) if (nchar(z) > max_ch) wrap_even(z, max_ch + 1L) else z)
+        gap_sp <- if (!is.null(st) && nrow(st) && any(st$time %in% lab$time)) "   " else "  "     # a star at the last reading is wider than its marker
+        lab$name <- vapply(lines, function(z) paste0(gap_sp, z, collapse = "\n"), "")
+        n_line <- lengths(lines)
+        lab_mm <- min(max(nchar(unlist(lines)) + nchar(gap_sp)) * mm_ch + 1, 0.6 * pan_mm)
         r_exp <- max(0.32, 1.02 * lab_mm / (pan_mm - lab_mm))
         # v2.48.1: the end labels are stacked, one line apart at least, in the order of their curves' ends (the repelled
         # labels of curves that end together at the floor were printed over each other); each stays in its curve's colour
         lab$y_lab <- tryCatch({
-          tr <- function(v) if (logy) log10(v) else v
-          yy <- c(pd$mean_value, pk$lo, pk$hi, if (!is.null(st) && nrow(st)) st$y); yy <- yy[is.finite(yy) & (!logy | yy > 0)]
-          r0 <- range(tr(yy)); ex <- if (logy) c(0.05, 0.05) else c(0.04, 0.12); rr <- c(r0[1] - ex[1] * diff(r0), r0[2] + ex[2] * diff(r0))
-          own <- c(af_n("ymin"), af_n("ymax")); own[!is.finite(own) | (logy & own <= 0)] <- NA     # the figure's own y range is what the panel shows
-          if (is.finite(own[1])) rr[1] <- tr(own[1]); if (is.finite(own[2])) rr[2] <- tr(own[2]); if (!(diff(rr) > 0)) stop("no range")
-          ph <- tryCatch(panel_dims_mm("per_time")[2], error = function(e) NA_real_); if (!is.finite(ph) || ph < 10) ph <- 65   # its own panel height, when one is typed
-          h  <- min(1 / nrow(lab), nin("legend_font_size", 14) * 0.3528 * 1.2 / ph)      # one line of text, as a fraction of the panel's height
-          o  <- order(lab$mean_value); t <- pmin(pmax((tr(pmax(lab$mean_value[o], if (logy) 10^rr[1] else -Inf)) - rr[1]) / diff(rr), 0), 1)
-          t  <- pmax(t, h / 2); for (i in seq_along(t)[-1]) t[i] <- max(t[i], t[i - 1] + h)
-          if (t[length(t)] > 1 - h / 2) { t[length(t)] <- 1 - h / 2; for (i in rev(seq_along(t))[-1]) t[i] <- min(t[i], t[i + 1] - h) }
-          y <- rr[1] + t * diff(rr); out <- numeric(nrow(lab)); out[o] <- if (logy) 10^y else y; out
+          rr <- pt_rng(if (!is.null(st) && nrow(st)) st$y)
+          h  <- pmin(1 / sum(n_line), lab_pt * 0.3528 * 1.2 / pt_ph) * n_line      # the lines of each label, as a fraction of the panel's height
+          t  <- pmin(pmax((pt_tr(pmax(lab$mean_value, if (logy) 10^rr[1] else -Inf)) - rr[1]) / diff(rr), 0), 1)
+          pt_inv(rr[1] + stack_apart(t, h) * diff(rr))
         }, error = function(e) lab$mean_value)
-        g <- g + geom_text(data = lab, aes(x = time, y = y_lab, label = name, color = variable), hjust = 0, show.legend = FALSE, inherit.aes = FALSE,
-                           size = (nin("legend_font_size", 14)) / ggplot2::.pt) +
+        g <- g + geom_text(data = lab, aes(x = time, y = y_lab, label = name, color = variable), hjust = 0, lineheight = 0.9, show.legend = FALSE, inherit.aes = FALSE,
+                           size = lab_pt / ggplot2::.pt) +
           base_scales_nf + marker_scales(samps, aes_v, labs_m) +
           scale_x_continuous(expand = expansion(mult = c(0.02, r_exp))) +
           labs(x = input$x_axis_label, y = axis_y_label(y_axis_label_now()))
@@ -22461,6 +22559,121 @@ server <- function(input, output, session) {
     }, 0)
     list(corner = names(hits)[which.min(hits)], hits = min(hits), all = hits)
   }
+  # v2.49.0: everything a one-panel figure draws, as fractions of its panel as it is seen (a flipped figure turned):
+  # legend_obstacles() (points, lines, error bars, markers) plus bars over their whole box and text over its length
+  figure_obstacles <- function(b, pmm, flip = FALSE) {
+    empty <- data.frame(u = numeric(0), v = numeric(0)); pp <- b$layout$panel_params[[1]]
+    xr <- if (flip) pp$y.range else pp$x.range; yr <- if (flip) pp$x.range else pp$y.range
+    if (length(xr) != 2L || length(yr) != 2L || !all(is.finite(c(xr, yr))) || diff(xr) <= 0 || diff(yr) <= 0) return(empty)
+    pm <- if (flip) rev(pmm) else pmm
+    fb <- list(layout = list(panel_params = list(list(x.range = xr, y.range = yr))), data = b$data, plot = b$plot)
+    ob <- legend_obstacles(fb, pm)
+    num <- function(d, k) if (!is.null(d[[k]])) suppressWarnings(as.numeric(d[[k]])) else NULL
+    nx <- function(v) (v - xr[1]) / diff(xr); ny <- function(v) (v - yr[1]) / diff(yr)
+    ex <- do.call(rbind, lapply(seq_along(b$data), function(i) {
+      d <- b$data[[i]]; g <- b$plot$layers[[i]]$geom; if (!is.data.frame(d) || !nrow(d)) return(NULL)
+      if (inherits(g, c("GeomRect", "GeomBar")) && !is.null(num(d, "xmin")) && !is.null(num(d, "ymin"))) {
+        gr <- expand.grid(i = seq_len(nrow(d)), fx = seq(0, 1, by = 0.25), fy = seq(0, 1, by = 0.05))
+        return(data.frame(u = nx(num(d, "xmin")[gr$i] + gr$fx * (num(d, "xmax") - num(d, "xmin"))[gr$i]),
+                          v = ny(num(d, "ymin")[gr$i] + gr$fy * (num(d, "ymax") - num(d, "ymin"))[gr$i])))
+      }
+      if (inherits(g, "GeomText") && !is.null(num(d, "x")) && !is.null(num(d, "y"))) {
+        u <- nx(num(d, "x")); v <- ny(num(d, "y")); v[!is.finite(v)] <- ifelse(num(d, "y")[!is.finite(v)] > 0, 1, 0)   # -Inf / Inf = the panel's edge
+        if (flip || is.null(d$label)) return(data.frame(u = u, v = v))
+        # the text over its length (each line of a wrapped label), from its anchor as it is justified
+        lb <- as.character(d$label); nl <- lengths(strsplit(lb, "\n", fixed = TRUE)); nl[nl < 1L] <- 1L
+        wch <- vapply(strsplit(lb, "\n", fixed = TRUE), function(z) if (length(z)) max(nchar(z)) else 0L, 0L)
+        sz <- num(d, "size"); if (is.null(sz)) sz <- rep(3.5, nrow(d)); hj <- num(d, "hjust"); if (is.null(hj)) hj <- rep(0.5, nrow(d)); hj[!is.finite(hj)] <- 0.5
+        w <- wch * sz * ggplot2::.pt * 0.18 / pm[1]; h <- nl * sz * ggplot2::.pt * 0.3528 * 1.1 / pm[2]
+        gr <- expand.grid(i = seq_len(nrow(d)), fx = seq(0, 1, by = 0.1), fy = c(-0.5, 0, 0.5))
+        return(data.frame(u = u[gr$i] + (gr$fx - hj[gr$i]) * w[gr$i], v = v[gr$i] + gr$fy * h[gr$i]))
+      }
+      NULL }))
+    ob <- rbind(ob, ex); ob <- ob[is.finite(ob$u) & is.finite(ob$v), , drop = FALSE]
+    if (flip) data.frame(u = ob$v, v = ob$u) else ob
+  }
+  # v2.49.0: a key that "Inside: emptiest corner" (or "a clear spot") put over what the figure draws is moved to a place
+  # inside the panel that is clear of it. A panel of a composed figure keeps its key inside (the multi-panel agreement):
+  # up to three columns are tried, a key wider than the panel has its names wrapped, and when no place is clear the key
+  # goes where it covers the least. An analysis figure on its own keeps one column and, with no clear place inside or a
+  # key wider than its panel, has the key beside the panel (which keeps its size). A key that covers nothing, a place
+  # that was chosen (a fixed corner, a dragged key, the figure's own legend setting) and a figure in several facets
+  # are left as they are. An axis-named figure keeps its key in one column, unwrapped (its downloaded key is rebuilt).
+  legend_box_as_drawn <- function(q) tryCatch(kc_with_scratch_device(function() {   # the key's size (mm) with the columns it has
+    gt <- ggplot2::ggplotGrob(q); ix <- which(grepl("^guide-box", gt$layout$name) & !vapply(gt$grobs, inherits, NA, "zeroGrob")); if (!length(ix)) return(NULL)
+    gb <- gt$grobs[[ix[1]]]; lg <- if (inherits(gb, "gtable") && any(gb$layout$name == "guides")) gb$grobs[[which(gb$layout$name == "guides")[1]]] else gb
+    c(grid::convertWidth(sum(lg$widths), "mm", valueOnly = TRUE), grid::convertHeight(sum(lg$heights), "mm", valueOnly = TRUE)) }), error = function(e) NULL)
+  uncrowd_inside_key <- function(p, kind = "main", panel = FALSE) {
+    if (!inherits(p, "ggplot") || inherits(p, "patchwork") || is_placeholder_plot(p)) return(p)     # a figure of several panels put together: each has its own key
+    if (!(sel1("legend_position", "right") %in% c("inside-auto", "inside-clear"))) return(p)
+    if (!identical(kind, "main") && nzchar(afig_text(tryCatch(afig_cfg_get(kind)$legend, error = function(e) "")))) return(p)
+    keep <- function(q) { at <- attributes(p); for (nm in setdiff(names(at), names(attributes(q)))) attr(q, nm) <- at[[nm]]; q }
+    tryCatch({
+      pos <- as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1]
+      just <- p$theme$legend.justification.inside
+      if (!identical(pos, "inside") || !is.numeric(just) || length(just) != 2L || !all(is.finite(just))) return(p)
+      pmm <- if (fixed_mode()) panel_dims_mm(if (isTRUE(panel)) "main" else kind) else panel_mm_for(NULL)
+      b <- kc_with_scratch_device(function() ggplot2::ggplot_build(p)); if (nrow(b$layout$layout) != 1L) return(p)
+      sz <- legend_box_as_drawn(p); if (is.null(sz) || !all(is.finite(sz)) || !all(sz > 0)) return(p)
+      obs <- figure_obstacles(b, pmm, flip = inherits(p$coordinates, "CoordFlip"))
+      fits <- sz[1] < 0.96 * pmm[1] && sz[2] < 0.96 * pmm[2]
+      now <- if (fits) legend_spot_hits(obs, sz[1] / pmm[1], sz[2] / pmm[2], just[1], just[2]) else Inf
+      if (now == 0L) return(p)
+      plain <- is.null(attr(p, "kc_axis_type")); q0 <- p
+      if (!fits && isTRUE(panel) && plain && sz[1] >= 0.96 * pmm[1]) {     # a composed panel's key wider than the panel: its names on more lines
+        en <- tryCatch(figure_key_entries(p)$label, error = function(e) NULL); nch <- if (length(en)) max(nchar(as.character(en))) else 30L
+        mm_ch <- nin("legend_font_size", 8) * 0.18; room <- floor((0.9 * pmm[1] - (sz[1] - nch * mm_ch)) / mm_ch)
+        for (wd in unique(pmax(10L, as.integer(c(room, room - 4L, room - 8L, nch %/% 2L + 2L))))) {
+          q <- wrap_key_labels(p, wd); if (is.null(q)) break
+          s2 <- legend_box_as_drawn(q); if (!is.null(s2) && all(is.finite(s2)) && s2[1] < 0.96 * pmm[1] && s2[2] < 0.96 * pmm[2]) { q0 <- q; sz <- s2; break }
+        }
+      }
+      n <- tryCatch(nrow(figure_key_entries(p)), error = function(e) NA_integer_); if (length(n) != 1L || !is.finite(n) || n < 1L) n <- 3L
+      ks <- if (!isTRUE(panel) || !plain || !is.null(tryCatch(legend_ncol_now(NULL), error = function(e) NULL))) 1L else seq_len(min(n, 3L))
+      best <- NULL
+      for (k in ks) {
+        q <- if (k == 1L) q0 else q0 + legend_ncol_guides(k)
+        s2 <- if (k == 1L) sz else legend_box_as_drawn(q); if (is.null(s2) || !all(is.finite(s2))) next
+        sp <- legend_clear_spot(obs, s2[1] / pmm[1], s2[2] / pmm[2]); if (is.null(sp)) next
+        if (sp$hits == 0L) return(keep(q + inside_legend_theme("custom", sp$fx, sp$fy, inset = TRUE)))
+        if (is.null(best) || sp$hits < best$sp$hits) best <- list(sp = sp, q = q)
+      }
+      if (!isTRUE(panel)) return(keep(p + ggplot2::theme(legend.position = "right")))
+      crowded <- function(q, h) { attr(q, "kc_key_crowded") <- TRUE; attr(q, "kc_key_hits") <- h; q }       # the composed figure's note says which panels
+      if (!is.null(best) && best$sp$hits < now) return(crowded(keep(best$q + inside_legend_theme("custom", best$sp$fx, best$sp$fy, inset = TRUE)), best$sp$hits))
+      crowded(p, now)
+    }, error = function(e) p)
+  }
+  # v2.49.0: in the composed figure, a panel whose key has no clear place does not draw it when another panel that shows
+  # its key names the same samples in the same colours (all of them). Panels are taken from the most covered to the
+  # least, so of several crowded panels with the same samples the least covered keeps its key: one key always stays.
+  # Only the figure as composed: the panels themselves (each alone, the ZIP, the canvas, the keys) keep theirs.
+  # Returns the panels as drawn and, for each hidden one, the panel that names its samples (0 = not hidden).
+  hide_repeated_keys <- function(plots) {
+    n <- length(plots); donor <- integer(n); out <- list(plots = plots, donor = donor)
+    cr <- vapply(plots, function(z) isTRUE(attr(z, "kc_key_crowded")), NA)
+    if (n < 2L || !any(cr)) return(out)
+    tryCatch({
+      ent <- lapply(plots, function(z) { en <- tryCatch(figure_key_entries(z), error = function(e) NULL)
+                                         if (is.null(en) || !nrow(en)) character(0) else paste(gsub("\\s+", " ", en$label), toupper(as.character(en$colour)), sep = "\r") })
+      shows <- vapply(plots, function(z) inherits(z, "ggplot") && !is_placeholder_plot(z) &&
+                        identical(tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + z$theme))[1], error = function(e) ""), "inside") &&
+                        !is.null(legend_box_as_drawn(z)), NA)
+      hits <- vapply(plots, function(z) { h <- attr(z, "kc_key_hits"); if (isTRUE(attr(z, "kc_key_crowded")) && is.numeric(h) && length(h) == 1L && !is.na(h)) as.numeric(h) else 0 }, 0)
+      todo <- which(cr); todo <- todo[order(-hits[todo], -todo)]
+      for (i in todo) {
+        cand <- setdiff(which(shows & donor == 0L), i)
+        cand <- cand[vapply(cand, function(j) length(ent[[i]]) > 0L && all(ent[[i]] %in% ent[[j]]), NA)]
+        if (length(cand)) donor[i] <- cand[order(hits[cand], cand)][1]
+      }
+      for (i in which(donor > 0L)) while (donor[donor[i]] > 0L) donor[i] <- donor[donor[i]]     # the panel that still shows the key
+      out$plots <- setNames(lapply(seq_len(n), function(i) { z <- plots[[i]]; if (donor[i] == 0L) return(z)
+        at <- attributes(z); q <- z + ggplot2::theme(legend.position = "none")
+        for (nm in setdiff(names(at), names(attributes(q)))) attr(q, nm) <- at[[nm]]
+        attr(q, "matrix_legend") <- NULL; attr(q, "kc_key_crowded") <- NULL; attr(q, "kc_key_hidden") <- TRUE; q }), names(plots))
+      out$donor <- donor; out
+    }, error = function(e) out)
+  }
   # v2.28.3: a figure tab's "Place the key on the figure" switch: off hides the legend on the figure (the downloaded key
   # is still cut from the same legend, so the two always match); attributes (figure notes, a matrix legend) are kept
   key_switch <- function(p, k) {
@@ -22490,6 +22703,7 @@ server <- function(input, output, session) {
                     if (isTRUE(nr[1] == nr[2])) paste0("Each cell is the mean of n = ", nr[1], ".") else paste0("Observations per cell range from ", nr[1], " to ", nr[2], ".")))
     }
     en <- tryCatch(figure_key_entries(p), error = function(e) NULL)
+    if (!is.null(en) && nrow(en) && isTRUE(attr(p, "kc_key_wrapped"))) en$label <- gsub("[ \t]*\n[ \t]*", " ", en$label)   # v2.49.0: a name wrapped for the key reads on one line
     title <- if (isTRUE(ty %in% ANALYSIS_FIGURE_CHOICES)) sub(" [(].*$", "",names(ANALYSIS_FIGURE_CHOICES)[match(ty,ANALYSIS_FIGURE_CHOICES)]) else ""
     if (is.null(en) || !nrow(en)) return(paste(c(title,attr(p,"figure_note")),collapse=" "))
     cw <- colour_words(en$colour)
@@ -22704,6 +22918,7 @@ server <- function(input, output, session) {
       p <- if (!is.null(si)) build_analysis_plot(type, samples = si$samples, aes_over = si$aes, orient_over = si$orient)   # v2.45.0: what the panels draw, as one figure (its notes, text and data)
            else if (type %in% AXIS_NAMED_FIGURES) build_analysis_plot(type)   # v2.29.1: its own switch (analysis_key_on_axis_figure), read where the figure is built
            else key_switch(build_analysis_plot(type), if (identical(type, "fit_overlay")) "fit" else "analysis")   # v2.28.3
+      if (is.null(si) && !isTRUE(panel_ctx$inside)) p <- uncrowd_inside_key(p, type)   # v2.49.0 (a composed panel: where the panels are put together)
       attr(p, "kc_fig_type") <- type   # v2.32.0: the legend text starter says what this kind of figure draws
       if (!is.null(si)) attr(p, "kc_auc_split") <- TRUE
       p
@@ -22823,6 +23038,17 @@ server <- function(input, output, session) {
                                                  r <- why[[ty]]; if (is.character(r) && length(r) == 1L && nzchar(r)) paste0(nm, " (", sub("\\.$", "", r), ")") else nm }, "", USE.NAMES = FALSE)
     plots   <- if (any(ok)) do.call(c, unname(built[ok])) else list()
     plots   <- lapply(plots, key_switch, "compose")   # v2.28.3: the Compose tab's "Place the key on the figure"
+    # v2.49.0: a panel's key stays inside it, in a place clear of its curves (up to three columns, long names wrapped), or where it covers the least
+    plots   <- setNames(lapply(names(plots), function(nm) { ty <- sub(":.*$", "", nm)
+      if (identical(nm, "main") || ty %in% ANALYSIS_FIGURE_CHOICES) uncrowd_inside_key(plots[[nm]], ty, panel = TRUE) else plots[[nm]] }), names(plots))
+    # In the figure as composed, such a panel does not draw its key when another panel names the same samples (hide_repeated_keys());
+    # the panels themselves keep theirs. Both are said in the note under the figure, not in a pop-up: it stays while it is
+    # true and does not come back on every build or export.
+    hr <- hide_repeated_keys(plots); drawn <- hr$plots
+    tagof <- function(ix) if (isTRUE(input$compose_tags %||% TRUE) && length(plots) <= 26L)
+      (if (identical(sel1("compose_tag_case", "a"), "A")) LETTERS else letters)[ix] else as.character(ix)
+    key_crowded <- tagof(which(vapply(drawn, function(z) isTRUE(attr(z, "kc_key_crowded")), NA)))
+    key_hidden  <- setNames(tagof(hr$donor[hr$donor > 0L]), tagof(which(hr$donor > 0L)))       # hidden panel = the panel that names its samples
     n <- length(plots)
     ncol    <- min(num_or(sel1("compose_ncol"), 2, 1, 12), max(n, 1L))      # (round 3: 1 / 2 in the box; never NA)
     rows    <- if (n) ceiling(n / ncol) else 0L
@@ -22833,7 +23059,7 @@ server <- function(input, output, session) {
       # v2.29.3: and that size is one size, the main figure's panel (the phenotype heatmap's height followed its rows
       # and a single large metric panel was 1.5 x: on their own they still are, composed they match the other panels)
       pd_one <- panel_dims_mm("main")
-      items <- lapply(names(plots), function(nm) { p0 <- plots[[nm]]; ml <- attr(p0, "matrix_legend"); p0 <- p0 + labs(tag = NULL)
+      items <- lapply(names(drawn), function(nm) { p0 <- drawn[[nm]]; ml <- attr(p0, "matrix_legend"); p0 <- p0 + labs(tag = NULL)
                                                    if (!is.null(ml)) attr(p0, "matrix_legend") <- ml   # v2.26.1: kept through + labs()
                                                    fixed_figure(p0, sub(":.*$", "", nm), dims = pd_one) })
       g <- compose_fixed_figure(items, ncol = ncol, tag_size = nin("compose_tag_size", 8),
@@ -22842,7 +23068,7 @@ server <- function(input, output, session) {
       w_mm <- attr(g, "size_mm")[1]; h_mm <- attr(g, "size_mm")[2]
       g
     } else if (n >= 1)
-      compose_figure(lapply(plots,fit_cell,mm=c(w_mm/ncol,h_mm/rows)), ncol = ncol, tag_size = nin("compose_tag_size", 8),
+      compose_figure(lapply(drawn,fit_cell,mm=c(w_mm/ncol,h_mm/rows)), ncol = ncol, tag_size = nin("compose_tag_size", 8),
                      font = sel1("font_family", "Arial"), tag_case = input$compose_tag_case %||% "a",
                      tags_on = isTRUE(input$compose_tags %||% TRUE))
     else NULL
@@ -22861,6 +23087,9 @@ server <- function(input, output, session) {
     list(plot = fig, n = n, ncol = ncol, rows = rows, skipped = skipped,
          types = unique(sub(":.*$", "", names(plots))), width_mm = sz_mm[1], height_mm = sz_mm[2],
          panels = plots,   # v2.29.0: the composed panels themselves (their keys and legend text)
+         key_crowded = key_crowded,   # v2.49.0: the panels (by letter or number) whose key has no clear place inside and is drawn all the same
+         key_hidden = key_hidden,     # v2.49.0: the panels whose key the composed figure does not draw = the panel that names the same samples
+         drawn = drawn,               # the panels as the composed figure draws them (those keys hidden)
          size_clamped = isTRUE(attr(sz_mm, "clamped")))
   })
   compose_size_in <- function() { i <- compose_info(); c(safe_figure_size_in(i$width_mm / 25.4, i$height_mm / 25.4)) }
@@ -22890,7 +23119,16 @@ server <- function(input, output, session) {
       if (length(i$skipped))
         span(style = "color:#856404;", " Left out (not available for this selection): ",
              paste(i$skipped, collapse = "; "), "."),
-      if (nzchar(warn)) span(style = "color:#856404;", warn))
+      if (nzchar(warn)) span(style = "color:#856404;", warn),
+      if (length(i$key_hidden))
+        span(style = "color:#856404;", paste0(" ", paste(vapply(unique(unname(i$key_hidden)), function(d) { hp <- names(i$key_hidden)[i$key_hidden == d]
+          sprintf("Panel%s %s %s no key here: no place inside %s is clear of what %s, and panel %s names the same samples.",
+                  if (length(hp) > 1L) "s" else "", paste(hp, collapse = ", "), if (length(hp) > 1L) "show" else "shows",
+                  if (length(hp) > 1L) "them" else "it", if (length(hp) > 1L) "they draw" else "it draws", d) }, ""), collapse = " "),
+          " Downloaded alone, each keeps its key; a corner chosen under Legend position shows the key in every panel.")),
+      if (length(i$key_crowded))
+        span(style = "color:#856404;", sprintf(" No place inside panel%s %s is clear of what %s, so the key is where it covers the least. Fewer samples in the panel, or the key hidden there, would clear it.",
+                                               if (length(i$key_crowded) > 1L) "s" else "", paste(i$key_crowded, collapse = ", "), if (length(i$key_crowded) > 1L) "they draw" else "it draws")))
   })
 
   output$downloadComposedFigure <- downloadHandler(

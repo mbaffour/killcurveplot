@@ -644,6 +644,14 @@ landmarks and growth phases (a long key with a second block of entries) and the 
 theirs beside the panel. *OD at chosen times* puts its key inside when a corner is free of bars and beside the panel
 when bars fill every corner.
 
+**Keys clear of the curves (v2.49.0).** With the legend position *Inside: emptiest corner (auto)* or *a clear spot*, a
+key that would cover what its panel draws moves to a clear place inside the panel, in up to three columns, and a name
+too long for the panel is wrapped onto lines. A panel can be busy everywhere (six normalized curves; growth rates with
+their bands). If another panel of the figure names the same samples in the same colours, the composed figure then
+leaves that panel's key out, so the samples are named once, where there is room. If no other panel does, the key
+stays where it covers the least. The note under the figure says which panels this happened in. A panel downloaded
+alone keeps its key, and a corner chosen under **Legend position** shows the key in every panel.
+
 ---
 
 ## 16. Compare two datasets
