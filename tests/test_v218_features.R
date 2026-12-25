@@ -154,8 +154,14 @@ testServer(app, {
   tot_h <- sum(vapply(unique(panel_cells$t), function(i) grid::convertHeight(g$heights[i], "mm", valueOnly = TRUE), 0))
   check("fixed panel + 2 facets: the 60 x 60 mm panel area is divided between them (2 x 30 x 60)",
         abs(tot_w - 60) < 1e-6 && abs(tot_h - 60) < 1e-6 && abs(pw - 30) < 1e-6 && is.numeric(attr(g, "size_mm")))
+  # v2.50.0: the key is wider than one of these 30 mm panels, so inside the block it lay across the border between the
+  # two; a key with no clear place inside the block goes beside it. Panels with room for the key keep it inside.
+  check("v2.50.0: one legend wider than a panel is not drawn across two panels: it goes beside the block of panels",
+        { lp <- as.character(input$legend_position %||% "right")[1]; identical(generate_plot()$theme$legend.position, if (startsWith(lp, "inside-")) "right" else lp) })
+  session$setInputs(facet_size_mode = "each")
   check("v2.27.3: one legend for several panels sits inside the block of panels (the multi-panel agreement)",
         { lp <- as.character(input$legend_position %||% "right")[1]; identical(generate_plot()$theme$legend.position, if (startsWith(lp, "inside-")) "inside" else lp) })
+  session$setInputs(facet_size_mode = "share")
   # composer
   session$setInputs(panel_size_mode = "fit", facet_by_group = FALSE, compose_panels = c("main", "main_by_group"))
   info <- compose_info()
