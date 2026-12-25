@@ -19839,10 +19839,11 @@ server <- function(input, output, session) {
   # v2.50.0: the finished panels of the figure split into panels are built once for everything that asks for them (the
   # figure, the page's legend handles, the keys, the legend text, a download) until something they are built from
   # changes; before, every caller built them again. A GIF frame, the composer's one-panel-per-group list and a figure
-  # that keeps its findings apart (Compare, the slides) are built as asked.
+  # that keeps its findings apart (Compare, the slides) are built as asked. (A panel is built with its key inside
+  # whoever asks, so the composed figure takes the same panels.)
   main_panels_built <- reactive(main_group_plots_now(2L))
   main_group_plots <- function(min_panels = 1L, frame = NULL) {
-    if (is.null(frame) && identical(as.integer(min_panels), 2L) && !isTRUE(seen_scratch) && !isTRUE(panel_ctx$inside)) main_panels_built()
+    if (is.null(frame) && identical(as.integer(min_panels), 2L) && !isTRUE(seen_scratch)) main_panels_built()
     else main_group_plots_now(min_panels, frame)
   }
   main_group_plots_now <- function(min_panels = 1L, frame = NULL) {
@@ -22681,8 +22682,14 @@ server <- function(input, output, session) {
           s2 <- legend_box_as_drawn(q); if (!is.null(s2) && all(is.finite(s2)) && s2[1] < 0.96 * pmm[1] && s2[2] < 0.96 * pmm[2]) { q0 <- q; sz <- s2; wd_used <- as.integer(wd); break }
         }
       }
-      n <- tryCatch(nrow(figure_key_entries(p)), error = function(e) NA_integer_); if (length(n) != 1L || !is.finite(n) || n < 1L) n <- 3L
-      ks <- if (!isTRUE(panel) || !plain || !is.null(tryCatch(legend_ncol_now(own), error = function(e) NULL))) 1L else seq_len(min(n, 3L))
+      # how many names the key lists (for the columns worth trying): read from the figure as built, not built again (v2.50.0)
+      n <- tryCatch(length(b$plot$scales$get_scales("colour")$get_breaks()), error = function(e) NA_integer_)
+      if (length(n) != 1L || !is.finite(n) || n < 1L) n <- tryCatch(nrow(figure_key_entries(p)), error = function(e) NA_integer_)
+      if (length(n) != 1L || !is.finite(n) || n < 1L) n <- 3L
+      # a panel's own columns are kept, one column included (the corner of its legend dragged back to one): v2.50.0
+      cols_set <- !is.null(tryCatch(legend_ncol_now(own), error = function(e) NULL)) || (!is.null(own) && isTRUE(tryCatch({
+        v <- suppressWarnings(as.integer(as.numeric(panel_cfg_get(own)$legend_ncol))); length(v) == 1L && is.finite(v) && v >= 1L }, error = function(e) FALSE)))
+      ks <- if (!isTRUE(panel) || !plain || cols_set) 1L else seq_len(min(n, 3L))
       best <- NULL
       for (k in ks) {
         q <- if (k == 1L) q0 else q0 + legend_ncol_guides(k)
@@ -22716,14 +22723,16 @@ server <- function(input, output, session) {
         paste(ent[[i]], toupper(g("fill")), g("pch"), g("linetype"), sep = "\r") })
       split_panel <- startsWith(as.character(names(plots) %||% rep("", n)), "main_by_group:")
       names_all <- function(i, j) if (split_panel[i] && split_panel[j]) all(whole[[i]] %in% whole[[j]]) else all(ent[[i]] %in% ent[[j]])
-      shows <- vapply(plots, function(z) inherits(z, "ggplot") && !is_placeholder_plot(z) &&
+      # whether a panel draws a key inside is found by drawing it: only asked of a panel that names the samples (v2.50.0)
+      shown <- rep(NA, n)
+      shows <- function(j) { if (is.na(shown[j])) { z <- plots[[j]]; shown[j] <<- inherits(z, "ggplot") && !is_placeholder_plot(z) &&
                         identical(tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + z$theme))[1], error = function(e) ""), "inside") &&
-                        !is.null(legend_box_as_drawn(z)), NA)
+                        !is.null(legend_box_as_drawn(z)) }; shown[j] }
       hits <- vapply(plots, function(z) { h <- attr(z, "kc_key_hits"); if (isTRUE(attr(z, "kc_key_crowded")) && is.numeric(h) && length(h) == 1L && !is.na(h)) as.numeric(h) else 0 }, 0)
       todo <- which(cr); todo <- todo[order(-hits[todo], -todo)]
       for (i in todo) {
-        cand <- setdiff(which(shows & donor == 0L), i)
-        cand <- cand[vapply(cand, function(j) length(ent[[i]]) > 0L && names_all(i, j), NA)]
+        cand <- setdiff(which(donor == 0L), i)
+        cand <- cand[vapply(cand, function(j) length(ent[[i]]) > 0L && names_all(i, j) && shows(j), NA)]
         if (length(cand)) donor[i] <- cand[order(hits[cand], cand)][1]
       }
       for (i in which(donor > 0L)) while (donor[donor[i]] > 0L) donor[i] <- donor[donor[i]]     # the panel that still shows the key

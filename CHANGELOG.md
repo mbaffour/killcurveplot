@@ -10,7 +10,8 @@ checked the panels of a composed figure and the analysis figures; the lysis curv
   is drawn at (full size, a share of the panel area, fitted to a journal column, or fitted to the export size). A key
   that covers something moves to a clear place inside its panel, in up to three columns; a key wider than its panel has
   its names wrapped. A key that covers nothing is not moved. A panel with a legend place of its own (a corner, a side,
-  a dragged key) or its own columns keeps them.
+  a dragged key) or its own columns keeps them, one column included: the corner of a key dragged back to one column
+  stays at one.
 - **A panel with no clear place** (six curves on a linear axis). As in a composed figure: when another panel of the
   figure names the same samples, the figure leaves that panel's key out, and otherwise the key stays where it covers
   the least. Two panels of one figure are compared by the whole key entry (colour, marker, fill, line type), so a
@@ -32,7 +33,7 @@ checked the panels of a composed figure and the analysis figures; the lysis curv
 Not changed: the AUC and metric summary figures split into panels name their samples on the axis and have no key
 unless one is switched on; that key keeps the v2.48.0 rule (the corner holding the fewest marks).
 
-Tests: `tests/test_v250_panel_keys.R` (26 checks, the demo data). Panels whose keys covered nothing render byte for
+Tests: `tests/test_v250_panel_keys.R` (27 checks, the demo data). Panels whose keys covered nothing render byte for
 byte as before (checked on seven Panels mode figures). One older check changed with the behaviour
 (`tests/test_v218_features.R`): two 30 mm panels sharing one key used to have the key's names drawn across the border
 between them; the key is now beside the block, and the check that the one key sits inside the block uses panels with

@@ -76,6 +76,10 @@ check("two panels whose keys cover nothing: neither is moved", all(vapply(B$plac
 C <- run_case(function() { pick("All", v, "First three", v[1:3]); cfg("All", legend = "inside-top-right") }, function() state())
 check("a panel with a legend place of its own keeps it, even over its curves", is.null(C$place[[1]]) && identical(as.numeric(C$just[[1]]), c(1, 1)) && C$under[[1]] > 0L && !C$crowded[[1]])
 
+C2 <- run_case(function() { pick("All", v, "First three", v[1:3]); cfg("All", legend_ncol = 1) }, function() state())
+check("a panel's own columns are kept, one column included (the corner of its legend dragged back to one)",
+      identical(C2$pos[[1]], "inside") && (is.null(C2$place[[1]]) || identical(C2$place[[1]]$k, 1L)))
+
 cat("\n--- a panel with no clear place ---\n")
 D <- run_case(function() { pick("Whole run", v, "First hour", v); cfg("First hour", xmax = 60); S(y_scale_type = "linear") }, function() {
   st <- state(); st$svg <- readLines(output$downloadPlot, warn = FALSE)
