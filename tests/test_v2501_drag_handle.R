@@ -30,16 +30,20 @@ js_fun <- function(name) {
   }
   NULL
 }
-entries <- js_fun("kcLegendEntries"); rects <- js_fun("kcRects")
+entries <- js_fun("kcLegendEntries"); rects <- js_fun("kcRects"); wrapped <- js_fun("kcMarkWrapped"); count <- js_fun("kcEntryCount")
 single <- js_fun("kcLegDrag"); panels <- js_fun("kcPanelLegDrag")
-check("the page has kcLegendEntries", !is.null(entries) && !is.null(rects))
+check("the page has kcLegendEntries, kcMarkWrapped and kcEntryCount", !is.null(entries) && !is.null(rects) && !is.null(wrapped) && !is.null(count))
+check("the column grip counts the entries of the legend (a name wrapped onto lines is one), on both kinds of handle",
+      !is.null(single) && grepl("kcLegGrip(host, ov, kcEntryCount(texts),", single, fixed = TRUE) &&
+        !is.null(panels) && grepl("kcLegGrip(host, ov, kcEntryCount(texts),", panels, fixed = TRUE))
+check("the lysis curve marks the lines of a wrapped name after the names themselves", grepl("kcMarkWrapped(host, ss);", js_fun("kcMark") %||% "", fixed = TRUE))
 check("the one legend of a figure takes its entries from kcLegendEntries before its box, its grip and its drag",
-      !is.null(single) && grepl("texts = kcLegendEntries(svg, texts, P);", single, fixed = TRUE) &&
-        regexpr("texts = kcLegendEntries(svg, texts, P);", single, fixed = TRUE) < regexpr("kcLegendBox(svg, texts, P)", single, fixed = TRUE) &&
-        regexpr("texts = kcLegendEntries(svg, texts, P);", single, fixed = TRUE) < regexpr("kcLegGrip(", single, fixed = TRUE))
+      !is.null(single) && grepl("texts = kcLegendEntries(svg, texts, P, true);", single, fixed = TRUE) &&
+        regexpr("texts = kcLegendEntries(svg, texts, P, true);", single, fixed = TRUE) < regexpr("kcLegendBox(svg, texts, P)", single, fixed = TRUE) &&
+        regexpr("texts = kcLegendEntries(svg, texts, P, true);", single, fixed = TRUE) < regexpr("kcLegGrip(", single, fixed = TRUE))
 check("each panel's legend takes its entries from kcLegendEntries before its box and its grip",
-      !is.null(panels) && grepl("var texts = kcLegendEntries(svg, groups[i], P);", panels, fixed = TRUE) &&
-        regexpr("var texts = kcLegendEntries(svg, groups[i], P);", panels, fixed = TRUE) < regexpr("kcLegendBox(svg, texts, P)", panels, fixed = TRUE))
+      !is.null(panels) && grepl("var texts = kcLegendEntries(svg, groups[i], P, hostId === 'od_plot_svg');", panels, fixed = TRUE) &&
+        regexpr("var texts = kcLegendEntries(svg, groups[i], P, hostId === 'od_plot_svg');", panels, fixed = TRUE) < regexpr("kcLegendBox(svg, texts, P)", panels, fixed = TRUE))
 check("a panel whose legend is off (or whose names are at the line ends) gets no handle on the lysis curve",
       !is.null(panels) && grepl("if (hostId === 'od_plot_svg' && (pos === 'none' || pos === 'direct')) return;", panels, fixed = TRUE))
 check("a panel's title is still marked as its sample, so a click on it opens the editor (the marking is not filtered)",
@@ -48,11 +52,11 @@ check("a panel's title is still marked as its sample, so a click on it opens the
 
 node <- Sys.which("node")
 if (!nzchar(node) && file.exists(path.expand("~/.local/bin/node"))) node <- path.expand("~/.local/bin/node")
-if (!nzchar(node) || is.null(entries) || is.null(rects)) {
-  skip <- skip + 8L; cat("SKIP: node is not installed: the page function is not run (8 checks)\n")
+if (!nzchar(node) || is.null(entries) || is.null(rects) || is.null(wrapped) || is.null(count)) {
+  skip <- skip + 13L; cat("SKIP: node is not installed: the page functions are not run (13 checks)\n")
 } else {
   # geometry in points, as the browser reported it for the demo data (three samples), panels of 184.25 pt
-  js <- c(rects, entries, '
+  js <- c(rects, entries, wrapped, count, '
 function T(name, x, y, w, h) { return {name: name, y: y, getBBox: function() { return {x: x, y: y, width: w, height: h}; }}; }
 function SVG(rs, box) {
   return {getAttribute: function(k) { return k === "data-kc-box" ? box : null; },
@@ -92,6 +96,25 @@ run("no_background", canvas.concat(three, strips), titles.concat([T("Uninfected"
 // a square panel named only as square: the panel is not taken for the legend
 out.square = kcLegendEntries(SVG([[0,0,300,300],[40,20,184.25,184.25],[44,60,82,32]], "square"),
     [T("Uninfected",68,63,38,9), T("Phage MOI 10",68,78,52,9), T("Uninfected",107,3,48,11)], null).map(function(t) { return t.name + "@" + t.y; });
+// the lysis curve (strict): names in no box are no entries (a panel whose only marked name is its title)
+out.strict_title = kcLegendEntries(SVG(cell, BOX), [T("Uninfected",107,3,48,11)], {x: 39.08, y: 20.94, w: 184.25, h: 184.25}, true).length;
+out.loose_title = kcLegendEntries(SVG(cell, BOX), [T("Uninfected",107,3,48,11)], {x: 39.08, y: 20.94, w: 184.25, h: 184.25}).length;
+// a name the browser draws wider than the box measured for it still belongs to the box it starts in
+out.wide = kcLegendEntries(SVG(cell, BOX), [T("Uninfected",67,28,60,9), T("Uninfected",107,3,48,11)], {x: 39.08, y: 20.94, w: 184.25, h: 184.25}, true).map(function(t) { return t.name + "@" + t.y; });
+// a name wrapped onto two lines in a key: both lines are marked as the sample, the second as a further line
+function E(s, x, y, w, h) { var a = {}; return {textContent: s, a: a, getAttribute: function(k) { return a[k] === undefined ? null : a[k]; },
+  setAttribute: function(k, v) { a[k] = v; }, classList: {add: function(c) { a.cls = c; }}, getBBox: function() { return {x: x, y: y, width: w, height: h}; }}; }
+var els = [E("10",483,25,9,9), E("Phage MOI 1 + resistant",524,25,86,9), E("outgrowth (late)",524,33,56,9), E("Time (minutes)",558,220,60,11),
+           E("Phage MOI 1",524,60,47,9), E("60",540,204,9,9)];
+kcMarkWrapped({querySelectorAll: function() { return els; }}, [{name: "Phage MOI 1", id: "a"}, {name: "Phage MOI 1 + resistant outgrowth (late)", id: "b"}]);
+out.wrap = els.map(function(e) { return [e.a["data-kc"] || "-", e.a["data-kc-id"] || "-", e.a["data-kc-more"] || "-"].join("/"); });
+out.wrap_count = kcEntryCount([els[1], els[2]]);
+// the first line of a wrapped name reads as the name of another sample: the two lines are still the longer name
+var e2 = [E("Phage MOI 1",524,25,47,9), E("+ resistant",524,33,40,9), E("Uninfected",524,48,38,9), E("Phage MOI 1",524,63,47,9)];
+e2[0].setAttribute("data-kc", "sample"); e2[0].setAttribute("data-kc-id", "a"); e2[2].setAttribute("data-kc", "sample"); e2[2].setAttribute("data-kc-id", "u");
+e2[3].setAttribute("data-kc", "sample"); e2[3].setAttribute("data-kc-id", "a");
+kcMarkWrapped({querySelectorAll: function() { return e2; }}, [{name: "Phage MOI 1", id: "a"}, {name: "Phage MOI 1 + resistant", id: "b"}, {name: "Uninfected", id: "u"}, {name: "Uninfected Phage MOI 1", id: "x"}]);
+out.wrap2 = e2.map(function(e) { return [e.a["data-kc-id"] || "-", e.a["data-kc-more"] || "-"].join("/"); });
 console.log(JSON.stringify(out));')
   f <- tempfile(fileext = ".js"); writeLines(enc2utf8(js), f, useBytes = TRUE)
   res <- tryCatch(jsonlite::fromJSON(paste(system2(node, shQuote(f), stdout = TRUE, stderr = TRUE), collapse = "\n")), error = function(e) NULL)
@@ -106,6 +129,14 @@ console.log(JSON.stringify(out));')
   check("a figure that is not split keeps every name", identical(res$single, key3(c(12, 27, 43))))
   check("a legend drawn without a background keeps every name, as before", length(res$no_background) == 5L)
   check("a square panel is not taken for the legend's box", identical(res$square, c("Uninfected@63", "Phage MOI 10@78")))
+  check("on the lysis curve a name in no box is no entry (a panel whose legend holds no marked name gets no handle on its title); elsewhere it is kept",
+        identical(as.integer(res$strict_title), 0L) && identical(as.integer(res$loose_title), 1L))
+  check("a name drawn wider than its legend's box still belongs to it (it starts inside)", identical(res$wide, "Uninfected@28"))
+  check("the lines of a wrapped name are marked as that sample, the second as a further line; other text is left alone",
+        identical(res$wrap, c("-/-/-", "sample/b/-", "sample/b/1", "-/-/-", "-/-/-", "-/-/-")))
+  check("a name wrapped onto two lines counts as one entry", identical(as.integer(res$wrap_count), 1L))
+  check("a first line that reads as another sample's name belongs to the wrapped name; two whole names one under the other stay two",
+        identical(res$wrap2, c("b/-", "b/1", "u/-", "a/-")))
 }
 
 cat(sprintf("\nSummary: %d passed, %d failed, %d skipped\n", pass, fail, skip))

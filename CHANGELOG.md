@@ -13,14 +13,19 @@ title for an entry of the legend as well.
 - **A legend in each panel.** Each panel's handle covered its title as well as its legend. It is now the legend's box.
 - **A panel with its legend switched off**, or with the names at the ends of the lines, had a handle on its title that
   moved nothing. It has no handle now.
+- **A name wrapped onto lines in a legend** (a long name in a panel, since v2.49.0) was not recognised as that sample:
+  a click on it did nothing, and a legend holding only wrapped names had no handle, so it could not be dragged. The
+  lines are now that sample: a click on either line opens the sample's editor with the whole name, the legend has its
+  handle, and the wrapped name counts as one entry for the columns.
 - A click on a panel's title still opens that sample's editor.
 
-How the page tells them apart: the legend's names are the ones inside the legend's own box; a title is in none. A
-legend drawn without a background has no such box, and every name is kept, as before.
+How the page tells them apart: the legend's names are the ones that start inside the legend's own box; a title is in
+none. On the lysis curve every legend has its box, so a name in no box is never an entry. An analysis figure's key can
+be drawn without a background; every name is kept there, as before.
 
-Tests: `tests/test_v2501_drag_handle.R` runs the page's own function in node on the layouts of the demo data as the
-browser reported them (skipped where node is not installed), and checks the page script uses it for both kinds of
-legend. No figure changes: this is the page's drag handle only.
+Tests: `tests/test_v2501_drag_handle.R` runs the page's own functions in node on the layouts of the demo data as the
+browser reported them (skipped where node is not installed), and checks the page script uses them for both kinds of
+legend. No figure changes: this is the page's script only.
 
 ## v2.50.0 — 2026-12-25
 

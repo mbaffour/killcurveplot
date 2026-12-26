@@ -11397,6 +11397,39 @@ ui <- fluidPage(lang = "en",
              t.classList.add('kc-ed');
              t.setAttribute('aria-label', 'Click to edit ' + (kind === 'sample' ? s : kind.replace(/_/g, ' ')));
            });
+           kcMarkWrapped(host, ss);
+         }
+         // v2.50.1: a name wrapped onto lines in a key (v2.49.0) is that sample too. Lines one under the other that start
+         // at one place and read, joined, as a sample's name are marked as that sample: a click opens its editor and the
+         // key they are in can be dragged (a key with a wrapped name had no handle).
+         function kcMarkWrapped(host, ss) {
+           var loose = [];
+           function norm(s) { return String(s || '').replace(/\\s+/g, ' ').trim(); }
+           host.querySelectorAll('svg text').forEach(function(t) {
+             var kc = t.getAttribute('data-kc'); if (kc && kc !== 'sample') return;
+             var s = norm(t.textContent), b; if (!s) return;
+             try { b = t.getBBox(); } catch (e) { return; }
+             if (b.width > 0) loose.push({t: t, s: s, b: b, known: !!kc});   // known: a line that reads as a (shorter) sample's name on its own
+           });
+           if (loose.length < 2 || !loose.some(function(o) { return !o.known; })) return;
+           var names = ss.map(function(o) { return norm(o.name); });
+           loose.sort(function(a, b) { return Math.abs(a.b.x - b.b.x) > 0.5 ? a.b.x - b.b.x : a.b.y - b.b.y; });
+           for (var i = 0; i < loose.length - 1; i++) {
+             var run = [loose[i]], joined = loose[i].s;
+             for (var j = i + 1; j < loose.length && run.length < 6; j++) {
+               var last = run[run.length - 1], q = loose[j];
+               if (Math.abs(q.b.x - loose[i].b.x) > 0.5 || q.b.y <= last.b.y || q.b.y - last.b.y > 1.8 * last.b.height) break;
+               run.push(q); joined += ' ' + q.s;
+               var hit = names.indexOf(joined);
+               if (hit < 0 || !run.some(function(o) { return !o.known; })) continue;   // whole names one under the other are not one name
+               run.forEach(function(o, li) {
+                 o.t.setAttribute('data-kc', 'sample'); if (ss[hit].id) o.t.setAttribute('data-kc-id', ss[hit].id);
+                 if (li > 0) o.t.setAttribute('data-kc-more', '1');          // a further line of the same entry
+                 o.t.classList.add('kc-ed'); o.t.setAttribute('aria-label', 'Click to edit ' + ss[hit].name);
+               });
+               i = j; break;
+             }
+           }
          }
          // v2.34.0: the analysis figure (#analysis_plot_svg). Its title and axis titles are matched to the plain text in
          // #kc_afig_data row by row (a subscript's pieces are one title) and write to that figure's own boxes; the sample
@@ -11748,8 +11781,13 @@ ui <- fluidPage(lang = "en",
          // v2.50.1: the names of the key itself. A panel's title can be a sample's name too (each sample in its own panel),
          // and it is marked as that sample so a click renames it, but it is no entry of the key. The key's names are the
          // ones inside the key's own box: the box (not a panel) that holds the most names, the smallest such. Names in no
-         // box at all (a key drawn without a background) are all kept, as before.
-         function kcLegendEntries(svg, texts, P) {
+         // box at all (a key drawn without a background) are all kept, as before; on the lysis curve, where every key has
+         // its box (strict), they are no entries. A name belongs to the box it starts in: the browser can draw a long name
+         // a little wider than the box measured for it.
+         function kcEntryCount(texts) {   // the entries of a key: a name wrapped onto lines is one
+           var n = 0; Array.prototype.forEach.call(texts, function(t) { if (!t.getAttribute('data-kc-more')) n++; }); return n;
+         }
+         function kcLegendEntries(svg, texts, P, strict) {
            var list = [], fs = 0;
            Array.prototype.forEach.call(texts, function(t) {
              var b; try { b = t.getBBox(); } catch (e) { return; }
@@ -11763,13 +11801,14 @@ ui <- fluidPage(lang = "en",
              var a = q.w * q.h; if (a >= lim) return;
              if (spec === 'square' ? (Math.abs(q.w - q.h) < 0.1 && q.w > 4 * fs) : (Math.abs(q.w - dims[0]) < 0.1 && Math.abs(q.h - dims[1]) < 0.1)) return;   // a panel
              var inside = list.filter(function(o) {
-               var b = o.b, tolR = Math.max(tol, 0.05 * b.width);
-               return q.x <= b.x + tol && q.y <= b.y + tol && q.x + q.w >= b.x + b.width - tolR && q.y + q.h >= b.y + b.height - tol;
+               var b = o.b;
+               return q.x <= b.x + tol && q.y <= b.y + tol && q.x + q.w >= b.x + Math.min(b.width, 2 * b.height) && q.y + q.h >= b.y + b.height - tol;
              });
              if (!inside.length) return;
              if (!best || inside.length > bestIn.length || (inside.length === bestIn.length && a < best.w * best.h)) { best = q; bestIn = inside; }
            });
-           if (!best || bestIn.length === list.length) return all;
+           if (!best) return strict ? [] : all;
+           if (bestIn.length === list.length) return all;
            return bestIn.map(function(o) { return o.t; });
          }
          function kcSetPos(v) {
@@ -11972,7 +12011,7 @@ ui <- fluidPage(lang = "en",
            panels.forEach(function(P, i) {
              P = bounds[i];
              var it = list[i]; if (!groups[i].length || !it) return;
-             var texts = kcLegendEntries(svg, groups[i], P); if (!texts.length) return;   // v2.50.1: not the panel's title
+             var texts = kcLegendEntries(svg, groups[i], P, hostId === 'od_plot_svg'); if (!texts.length) return;   // v2.50.1: not the panel's title
              var pos = String(it.pos || '');
              if (pos === 'floating') return;                              // v2.38.0: names dragged one by one, no legend box to move
              if (hostId === 'od_plot_svg' && (pos === 'none' || pos === 'direct')) return;   // v2.50.1: no key drawn in this panel: a title or an end label is no key
@@ -11982,7 +12021,7 @@ ui <- fluidPage(lang = "en",
              ov.style.left = l0 + 'px'; ov.style.top = t0 + 'px'; ov.style.width = lw + 'px'; ov.style.height = lh + 'px';
              host.appendChild(ov);
              if (hostId === 'od_plot_svg' && pos !== 'none')   // v2.40.0: resize this panel's legend (its columns)
-               kcLegGrip(host, ov, texts.length, parseInt(it.ncol, 10) || 1, function(k) {
+               kcLegGrip(host, ov, kcEntryCount(texts), parseInt(it.ncol, 10) || 1, function(k) {
                  if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue('kc_panel_legend_drop', {panel: it.name, ncol: k, n: Date.now()}, {priority: 'event'}); },
                  pos.indexOf('inside') === 0 ? 0.8 * px(P.w) : 0, texts);
              ov.addEventListener('mousedown', function(ev) {
@@ -12050,7 +12089,7 @@ ui <- fluidPage(lang = "en",
                                      : {x: 0, y: 0, width: parseFloat(svg.getAttribute('width')) || r.width, height: parseFloat(svg.getAttribute('height')) || r.height};
            var k = vb.width / r.width;                                    // user units (pt) per screen px
            var P = kcMeasuredBoxes(svg,vb,1)[0] || kcPanelBox(svg, vb) || kcPanelRect(svg, vb);
-           texts = kcLegendEntries(svg, texts, P);                         // v2.50.1: not the panels' titles
+           texts = kcLegendEntries(svg, texts, P, true); if (!texts.length) return;   // v2.50.1: not the panels' titles
            var L = kcLegendBox(svg, texts, P);
            if (!P || !L) return;
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
@@ -12059,7 +12098,7 @@ ui <- fluidPage(lang = "en",
            var l0 = offX + px(L.x - vb.x), t0 = offY + px(L.y - vb.y), lw = px(L.w), lh = px(L.h);
            ov.style.left = l0 + 'px'; ov.style.top = t0 + 'px'; ov.style.width = lw + 'px'; ov.style.height = lh + 'px';
            host.appendChild(ov);
-           kcLegGrip(host, ov, texts.length, parseInt(kcVal('legend_ncol'), 10) || 1, function(k) {   // v2.40.0: resize the legend (its columns)
+           kcLegGrip(host, ov, kcEntryCount(texts), parseInt(kcVal('legend_ncol'), 10) || 1, function(k) {   // v2.40.0: resize the legend (its columns)
              kcSetText('legend_ncol', k); if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue('legend_ncol', k); },
              pos.indexOf('inside') === 0 ? 0.96 * px(P.w) : 0, texts);
            ov.addEventListener('mousedown', function(ev) {
