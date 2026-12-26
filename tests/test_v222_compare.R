@@ -670,11 +670,15 @@ testServer(app, {
   if (has_officer_rvg <- requireNamespace("officer", quietly = TRUE) && requireNamespace("rvg", quietly = TRUE)) {
     session$setInputs(legend_position = "right", notes_pptx_slide = TRUE, gif_fps = 1, gif_width = 600, gif_height = 400)
     pp <- output$downloadPPTX; prs <- officer::read_pptx(pp)
-    check("PPTX: one slide per sample, the final slide and the notes slide (3 + 1 + 1)", length(prs) == 5)
-    ns <- officer::slide_summary(prs, 5)
+    check("PPTX: one slide per sample, the final slide, the legend key slide (v2.51.0) and the notes slide (3 + 1 + 1 + 1)", length(prs) == 6)
+    ks <- officer::slide_summary(prs, 5)
+    check("PPTX: the legend key slide has its heading, the key and the legend text naming every sample",
+          any(grepl("Legend key", ks$text, fixed = TRUE)) && nrow(ks) >= 3 &&
+            all(vapply(sel_samples(), function(s) any(grepl(dname(s), ks$text, fixed = TRUE)), NA)))
+    ns <- officer::slide_summary(prs, 6)
     check("PPTX: the notes slide carries the notebook fields", any(grepl("EXP-5", ns$text, fixed = TRUE)) && any(grepl("Experiment Notes", ns$text, fixed = TRUE)))
     session$setInputs(notes_pptx_slide = FALSE)
-    check("PPTX: no notes slide when it is not ticked (3 + 1 slides)", length(officer::read_pptx(output$downloadPPTX)) == 4)
+    check("PPTX: no notes slide when it is not ticked (3 + 1 + 1 slides)", length(officer::read_pptx(output$downloadPPTX)) == 5)
   } else skipit("PPTX download (officer / rvg not installed)")
   if (requireNamespace("gifski", quietly = TRUE)) {
     gf <- output$downloadGIF

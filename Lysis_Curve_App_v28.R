@@ -9376,6 +9376,19 @@ legend_key_labels <- function(key) {
 }
 # `plot`: a ggplot, or a key from legend_key_grob(). The file is `format` (svg / pdf / png / tiff / jpeg), cut to the key's
 # own size on a white background; the size goes through the same choke point as every figure.
+# v2.51.0: where the legend key and the legend text go on a slide (inches: left, top, width, height). The key keeps its
+# own size at the left under the heading; the text takes the space to its right, or the space under it when the key is
+# wider than half the slide. A key larger than the space is scaled to fit (vector = FALSE: it then goes in as a picture).
+pptx_key_layout <- function(key_in, slide_w, slide_h, margin = 0.3, top = 0.8) {
+  aw <- slide_w - 2 * margin; ah <- slide_h - top - margin
+  if (is.null(key_in) || length(key_in) != 2L || !all(is.finite(key_in)) || any(key_in <= 0))
+    return(list(key = NULL, vector = TRUE, text = c(margin, top, aw, ah)))
+  beside <- key_in[1] <= aw / 2
+  kw_max <- if (beside) aw / 2 else aw; kh_max <- if (beside) ah else ah * 0.6
+  sc <- min(1, kw_max / key_in[1], kh_max / key_in[2]); kw <- key_in[1] * sc; kh <- key_in[2] * sc
+  text <- if (beside) c(margin + kw + margin, top, aw - kw - margin, ah) else c(margin, top + kh + 0.2, aw, ah - kh - 0.2)
+  list(key = c(margin, top, kw, kh), vector = sc >= 1, text = text)
+}
 write_legend_key <- function(plot, file, format = "svg", dpi = 300) {
   key <- if (inherits(plot, "gtable") && !is.null(attr(plot, "width_in"))) plot else legend_key_grob(plot)
   if (is.null(key)) stop("This figure has no legend to export.")
@@ -12982,6 +12995,7 @@ ui <- fluidPage(lang = "en",
                                               icon  = icon("times"),
                                               style = "width:100%;background:#dc3545;color:white;border:none;"))
                      ),
+                     uiOutput("undo_ui"),   # v2.51.0: Undo for Clear & Reset, Load Settings, palettes, schemes and the one-click looks
                      br(),
                      fileInput("loadSettings", "Load Settings File",
                                accept = c("application/json", ".json")),
@@ -15521,7 +15535,9 @@ server <- function(input, output, session) {
     }
     invisible(NULL)
   })
-  observeEvent(input$reset_label_positions, { rv$float_pos <- list(); rv$note_pos <- list() }, ignoreInit = TRUE)
+  observeEvent(input$reset_label_positions, {
+    if (length(rv$float_pos) || length(rv$note_pos)) { undo_keep("Reset label positions"); rv$float_pos <- list(); rv$note_pos <- list(); undo_offer("The dragged labels are back at their default places.") }
+  }, ignoreInit = TRUE)
 
   # The transform that is really applied: "control" without a control sample changes nothing.
   transform_effective <- function() {
@@ -15759,13 +15775,15 @@ server <- function(input, output, session) {
     if (is.na(pal) || !(pal %in% SELECT_INPUT_CHOICES$color_palette) || identical(pal, "custom")) return()
     vars <- rv$od_vars; if (is.null(vars) || !length(vars)) return()
     cols <- get_palette_colors(pal, length(vars)); if (length(cols) < length(vars)) return()
+    undo_keep("Colour palette")
     rv$palette_colors <- cols
     cols <- tryCatch(grDevices::rgb(t(grDevices::col2rgb(cols)), maxColorValue = 255), error = function(e) toupper(substr(cols, 1L, 7L)))   # plain #RRGGBB (viridis gives #RRGGBBFF)
     k <- apply_sample_aes(setNames(lapply(cols[seq_along(vars)], function(cc) list(color = cc)), vars), vars, via_qe = TRUE)
     pc <- panel_colours_clear(vars)
     showNotification(paste0(sprintf("Palette applied: %d samples took its colours, in order", k),
                             if (pc > 0L) sprintf("; %d colour%s picked inside a panel now follow%s it", pc, if (pc == 1L) "" else "s", if (pc == 1L) "s" else "") else "",
-                            ". Markers, lines and names are unchanged."), type = "message", duration = 6)
+                            ". Markers, lines and names are unchanged."), type = "message", duration = 6,
+                     action = actionLink("undo_last_toast", "Undo"), id = "kc_undo_toast")
   })
   output$palette_preview <- renderUI({
     pal <- palette_in()
@@ -16570,7 +16588,7 @@ server <- function(input, output, session) {
                            "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "panel_one_pick", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
-                           "apply_style_band", "apply_style_slide", "apply_style_pdf", "wide_slide", "undo_slide", "fit_target", "distinct_styles")   # v2.22: one-click style buttons
+                           "apply_style_band", "apply_style_slide", "apply_style_pdf", "wide_slide", "undo_slide", "fit_target", "distinct_styles", "undo_last_change", "undo_last_toast")   # v2.22: one-click style buttons
       # Per-sample dynamic input prefixes — handled separately below
       sample_prefixes <- c("line_type_","shape_","shape_filled_","color_selector_",
                            "color_","use_rgb_","red_","green_","blue_","alpha_",
@@ -16936,7 +16954,7 @@ server <- function(input, output, session) {
                          "delete_theme_confirm", "theme_name", "night_mode", "ui_text_size", "ui_font", "project_file_name", "settings_file_name", "compose_one_panel", "panel_one_pick", "batch_select_all", "batch_select_none",
                            "qe_scheme", "qe_scheme_apply", "qe_scheme_save", "qe_scheme_name", "qe_scheme_name_ok", "theme_palette", "theme_file",   # v2.29.0: the scheme's own controls (the scheme is a file; active_theme names it)   # v2.22
                            "cmp_samples",   # v2.22: the samples of the Compare fits block belong to the file
-                         "apply_style_band", "apply_style_slide", "apply_style_pdf", "wide_slide", "undo_slide", "fit_target", "distinct_styles")   # v2.22
+                         "apply_style_band", "apply_style_slide", "apply_style_pdf", "wide_slide", "undo_slide", "fit_target", "distinct_styles", "undo_last_change", "undo_last_toast")   # v2.22
     sample_prefixes <- c("line_type_","shape_","shape_filled_","color_selector_",
                          "color_","use_rgb_","red_","green_","blue_","alpha_",
                          "use_hex_","hex_color_","legend_label_","apply_rgb_","apply_hex_",
@@ -17108,7 +17126,11 @@ server <- function(input, output, session) {
   }
   observeEvent(input$loadSettings, {
     req(input$loadSettings)
+    undo_keep("Load Settings")
     load_settings_file(input$loadSettings$datapath)
+    # a file that could not be read changed nothing: there is nothing to undo
+    if (!identical(rv$settings_status$type, "ok")) { st <- undo_stack(); undo_stack(st[-length(st)]) }
+    else undo_offer("Settings file applied.")
   })
   
   # Applies imported per-sample aesthetics to any matching currently-loaded samples.
@@ -17140,15 +17162,63 @@ server <- function(input, output, session) {
   # v2.24.1: Clear & Reset resets, whatever was done before. It used to work only after a settings FILE had been loaded:
   # a figure styled by hand stayed as it was and the only sign was a status line ("No imported settings to clear.") that is
   # usually scrolled out of view. It asks first, because it cannot be undone (Save Settings keeps a copy).
+  # ── v2.51.0: Undo for the one-click changes ─────────────────────────────────
+  # Clear & Reset, Load Settings, a palette or colour scheme, a journal preset and the one-click looks change many
+  # settings at once, and there was no way back short of a settings file saved beforehand. Each of them now keeps the
+  # settings as they were (the Save Settings document: every setting, every sample's style, the panels' own settings,
+  # dragged labels and legends), and Undo puts them back through the same reader that opens a settings file. The last
+  # ten are kept, for this session only. Data, the sample selection and the time filter are not part of it (none of
+  # these changes touches them).
+  undo_stack <- reactiveVal(list())
+  undo_keep <- function(label) {
+    doc <- tryCatch(isolate(settings_json_list(all_samples = TRUE)), error = function(e) NULL)
+    if (!is.list(doc)) return(invisible(FALSE))
+    # nothing dragged, no sample in every panel: states too (a file without these keys leaves them as they are)
+    if (is.null(doc$label_positions)) doc$label_positions <- list(samples = list(), notes = list())
+    st <- isolate(undo_stack()); st[[length(st) + 1L]] <- list(label = as.character(label)[1], doc = doc)
+    undo_stack(utils::tail(st, 10L))
+    invisible(TRUE)
+  }
+  # the change is done: say so once, with Undo right there (the button under Save / Load stays for later)
+  undo_offer <- function(msg, duration = 12) {
+    st <- isolate(undo_stack()); if (!length(st)) return(invisible(NULL))
+    tryCatch(showNotification(msg, action = actionLink("undo_last_toast", "Undo"), type = "message", duration = duration, id = "kc_undo_toast"),
+             error = function(e) invisible(NULL))
+  }
+  undo_apply <- function() {
+    st <- isolate(undo_stack()); if (!length(st)) return(invisible(FALSE))
+    u <- st[[length(st)]]; undo_stack(st[-length(st)])
+    f <- tempfile(fileext = ".json"); on.exit(unlink(f), add = TRUE)
+    ok <- tryCatch({ jsonlite::write_json(u$doc, f, auto_unbox = TRUE, digits = NA, pretty = FALSE); TRUE }, error = function(e) FALSE)
+    if (!ok) { showNotification("Could not undo: the earlier settings could not be written.", type = "error"); return(invisible(FALSE)) }
+    tryCatch(removeNotification("kc_undo_toast"), error = function(e) NULL)
+    load_settings_file(f)
+    if (identical(isolate(rv$settings_status$type), "ok")) {
+      msg <- paste0("Undone: ", u$label, ". The settings are as they were before it.")
+      rv$settings_status <- list(type = "ok", msg = msg, details = NULL)
+      tryCatch(showNotification(msg, type = "message", duration = 6), error = function(e) invisible(NULL))
+    }
+    invisible(TRUE)
+  }
+  observeEvent(input$undo_last_change, undo_apply())
+  observeEvent(input$undo_last_toast,  undo_apply())
+  output$undo_ui <- renderUI({
+    st <- undo_stack(); if (!length(st)) return(NULL)
+    div(style = "margin:6px 0 2px;",
+        actionButton("undo_last_change", paste0("Undo: ", st[[length(st)]]$label), icon = icon("undo"), style = "width:100%;"),
+        if (length(st) > 1L) p(class = "kc-qe-note", style = "margin:3px 0 0;", sprintf("%d earlier change%s can be undone after this one.", length(st) - 1L, if (length(st) == 2L) "" else "s")))
+  })
+  outputOptions(output, "undo_ui", suspendWhenHidden = FALSE)   # ready when the Save / Load section is opened
   observeEvent(input$clearSettings, {
     showModal(modalDialog(title = "Reset the figure styling?", size = "s", easyClose = TRUE,
                           p("Every visual setting, and every sample's colour, marker, line type and display name, goes back to the default."),
-                          p(style = "color:#555;", "Your data, the sample selection and the time filter are kept. Use Save Settings first if you want a copy."),
+                          p(style = "color:#555;", "Your data, the sample selection and the time filter are kept. Undo (under Save / Load) brings the styling back."),
                           footer = tagList(modalButton("Cancel"),
                                            actionButton("clearSettings_confirm", "Reset", style = "background:#dc3545;color:white;border:none;"))))
   })
   observeEvent(input$clearSettings_confirm, {
     removeModal()
+    undo_keep("Clear & Reset")
     # ── Reset global visual settings to app defaults ──────────────────────────
     apply_settings(APP_DEFAULTS)   # v2.14: the journal standard (also moves rv$units_seen)
     marker_want(list())            # v2.44.2: every marker back in every panel
@@ -17209,6 +17279,7 @@ server <- function(input, output, session) {
       msg     = "Styling reset: global and per-sample settings are back at the defaults.",
       details = NULL
     )
+    undo_offer("Styling reset to the defaults.")
   })
   
   output$settings_status_ui <- renderUI({
@@ -20650,19 +20721,21 @@ server <- function(input, output, session) {
     # figure fits the column; wider columns keep the 65 mm journal panel.
     pw <- if (is.finite(w) && w - JOURNAL_AXES_MM < 65) max(30, floor(w - JOURNAL_AXES_MM)) else 65
     js$panel_width_mm <- pw; js$panel_height_mm <- pw
+    undo_keep("Journal preset")
     apply_settings(js)
     showNotification(sprintf(paste0("Journal preset applied: panel %s x %s mm (figure about %s mm wide with its axes, for a %s mm column), ",
                                     "Arial %s pt ticks, %s pt axis titles, SVG export. Check measured width above the canvas."),
                              pw, pw, pw + JOURNAL_AXES_MM, round(w, 1), js$axis_text_font_size, js$axis_label_font_size),
-                     type = "message", duration = 8)
+                     type = "message", duration = 12, action = actionLink("undo_last_toast", "Undo"), id = "kc_undo_toast")
   }
   observeEvent(input$apply_journal_preset,     apply_journal_preset_now())
   observeEvent(input$apply_journal_preset_bar, apply_journal_preset_now())   # the size bar's button
   # the pre-v2.14 look (10 x 8 in, 20 pt, PDF, canvas preview), as one click
   # v2.22: three more one-click looks; each only sets existing inputs (and stays an ordinary control afterwards)
   observeEvent(input$apply_style_band, {
+    undo_keep("Band style")
     apply_settings(band_style_settings(isolate(sel1("error_type"))))
-    showNotification("Band style applied: thin lines, no points, a shaded band, L-shaped axes.", type = "message", duration = 6)
+    undo_offer("Band style applied: thin lines, no points, a shaded band, L-shaped axes.")
   })
   observeEvent(input$canvas_match_text, {
     v <- nin("axis_text_font_size",8)
@@ -20671,6 +20744,7 @@ server <- function(input, output, session) {
   observeEvent(input$distinct_styles, updateSelectInput(session, "panel_style_match", selected = "own"))
   observeEvent(input$fit_target, {
     w <- journal_target_width(); req(is.finite(w), w > 0)
+    undo_keep("Fit journal target")
     apply_settings(list(panel_size_mode = "fit", export_units = "mm", export_width = w,
                         export_height = nin("journal_height_mm", 65), custom_aspect_ratio = FALSE))
   })
@@ -20680,6 +20754,7 @@ server <- function(input, output, session) {
     v$panel_label <- ""; v$analysis_panel_label <- ""
     if (wide) v$export_width <- 40 / 3
     if (is.null(before_slide())) before_slide(reactiveValuesToList(input)[names(v)])
+    undo_keep(if (wide) "Slide 16:9" else "Slide look")
     apply_settings(v)
   }
   observeEvent(input$wide_slide, set_slide(TRUE))
@@ -20689,15 +20764,17 @@ server <- function(input, output, session) {
   })
   observeEvent(input$apply_style_slide, {
     set_slide(FALSE)
-    showNotification("Presentation slide look applied: 10 x 7.5 in PNG, large text, thick lines.", type = "message", duration = 6)
+    undo_offer("Presentation slide look applied: 10 x 7.5 in PNG, large text, thick lines.")
   })
   observeEvent(input$apply_style_pdf, {
+    undo_keep("PDF vector look")
     apply_settings(pdf_vector_style_settings())
-    showNotification("PDF vector look applied: 7 x 5 in PDF with embedded fonts.", type = "message", duration = 6)
+    undo_offer("PDF vector look applied: 7 x 5 in PDF with embedded fonts.")
   })
   observeEvent(input$apply_legacy_look, {
+    undo_keep("Legacy look")
     apply_settings(legacy_preset_settings())
-    showNotification("Legacy look applied (the v2.9 defaults: 10 x 8 in, 20 pt, PDF).", type = "message", duration = 6)
+    undo_offer("Legacy look applied (the v2.9 defaults: 10 x 8 in, 20 pt, PDF).")
   })
   
   # ── Figure legend text (v2.10) ──────────────────────────────────────────────
@@ -26083,6 +26160,27 @@ server <- function(input, output, session) {
           ph_with(prs, dml(code = grid::grid.draw(g_f), bg = "white"),
                   location = ph_location(left = left_x, top = max(0, (ss$height - fr$h_in) / 2), width = fr$w_in, height = fr$h_in))
         })
+        # v2.51.0: the legend key and the legend text starter on a slide of their own, after the figure: the deck names
+        # every sample with its colour, marker and line as drawn, also when the figure itself carries no legend. The key
+        # is the downloaded key (vector, at its own size; a key larger than the slide goes in as a picture scaled to fit)
+        # and the text is an ordinary text box to edit.
+        key  <- tryCatch(main_legend_key(), error = function(e) NULL)
+        ltxt <- tryCatch(figure_legend_string(), error = function(e) "")
+        if (!is.null(key) || nzchar(ltxt)) {
+          prs <- add_slide(prs, layout = "Blank", master = "Office Theme")
+          prs <- ph_with(prs, value = "Legend key", location = ph_location(left = 0.3, top = 0.2, width = ss$width - 0.6, height = 0.5))
+          lay <- pptx_key_layout(if (is.null(key)) NULL else c(attr(key, "width_in"), attr(key, "height_in")), ss$width, ss$height)
+          if (!is.null(key)) prs <- local({
+            k <- key
+            if (isTRUE(lay$vector)) ph_with(prs, dml(code = grid::grid.draw(k), bg = "white"),
+                                            location = ph_location(left = lay$key[1], top = lay$key[2], width = lay$key[3], height = lay$key[4]))
+            else { kf <- tempfile(fileext = ".png"); write_legend_key(k, kf, "png", 300)
+                   ph_with(prs, external_img(kf, width = lay$key[3], height = lay$key[4]),
+                           location = ph_location(left = lay$key[1], top = lay$key[2], width = lay$key[3], height = lay$key[4])) }
+          })
+          if (nzchar(ltxt)) prs <- ph_with(prs, value = fpar(ftext(ltxt, prop = fp_text(font.size = 12))),
+                                           location = ph_location(left = lay$text[1], top = lay$text[2], width = lay$text[3], height = lay$text[4]))
+        }
         if (isTRUE(input$notes_pptx_slide)) {       # v2.22: the Experiment Notebook as the last slide
           prs <- add_slide(prs, layout = "Blank", master = "Office Theme")
           prs <- ph_with(prs, value = "Experiment Notes",
@@ -26713,9 +26811,9 @@ server <- function(input, output, session) {
 
   # ── N4 paper look ───────────────────────────────────────────────────────────────────────────────
   observeEvent(input$apply_n4_look, {
+    undo_keep("N4 paper look")
     apply_settings(n4_preset_settings())
-    showNotification("N4 paper look applied (the settings of the N4 Lysis Curve Shiny App: 10 x 8 in, 20 pt text, PDF, pixel canvas).",
-                     type = "message", duration = 8)
+    undo_offer("N4 paper look applied (the settings of the N4 Lysis Curve Shiny App: 10 x 8 in, 20 pt text, PDF, pixel canvas).")
   })
 
   # ── Night mode (UI only: a CSS class on <body>; not part of the figure and not saved) ──────────────
@@ -26947,10 +27045,11 @@ server <- function(input, output, session) {
   scheme_apply_active <- function() {
     key <- sel1("active_theme", "")          # round 4: a saved theme only ("../../x" or a list is not one: it used to reach another theme's file)
     if (!nzchar(key)) { showNotification("Choose a colour scheme first (or save the colours in use as one).", type = "warning"); return(invisible(NULL)) }
+    undo_keep("Colour scheme")
     k <- theme_apply_named(key, rv$od_vars)
     if (!is.na(k)) scheme_last$panel_cleared <- panel_colours_clear(scheme_last$coloured %||% character(0))   # v2.44.3: in every panel too
-    if (is.na(k)) showNotification(theme_problem_message(key), type = "warning")
-    else showNotification(scheme_applied_message(key, k), type = "message")
+    if (is.na(k)) { st <- isolate(undo_stack()); undo_stack(st[-length(st)]); showNotification(theme_problem_message(key), type = "warning") }   # nothing applied: nothing to undo
+    else showNotification(scheme_applied_message(key, k), type = "message", action = actionLink("undo_last_toast", "Undo"), id = "kc_undo_toast")
     invisible(k)
   }
   observeEvent(input$save_theme, scheme_save_named(trimws(input$theme_name %||% "")))
