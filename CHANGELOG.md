@@ -48,7 +48,7 @@ for each panel*; two changes in a row were undone one at a time. With one sample
 set and night mode on, *Clear & Reset* and a palette pick were undone, and the figure was identical again both
 without that sample and after putting it back.
 
-Tests: `tests/test_v251_undo_pptx.R` (44 checks: the kept settings, the list of ten, what leaves nothing to undo, the
+Tests: `tests/test_v251_undo_pptx.R` (43 checks: the kept settings, the list of ten, what leaves nothing to undo, the
 stored value winning over a box that left the page and a typed value counting again, the picked panels, a sample that
 is not selected, panels that are not shown, where the key and text go on a slide, and the key slide of the deck with a
 legend, without one and in Panels mode). A test session has no page, so the identical-figure check is the browser's;
