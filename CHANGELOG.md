@@ -1,5 +1,27 @@
 # Changelog
 
+## v2.50.1 — 2026-12-26
+
+**The handle that drags a legend covers the legend only.** With *each sample its own panel*, every panel's title is a
+sample's name. The page marks such a title as that sample, so a click on it renames the sample, and it then took the
+title for an entry of the legend as well.
+
+- **One legend for the figure.** The handle reached from the legend up to the panel titles and across the figure, so a
+  drag started far from the legend and the legend could land above the panels. The corner that sets the columns
+  counted six entries for three samples. The handle is now the legend's own box, a drag puts the legend where it is
+  dropped, and the corner counts the legend's entries.
+- **A legend in each panel.** Each panel's handle covered its title as well as its legend. It is now the legend's box.
+- **A panel with its legend switched off**, or with the names at the ends of the lines, had a handle on its title that
+  moved nothing. It has no handle now.
+- A click on a panel's title still opens that sample's editor.
+
+How the page tells them apart: the legend's names are the ones inside the legend's own box; a title is in none. A
+legend drawn without a background has no such box, and every name is kept, as before.
+
+Tests: `tests/test_v2501_drag_handle.R` runs the page's own function in node on the layouts of the demo data as the
+browser reported them (skipped where node is not installed), and checks the page script uses it for both kinds of
+legend. No figure changes: this is the page's drag handle only.
+
 ## v2.50.0 — 2026-12-25
 
 **Keys clear of the curves in the main figure's own Panels mode** (*Split the lysis curve into panels*). v2.49.0
