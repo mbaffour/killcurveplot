@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.50.0"
+APP_VERSION <- "2.50.1"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -11745,6 +11745,33 @@ ui <- fluidPage(lang = "en",
            if (best) return {x: best.x, y: best.y, w: best.w, h: best.h, exact: true};
            return {x: x0 - 2.4 * fs - 2, y: y0 - 2, w: x1 - x0 + 2.4 * fs + 5, h: y1 - y0 + 4, exact: false};   // no legend background: the entries plus their keys
          }
+         // v2.50.1: the names of the key itself. A panel's title can be a sample's name too (each sample in its own panel),
+         // and it is marked as that sample so a click renames it, but it is no entry of the key. The key's names are the
+         // ones inside the key's own box: the box (not a panel) that holds the most names, the smallest such. Names in no
+         // box at all (a key drawn without a background) are all kept, as before.
+         function kcLegendEntries(svg, texts, P) {
+           var list = [], fs = 0;
+           Array.prototype.forEach.call(texts, function(t) {
+             var b; try { b = t.getBBox(); } catch (e) { return; }
+             if (b.width > 0) { list.push({t: t, b: b}); fs = Math.max(fs, b.height); }
+           });
+           var all = list.map(function(o) { return o.t; });
+           if (!list.length) return all;
+           var tol = Math.max(0.5, 0.35 * fs), lim = P ? 0.9 * P.w * P.h : 1e12;
+           var spec = svg.getAttribute('data-kc-box') || '', dims = spec.split(' ').map(Number), best = null, bestIn = null;
+           kcRects(svg).forEach(function(q) {
+             var a = q.w * q.h; if (a >= lim) return;
+             if (spec === 'square' ? (Math.abs(q.w - q.h) < 0.1 && q.w > 4 * fs) : (Math.abs(q.w - dims[0]) < 0.1 && Math.abs(q.h - dims[1]) < 0.1)) return;   // a panel
+             var inside = list.filter(function(o) {
+               var b = o.b, tolR = Math.max(tol, 0.05 * b.width);
+               return q.x <= b.x + tol && q.y <= b.y + tol && q.x + q.w >= b.x + b.width - tolR && q.y + q.h >= b.y + b.height - tol;
+             });
+             if (!inside.length) return;
+             if (!best || inside.length > bestIn.length || (inside.length === bestIn.length && a < best.w * best.h)) { best = q; bestIn = inside; }
+           });
+           if (!best || bestIn.length === list.length) return all;
+           return bestIn.map(function(o) { return o.t; });
+         }
          function kcSetPos(v) {
            var el = document.getElementById('legend_position'); if (!el) return;
            if (el.selectize) el.selectize.setValue(v); else { el.value = v; el.dispatchEvent(new Event('change', {bubbles: true})); }
@@ -11944,9 +11971,11 @@ ui <- fluidPage(lang = "en",
            });
            panels.forEach(function(P, i) {
              P = bounds[i];
-             var texts = groups[i], it = list[i]; if (!texts.length || !it) return;
+             var it = list[i]; if (!groups[i].length || !it) return;
+             var texts = kcLegendEntries(svg, groups[i], P); if (!texts.length) return;   // v2.50.1: not the panel's title
              var pos = String(it.pos || '');
              if (pos === 'floating') return;                              // v2.38.0: names dragged one by one, no legend box to move
+             if (hostId === 'od_plot_svg' && (pos === 'none' || pos === 'direct')) return;   // v2.50.1: no key drawn in this panel: a title or an end label is no key
              var L = kcLegendBox(svg, texts, P); if (!L) return;
              var ov = document.createElement('div'); ov.className = 'kc-leg-drag'; ov.title = 'Drag to move this panel’s legend (click a name to rename it)';
              var l0 = offX + px(L.x - vb.x), t0 = offY + px(L.y - vb.y), lw = px(L.w), lh = px(L.h);
@@ -12020,7 +12049,9 @@ ui <- fluidPage(lang = "en",
            var vb = vbb && vbb.width ? {x: vbb.x, y: vbb.y, width: vbb.width, height: vbb.height}
                                      : {x: 0, y: 0, width: parseFloat(svg.getAttribute('width')) || r.width, height: parseFloat(svg.getAttribute('height')) || r.height};
            var k = vb.width / r.width;                                    // user units (pt) per screen px
-           var P = kcMeasuredBoxes(svg,vb,1)[0] || kcPanelBox(svg, vb) || kcPanelRect(svg, vb), L = kcLegendBox(svg, texts, P);
+           var P = kcMeasuredBoxes(svg,vb,1)[0] || kcPanelBox(svg, vb) || kcPanelRect(svg, vb);
+           texts = kcLegendEntries(svg, texts, P);                         // v2.50.1: not the panels' titles
+           var L = kcLegendBox(svg, texts, P);
            if (!P || !L) return;
            var hr = host.getBoundingClientRect(), offX = r.left - hr.left + (host.scrollLeft || 0), offY = r.top - hr.top + (host.scrollTop || 0);
            function px(u) { return u / k; }
