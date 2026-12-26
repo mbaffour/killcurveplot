@@ -16138,6 +16138,8 @@ server <- function(input, output, session) {
       tryCatch(updateTextInput(session, "project_file_name", value = ""), error = function(e) invisible(NULL))
       rv$display_names  <- NULL    # v2.21: names and colours typed in the quick-edit strip belong to the old data
       rv$qe_colors      <- list()
+      undo_stack(list())           # v2.51.0: and so do the settings kept for Undo (they name the old data's samples)
+      tryCatch(removeNotification("kc_undo_toast"), error = function(e) invisible(NULL))
       rv$data_loaded    <- ds$data # v2.22: the data as it was loaded (Data tab: Revert)
       rv$data_loaded_source <- source_name
       n1_state$shown    <- FALSE
@@ -17140,8 +17142,11 @@ server <- function(input, output, session) {
     req(input$loadSettings)
     kept <- undo_keep("Load Settings")
     load_settings_file(input$loadSettings$datapath)
-    # a file that could not be read changed nothing: there is nothing to undo
-    if (!identical(rv$settings_status$type, "ok")) undo_drop(kept) else undo_offer("Settings file applied.")
+    # a file that could not be read changed nothing: there is nothing to undo. One that failed part of the way may have
+    # changed something, so its entry stays (a file with a few values it could not use is applied, and says so).
+    if (identical(rv$settings_status$type, "ok")) undo_offer("Settings file applied.")
+    else if (grepl("Nothing was changed", rv$settings_status$msg %||% "", fixed = TRUE)) undo_drop(kept)
+    else undo_offer("The settings file was applied in part.")
   })
   
   # Applies imported per-sample aesthetics to any matching currently-loaded samples.

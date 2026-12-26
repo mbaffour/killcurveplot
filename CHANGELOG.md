@@ -20,8 +20,12 @@
     another way, and the boxes of panels that are not shown.
   - Undoing a slide look also forgets the pre-slide style that look had taken, so *Restore pre-slide style* cannot
     bring back an older state afterwards.
-  - It lasts for the session and is not written into settings or project files. Data, the sample selection and the
-    time filter are not part of it: none of these changes touches them.
+  - It lasts for the session and is not written into settings or project files, and loading new data or a project
+    empties it. Data, the sample selection and the time filter are not part of it: none of these changes touches them.
+  - A settings file with a few values it could not use is applied all the same and can be undone; one that could not
+    be read at all changed nothing and leaves nothing to undo.
+  - One thing looks different afterwards and draws the same: in *Variable Styling* a sample's colour comes back as a
+    custom colour with its hex code, also where a named colour had been chosen from the menu.
   - The reset dialog no longer tells you to save a copy first.
 - **Fixed: per-panel settings lost when settings were read with Panels off.** A panel's own boxes (title, legend
   place, limits, each sample's style in that panel), the picked-panel boxes and an analysis figure's own boxes keep
@@ -46,13 +50,15 @@ pressed, and the figure compared with the one before. It was identical after *Cl
 journal preset and the band, slide, PDF and legacy looks, with *each sample its own panel* and with *pick the samples
 for each panel*; two changes in a row were undone one at a time. With one sample taken off the figure, a time window
 set and night mode on, *Clear & Reset* and a palette pick were undone, and the figure was identical again both
-without that sample and after putting it back.
+without that sample and after putting it back. Every control on the page was also compared before *Clear & Reset* and
+after Undo, starting from the legacy look with those changes on top: of the 526, the reset changed 54 and Undo put all
+of them back except the way a sample's colour is shown in *Variable Styling* (above).
 
-Tests: `tests/test_v251_undo_pptx.R` (43 checks: the kept settings, the list of ten, what leaves nothing to undo, the
+Tests: `tests/test_v251_undo_pptx.R` (46 checks: the kept settings, the list of ten, what leaves nothing to undo, the
 stored value winning over a box that left the page and a typed value counting again, the picked panels, a sample that
 is not selected, panels that are not shown, where the key and text go on a slide, and the key slide of the deck with a
-legend, without one and in Panels mode). A test session has no page, so the identical-figure check is the browser's;
-the file takes several minutes. `tests/test_v222_compare.R`: the deck has one more slide.
+legend, without one and in Panels mode, each shape's place read from the slide). A test session has no page, so the
+identical-figure check is the browser's; the file takes about ten minutes (every step redraws the whole app). `tests/test_v222_compare.R`: the deck has one more slide.
 
 ## v2.50.1 — 2026-12-26
 

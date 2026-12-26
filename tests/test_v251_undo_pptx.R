@@ -8,8 +8,8 @@
 #   - the PowerPoint export has a slide with the legend key and the legend text starter, also when the figure has no
 #     legend and in Panels mode.
 # A test session has no page: update*() changes no box here, so the identical-figure proof of Undo is done in the
-# browser; these checks pin the kept settings, the stack and the store-wins rule. The file takes several minutes: every
-# step redraws the whole app.
+# browser; these checks pin the kept settings, the stack and the store-wins rule. The file takes about ten minutes:
+# every step redraws the whole app.
 # Built-in demo data only.
 # Run from the repository root:  Rscript tests/test_v251_undo_pptx.R
 # ============================================================================
@@ -189,27 +189,44 @@ suppressWarnings(testServer(app, {
   good <- tempfile(fileext = ".json"); jsonlite::write_json(settings_json_list(), good, auto_unbox = TRUE, digits = NA)
   S(loadSettings = list(datapath = good, name = "good.json")); session$flushReact()
   R$good_file <<- list(added = length(stack()) - n2, label = stack()[[length(stack())]]$label)
+  # a file with one value it cannot use is applied all the same (and says so): its entry stays
+  dk <- settings_json_list(); dk$global_settings$line_thickness <- "not a number"; dk$global_settings$no_such_setting <- 1
+  odd <- tempfile(fileext = ".json"); jsonlite::write_json(dk, odd, auto_unbox = TRUE, digits = NA); n3 <- length(stack())
+  S(loadSettings = list(datapath = odd, name = "odd.json")); session$flushReact()
+  R$odd_file <<- list(added = length(stack()) - n3, status = rv$settings_status$type)
 
   # ---- ten are kept -----------------------------------------------------------
-  for (i in 1:14) { S(apply_style_pdf = 10 + i); session$flushReact() }
-  R$cap <<- length(stack())
+  undo_stack(list()); for (i in 1:14) undo_keep(paste("change", i))     # (kept directly: fourteen looks would redraw the app fourteen times)
+  R$cap <<- length(stack()); R$cap_labels <<- c(stack()[[1]]$label, stack()[[10]]$label)
   # the saved settings do not carry the Undo buttons
   R$saved_names <<- names(settings_json_list()$global_settings)
   # nothing to undo: no error, nothing changes
-  while (length(stack())) undo_apply()
-  session$flushReact()
+  undo_apply(); R$cap_after_one <<- length(stack())
+  undo_stack(list()); session$flushReact()
   R$empty <<- tryCatch({ undo_apply(); "ok" }, error = function(e) conditionMessage(e))
   R$ui_empty <<- is.null(tryCatch(output$undo_ui, error = function(e) NULL)) || !grepl("undo_last_change", paste(unlist(tryCatch(output$undo_ui, error = function(e) "")), collapse = " "), fixed = TRUE)
 
   # ---- PowerPoint: the legend key slide --------------------------------------
   if (requireNamespace("officer", quietly = TRUE) && requireNamespace("rvg", quietly = TRUE)) {
     deck <- function() { pp <- output$downloadPPTX; prs <- officer::read_pptx(pp); n <- length(prs)
-      ks <- officer::slide_summary(prs, n); list(n = n, text = ks$text, rows = nrow(ks), box = ks[, c("offx", "offy", "cx", "cy")], size = officer::slide_size(prs)) }
+      ks <- officer::slide_summary(prs, n)
+      # every top-level shape's place from the slide's own XML, in inches (the summary gives none for the key's group)
+      sx <- prs$slide$get_slide(n)$get()
+      xf <- xml2::xml_find_all(sx, "//*[local-name()='spTree']/*/*/*[local-name()='xfrm'] | //*[local-name()='spTree']/*/*[local-name()='xfrm']")
+      num <- function(nodes, a) as.numeric(xml2::xml_attr(nodes, a)) / 914400
+      shp <- data.frame(x = num(xml2::xml_find_first(xf, "./*[local-name()='off']"), "x"), y = num(xml2::xml_find_first(xf, "./*[local-name()='off']"), "y"),
+                        w = num(xml2::xml_find_first(xf, "./*[local-name()='ext']"), "cx"), h = num(xml2::xml_find_first(xf, "./*[local-name()='ext']"), "cy"))
+      shp <- shp[!(shp$w == 0 & shp$h == 0), , drop = FALSE]   # the slide's own shape tree has an empty frame of its own
+      list(n = n, text = ks$text, rows = nrow(ks), shapes = shp, size = officer::slide_size(prs)) }
     S(facet_by_group = FALSE, notes_pptx_slide = FALSE, legend_position = "right"); session$flushReact(); R$deck_plain <<- deck()
     S(legend_position = "none"); session$flushReact(); R$deck_none <<- deck()
     S(legend_position = "inside-auto", facet_by_group = TRUE, facet_source = "each"); session$flushReact(); R$deck_panels <<- deck()
     R$names <<- vapply(v, dname, ""); R$legend_text <<- figure_legend_string()
   }
+  # ---- new data: the kept settings named the old data's samples and go --------
+  S(apply_style_band = 99); session$flushReact(); n_before <- length(stack())
+  ingest_data(env$make_demo_data("lysis"), "Demo two"); session$flushReact()
+  R$new_data <<- c(before = n_before, after = length(stack()))
 }))
 
 d0 <- R$after_reset$doc
@@ -269,9 +286,12 @@ check("applying no scheme, reading a broken settings file and resetting labels t
 check("resetting dragged labels can be undone", identical(R$labels$added, 1L) && identical(R$labels$cleared, 0L) &&
         isTRUE(all.equal(unname(unlist(R$labels_back)), c(0.5, 0.4))))
 check("a settings file that was read keeps one entry", identical(R$good_file$added, 1L) && identical(R$good_file$label, "Load Settings"))
-check("ten changes are kept, the oldest dropped", identical(R$cap, 10L))
+check("a settings file with a value it cannot use is applied, and keeps its entry", identical(R$odd_file$added, 1L) && identical(R$odd_file$status, "ok"))
+check("ten changes are kept, the oldest dropped, and Undo takes the newest",
+      identical(R$cap, 10L) && identical(R$cap_labels, c("change 5", "change 14")) && identical(R$cap_after_one, 9L))
 check("the Undo buttons are not written into a settings file", !any(c("undo_last_change", "undo_last_toast") %in% R$saved_names))
 check("Undo with nothing kept does nothing and shows no button", identical(R$empty, "ok") && isTRUE(R$ui_empty))
+check("loading new data empties the list (its entries named the old data's samples)", R$new_data[["before"]] >= 1L && identical(R$new_data[["after"]], 0L))
 
 if (!is.null(R$deck_plain)) {
   key_slide <- function(d) any(grepl("Legend key", d$text, fixed = TRUE)) && d$rows >= 3L &&
@@ -282,10 +302,14 @@ if (!is.null(R$deck_plain)) {
         any(vapply(R$deck_panels$text, function(z) identical(z, R$legend_text), NA)))
   check("PowerPoint: a figure with its legend off still gets the key slide", key_slide(R$deck_none))
   check("PowerPoint: Panels mode gets the key slide too", key_slide(R$deck_panels))
-  check("PowerPoint: everything on the key slide lies on the slide", {
-    b <- R$deck_plain$box; b <- b[stats::complete.cases(b), , drop = FALSE]; sz <- R$deck_plain$size
-    nrow(b) >= 2L && all(b$offx >= 0 & b$offy >= 0 & b$offx + b$cx <= sz$width + 1e-6 & b$offy + b$cy <= sz$height + 1e-6) })
-} else for (i in 1:5) skipit("PowerPoint key slide (officer / rvg not installed)")
+  on_slide <- function(d) { b <- d$shapes; sz <- d$size
+    nrow(b) >= 3L && !anyNA(b) && all(b$w > 0 & b$h > 0 & b$x >= 0 & b$y >= 0 & b$x + b$w <= sz$width + 1e-6 & b$y + b$h <= sz$height + 1e-6) }
+  check("PowerPoint: the heading, the key and the text each have their place on the slide (with a legend, without, in Panels mode)",
+        on_slide(R$deck_plain) && on_slide(R$deck_none) && on_slide(R$deck_panels))
+  check("PowerPoint: the key and the text do not overlap", {
+    b <- R$deck_panels$shapes; b <- b[order(b$y, b$x), ]; k <- b[2, ]; tx <- b[3, ]   # after the heading: the key, then the text (beside or under it)
+    k$x + k$w <= tx$x + 1e-6 || k$y + k$h <= tx$y + 1e-6 || tx$x + tx$w <= k$x + 1e-6 })
+} else for (i in 1:6) skipit("PowerPoint key slide (officer / rvg not installed)")
 
 cat(sprintf("\nSummary: %d passed, %d failed, %d skipped\n", pass, fail, skipped))
 if (fail > 0L) quit(status = 1L)
