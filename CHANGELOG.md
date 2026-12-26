@@ -1,5 +1,59 @@
 # Changelog
 
+## v2.51.0 — 2026-12-26
+
+**Undo for the changes one click makes, and the legend key in the PowerPoint.**
+
+- **Undo.** *Clear & Reset*, *Load Settings File*, picking a colour palette, applying a colour scheme, the journal
+  preset, the one-click looks (band, slide, PDF vector, legacy, N4), *fit to the journal target* and *reset label
+  positions* each change many settings at once, and the only way back was a settings file saved beforehand. Each of
+  them now keeps the settings as they were, and **Undo** puts them back: every setting, every sample's name, colour,
+  marker and line (also of samples that are not on the figure at the moment), each panel's own settings and colours,
+  each analysis figure's own settings, the picked panels, dragged labels and dragged legends, and what *Clear & Reset*
+  takes with it: each sample's time window, night mode, a tick-box group with nothing ticked.
+  - The notice that says what was applied has an **Undo** link, and an **Undo: <what>** button stays under *Save
+    Settings / Clear & Reset* for later. The last ten changes are kept and are undone one at a time, newest first.
+  - A change that did nothing (no scheme chosen, a settings file that could not be read, labels that were never
+    dragged) leaves nothing to undo.
+  - Undoing a palette pick puts the palette menu back as well as the colours.
+  - Settings that are not in use at the moment are left as they were: the picked panels while the figure is split
+    another way, and the boxes of panels that are not shown.
+  - Undoing a slide look also forgets the pre-slide style that look had taken, so *Restore pre-slide style* cannot
+    bring back an older state afterwards.
+  - It lasts for the session and is not written into settings or project files. Data, the sample selection and the
+    time filter are not part of it: none of these changes touches them.
+  - The reset dialog no longer tells you to save a copy first.
+- **Fixed: per-panel settings lost when settings were read with Panels off.** A panel's own boxes (title, legend
+  place, limits, each sample's style in that panel), the picked-panel boxes and an analysis figure's own boxes keep
+  their value after they leave the page, and a box that exists wins over what is stored. So a settings or project file
+  read while Panels was off (for one, straight after *Clear & Reset*) came back with the panels' earlier values, or
+  blank ones, instead of the file's; and after *Clear & Reset* with Panels off, turning Panels on again brought the old
+  per-panel settings back. Whenever the stored settings are replaced, what is stored now wins until a box is changed
+  again. A settings file that names no picked panels still leaves the picked panels alone, as before.
+- **Fixed: a colour picked inside a panel survived a palette or scheme with Panels off.** The notice counted it as
+  cleared, and it came back when Panels was turned on again. It is cleared now.
+- **PowerPoint: a legend key slide.** The deck had the figure building up sample by sample and nothing that named the
+  samples when the figure's own legend was off, at the line ends or inside the panels. After the last figure slide
+  there is now a slide with the **legend key** (every sample with its colour, marker, fill and line as drawn, in the
+  figure's font, the same key as *Legend key*) and the **legend text starter** as an ordinary text box to edit (12 pt,
+  smaller down to 8 pt for a long legend). The key keeps its own size and stays editable; a key larger than the slide
+  goes in as a picture scaled to fit. It is there in Panels mode and with the legend off; the notes slide, when
+  ticked, still comes last.
+
+How Undo was checked: in the browser, on the demo data split into panels with a renamed sample, a picked colour, a
+colour picked inside one panel, a panel title, a legend title and a dragged legend: each change was applied, Undo
+pressed, and the figure compared with the one before. It was identical after *Clear & Reset*, a palette pick, the
+journal preset and the band, slide, PDF and legacy looks, with *each sample its own panel* and with *pick the samples
+for each panel*; two changes in a row were undone one at a time. With one sample taken off the figure, a time window
+set and night mode on, *Clear & Reset* and a palette pick were undone, and the figure was identical again both
+without that sample and after putting it back.
+
+Tests: `tests/test_v251_undo_pptx.R` (44 checks: the kept settings, the list of ten, what leaves nothing to undo, the
+stored value winning over a box that left the page and a typed value counting again, the picked panels, a sample that
+is not selected, panels that are not shown, where the key and text go on a slide, and the key slide of the deck with a
+legend, without one and in Panels mode). A test session has no page, so the identical-figure check is the browser's;
+the file takes several minutes. `tests/test_v222_compare.R`: the deck has one more slide.
+
 ## v2.50.1 — 2026-12-26
 
 **The handle that drags a legend covers the legend only.** With *each sample its own panel*, every panel's title is a

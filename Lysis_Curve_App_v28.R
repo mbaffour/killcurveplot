@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.50.1"
+APP_VERSION <- "2.51.0"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -9389,6 +9389,12 @@ pptx_key_layout <- function(key_in, slide_w, slide_h, margin = 0.3, top = 0.8) {
   text <- if (beside) c(margin + kw + margin, top, aw - kw - margin, ah) else c(margin, top + kh + 0.2, aw, ah - kh - 0.2)
   list(key = c(margin, top, kw, kh), vector = sc >= 1, text = text)
 }
+# The largest text size from 12 down to 8 pt at which n characters fit a box of w x h inches (about half the size per
+# character, lines 1.2 times the size); 8 pt when even that does not fit.
+pptx_text_size <- function(n, w, h) {
+  for (s in 12:8) { per_line <- max(1, floor(w * 72 / (0.5 * s))); if (ceiling(n / per_line) * s * 1.2 / 72 <= h) return(s) }
+  8
+}
 write_legend_key <- function(plot, file, format = "svg", dpi = 300) {
   key <- if (inherits(plot, "gtable") && !is.null(attr(plot, "width_in"))) plot else legend_key_grob(plot)
   if (is.null(key)) stop("This figure has no legend to export.")
@@ -15753,8 +15759,10 @@ server <- function(input, output, session) {
                        type = "warning", duration = 10)
   }, ignoreInit = TRUE)
   
+  pal_hist <- c(NA_character_, NA_character_)   # v2.51.0: the palette before the last change of the menu (Undo puts the menu back too)
   observeEvent(input$color_palette, {
     pal <- palette_in()                                                         # round 3: one valid palette name, "custom" otherwise
+    pal_hist <<- c(pal_hist[2], pal)
     rv$palette_colors <- if (pal != "custom" && !is.null(rv$od_vars))
       get_palette_colors(pal, length(rv$od_vars)) else NULL
     # v2.26.1: these palettes no longer repeat past 8 samples (distinct_colours()), but only Okabe-Ito's own 8 are
@@ -15775,14 +15783,15 @@ server <- function(input, output, session) {
     if (is.na(pal) || !(pal %in% SELECT_INPUT_CHOICES$color_palette) || identical(pal, "custom")) return()
     vars <- rv$od_vars; if (is.null(vars) || !length(vars)) return()
     cols <- get_palette_colors(pal, length(vars)); if (length(cols) < length(vars)) return()
-    undo_keep("Colour palette")
+    # the menu's new value and the pick arrive in either order: the kept settings name the palette the menu showed before
+    undo_keep("Colour palette", global = list(color_palette = if (identical(pal_hist[2], pal)) pal_hist[1] else pal_hist[2]))
     rv$palette_colors <- cols
     cols <- tryCatch(grDevices::rgb(t(grDevices::col2rgb(cols)), maxColorValue = 255), error = function(e) toupper(substr(cols, 1L, 7L)))   # plain #RRGGBB (viridis gives #RRGGBBFF)
     k <- apply_sample_aes(setNames(lapply(cols[seq_along(vars)], function(cc) list(color = cc)), vars), vars, via_qe = TRUE)
     pc <- panel_colours_clear(vars)
     showNotification(paste0(sprintf("Palette applied: %d samples took its colours, in order", k),
                             if (pc > 0L) sprintf("; %d colour%s picked inside a panel now follow%s it", pc, if (pc == 1L) "" else "s", if (pc == 1L) "s" else "") else "",
-                            ". Markers, lines and names are unchanged."), type = "message", duration = 6,
+                            ". Markers, lines and names are unchanged."), type = "message", duration = 12,
                      action = actionLink("undo_last_toast", "Undo"), id = "kc_undo_toast")
   })
   output$palette_preview <- renderUI({
@@ -16736,6 +16745,7 @@ server <- function(input, output, session) {
   # v2.28.3: Load Settings "never touches your data, sample selection, or time filter": the time-filter switch and the
   # per-sample time windows are applied only when a PROJECT file is opened (load_ctx$project), never from a settings file
   load_ctx <- new.env(parent = emptyenv()); load_ctx$project <- FALSE
+  load_ctx$undo <- FALSE   # v2.51.0: Undo reads its kept settings back: every sample (not only the selected ones) and the time windows too
   load_project <- function(path, name = basename(path)) {
     # the whole load is guarded: a file of any shape ends in a notification, never in an error that ends the session
     tryCatch(load_project_body(path, name), error = function(e) {
@@ -16876,6 +16886,8 @@ server <- function(input, output, session) {
     }
     sample_aes <- lapply(sample_aes, sanitize_sample_aes)          # round 2 (F07): only values the widgets can take reach the sidebar rows
     rv$imported_settings <- list(global = global, samples = sample_aes)
+    # v2.51.0: the file's values win over boxes that are not on the page now
+    boxes_superseded(picks = isTRUE(load_ctx$undo) || (is.list(s$panel_picks) && length(s$panel_picks) > 0L))
     rv$panel_cfg <- list()                               # v2.26.0: each panel's settings (only known fields, one plain value each)
     if (is.list(s$panel_settings)) for (g in utils::head(names(s$panel_settings), 200L)) {
       cf <- s$panel_settings[[g]]; if (!is.list(cf) || !nzchar(g)) next
@@ -17126,11 +17138,10 @@ server <- function(input, output, session) {
   }
   observeEvent(input$loadSettings, {
     req(input$loadSettings)
-    undo_keep("Load Settings")
+    kept <- undo_keep("Load Settings")
     load_settings_file(input$loadSettings$datapath)
     # a file that could not be read changed nothing: there is nothing to undo
-    if (!identical(rv$settings_status$type, "ok")) { st <- undo_stack(); undo_stack(st[-length(st)]) }
-    else undo_offer("Settings file applied.")
+    if (!identical(rv$settings_status$type, "ok")) undo_drop(kept) else undo_offer("Settings file applied.")
   })
   
   # Applies imported per-sample aesthetics to any matching currently-loaded samples.
@@ -17150,7 +17161,8 @@ server <- function(input, output, session) {
     }
     imp <- rv$imported_settings
     if (is.null(imp) || is.null(imp$samples) || length(imp$samples) == 0) return()
-    cur_samps <- isolate(sel_samples())
+    # v2.51.0: Undo puts every loaded sample back (a palette, a scheme and Clear & Reset change the ones not selected too)
+    cur_samps <- if (isTRUE(load_ctx$undo)) isolate(rv$od_vars) else isolate(sel_samples())
     if (is.null(cur_samps) || length(cur_samps) == 0) return()
     apply_sample_aes(imp$samples, cur_samps)     # v2.22: the per-sample updates live in apply_sample_aes() (also used by themes)
   }
@@ -17170,15 +17182,33 @@ server <- function(input, output, session) {
   # ten are kept, for this session only. Data, the sample selection and the time filter are not part of it (none of
   # these changes touches them).
   undo_stack <- reactiveVal(list())
-  undo_keep <- function(label) {
+  # TRUE when the settings were kept. What the settings document does not carry is kept beside it: the colours picked in
+  # the quick-edit strip (of every sample, selected or not), the picked panels when the figure is not split by them, the
+  # boxes of panels that are not shown now, tick-box groups with nothing ticked, night mode and the pre-slide style.
+  undo_keep <- function(label, global = list()) {
     doc <- tryCatch(isolate(settings_json_list(all_samples = TRUE)), error = function(e) NULL)
     if (!is.list(doc)) return(invisible(FALSE))
-    # nothing dragged, no sample in every panel: states too (a file without these keys leaves them as they are)
+    for (k in names(global)) if (length(global[[k]]) == 1L && !is.na(global[[k]])) doc$global_settings[[k]] <- global[[k]]
+    # nothing dragged: a state too (a file without the key leaves the dragged places as they are)
     if (is.null(doc$label_positions)) doc$label_positions <- list(samples = list(), notes = list())
-    st <- isolate(undo_stack()); st[[length(st) + 1L]] <- list(label = as.character(label)[1], doc = doc)
+    x <- isolate({
+      ids <- grep("^panelcfg_|^panelsmp_|^afig_.+__", names(input), value = TRUE)
+      live <- list(); for (id in ids) { v <- box_in(id); if (!is.null(v)) live[[id]] <- list(v = v) }
+      ks <- suppressWarnings(as.integer(sub("^panelpick_([0-9]+)_name$", "\\1", grep("^panelpick_[0-9]+_name$", names(input), value = TRUE))))
+      K <- max(c(0L, length(rv$panel_picks), ks[is.finite(ks)]))
+      picks <- lapply(seq_len(K), function(k) { b <- pick_box(k); st <- if (k <= length(rv$panel_picks)) rv$panel_picks[[k]] else NULL
+        if (is.null(b)) list(name = as.character(st$name %||% "")[1], samples = as.character(unlist(st$samples)))
+        else list(name = as.character(b$name)[1], samples = as.character(unlist(b$samples))) })
+      empty <- Filter(function(k) k %in% names(input) && !length(unlist(input[[k]])), MULTI_SETTING_KEYS)
+      list(qe_colors = rv$qe_colors, live = live, picks = picks, empty = empty, night = isTRUE(input$night_mode), before_slide = before_slide())
+    })
+    doc$global_settings[intersect(x$empty, names(doc$global_settings))] <- NULL   # written as an empty value, which the reader reports as a wrong type
+    st <- isolate(undo_stack()); st[[length(st) + 1L]] <- list(label = as.character(label)[1], doc = doc, extras = x)
     undo_stack(utils::tail(st, 10L))
     invisible(TRUE)
   }
+  # the change was not made after all (no such scheme, a file that could not be read): its entry goes
+  undo_drop <- function(kept) { if (isTRUE(kept)) { st <- isolate(undo_stack()); if (length(st)) undo_stack(st[-length(st)]) }; invisible(NULL) }
   # the change is done: say so once, with Undo right there (the button under Save / Load stays for later)
   undo_offer <- function(msg, duration = 12) {
     st <- isolate(undo_stack()); if (!length(st)) return(invisible(NULL))
@@ -17192,7 +17222,28 @@ server <- function(input, output, session) {
     ok <- tryCatch({ jsonlite::write_json(u$doc, f, auto_unbox = TRUE, digits = NA, pretty = FALSE); TRUE }, error = function(e) FALSE)
     if (!ok) { showNotification("Could not undo: the earlier settings could not be written.", type = "error"); return(invisible(FALSE)) }
     tryCatch(removeNotification("kc_undo_toast"), error = function(e) NULL)
+    load_ctx$undo <- TRUE; on.exit(load_ctx$undo <- FALSE, add = TRUE)
     load_settings_file(f)
+    load_ctx$undo <- FALSE
+    x <- u$extras %||% list()
+    isolate({
+      rv$qe_colors <- x$qe_colors %||% list()
+      # the picked panels as they were, when the figure was not split by them (the document then names none)
+      if (is.null(u$doc$panel_picks)) {
+        rv$panel_picks <- x$picks %||% list()
+        for (k in seq_along(rv$panel_picks)) tryCatch({ idn <- paste0("panelpick_", k, "_name")
+          if (!is.null(input[[idn]])) { updateTextInput(session, idn, value = rv$panel_picks[[k]]$name)
+                                        updateSelectizeInput(session, paste0("panelpick_", k, "_samples"), selected = rv$panel_picks[[k]]$samples) } }, error = function(e) NULL)
+      }
+      # a box that counted then and still holds the same value counts again: the boxes of panels that are not shown now
+      # (their settings live in the boxes alone) keep what they held
+      for (id in names(x$live)) if (identical(input[[id]], x$live[[id]]$v) && exists(id, envir = box_marks, inherits = FALSE)) rm(list = id, envir = box_marks)
+      box_tick(box_tick() + 1L)
+      for (k in x$empty) tryCatch(if (k %in% c("pheno_metrics", "boot_metrics", "s22_metrics", "analysis_metrics")) updateSelectInput(session, k, selected = character(0))
+                                  else updateCheckboxGroupInput(session, k, selected = character(0)), error = function(e) NULL)
+      if (!identical(isTRUE(input$night_mode), isTRUE(x$night))) tryCatch(updateCheckboxInput(session, "night_mode", value = isTRUE(x$night)), error = function(e) NULL)
+      before_slide(x$before_slide)
+    })
     if (identical(isolate(rv$settings_status$type), "ok")) {
       msg <- paste0("Undone: ", u$label, ". The settings are as they were before it.")
       rv$settings_status <- list(type = "ok", msg = msg, details = NULL)
@@ -17259,6 +17310,7 @@ server <- function(input, output, session) {
     rv$qe_colors <- list()
     rv$float_pos <- list(); rv$note_pos <- list()          # v2.25.0: the dragged labels go back to their default column
     every_wanted(character(0))                              # v2.26.0: no sample in every panel
+    boxes_superseded()                                      # v2.51.0: also for boxes that are not on the page now
     rv$panel_cfg <- list()                                  # v2.26.0: and no per-panel settings
     rv$afig_cfg <- list(); afig_reset_boxes()               # v2.34.0: and no per-figure settings
     rv$panel_picks <- list()                                # v2.26.0: nor picked samples
@@ -18542,6 +18594,47 @@ server <- function(input, output, session) {
   # v2.26.0: the samples drawn in every panel (Panels section). Kept here (not as a plain input) so a settings file and Clear &
   # Reset set it whatever the sample list is at that moment; the select shows the part that is in the data.
   every_wanted <- reactiveVal(character(0))
+  # v2.51.0: a per-panel (or per-figure, or picked-panel) box keeps its value on the server after it has left the page,
+  # and "a box that exists wins over the store" then let that old value beat what a settings file, Clear & Reset or Undo
+  # had just put in the store: the update sent to a box that is not on the page never arrives, so with Panels off at
+  # that moment the panels came back with their earlier titles, legends and limits. Whenever the store is replaced, every
+  # such box is marked with the value it holds; a marked box is read as absent (the store is used) until it reports a
+  # different value, which it does as soon as it takes the update or is drawn again from the store.
+  box_marks <- new.env(parent = emptyenv()); box_tick <- reactiveVal(0L)
+  # picks = FALSE leaves the picked-panel boxes alone: a settings file that names no picked panels never blanked them
+  # (the boxes kept showing, and winning), and they still do.
+  boxes_superseded <- function(picks = TRUE) {
+    ids <- grep(if (isTRUE(picks)) "^panelcfg_|^panelsmp_|^panelpick_|^afig_.+__" else "^panelcfg_|^panelsmp_|^afig_.+__", isolate(names(input)), value = TRUE)
+    # an empty sample box may not be listed: it is marked with its name box all the same
+    ids <- unique(c(ids, sub("_name$", "_samples", grep("^panelpick_[0-9]+_name$", ids, value = TRUE))))
+    for (nm in ids) assign(nm, list(v = isolate(input[[nm]])), envir = box_marks)
+    isolate(box_tick(box_tick() + 1L))
+    invisible(NULL)
+  }
+  box_mark <- function(id) { assign(id, list(v = isolate(input[[id]])), envir = box_marks); isolate(box_tick(box_tick() + 1L)); invisible(NULL) }
+  box_in <- function(id) {
+    box_tick(); v <- input[[id]]
+    m <- box_marks[[id]]; if (is.null(m)) return(v)
+    if (identical(v, m$v)) return(NULL)
+    rm(list = id, envir = box_marks)
+    v
+  }
+  # a box that reports a new value counts again at once, also when nothing was reading it at that moment (so that typing
+  # the very value it was marked with afterwards is not taken for the old one)
+  observe({
+    box_tick()
+    for (id in ls(box_marks, all.names = TRUE)) { m <- box_marks[[id]]; if (!is.null(m) && !identical(input[[id]], m$v)) rm(list = id, envir = box_marks) }
+  })
+  # the two boxes of picked panel k (its name and its samples) are one unit: an empty sample box is NULL, so the name box
+  # says whether the pair is on the page, and the pair counts again as soon as either box changes. NULL = use the store.
+  pick_box <- function(k) {
+    idn <- paste0("panelpick_", k, "_name"); ids <- paste0("panelpick_", k, "_samples")
+    box_tick(); nm <- input[[idn]]; if (is.null(nm)) return(NULL)
+    sm <- input[[ids]]; mn <- box_marks[[idn]]; ms <- box_marks[[ids]]
+    if (!is.null(mn) && !is.null(ms) && identical(nm, mn$v) && identical(sm, ms$v)) return(NULL)
+    if (!is.null(mn) || !is.null(ms)) rm(list = intersect(c(idn, ids), ls(box_marks, all.names = TRUE)), envir = box_marks)
+    list(name = nm, samples = sm)
+  }
   observeEvent(input$facet_every, {
     v <- as.character(input$facet_every %||% character(0))
     if (!identical(sort(v), sort(intersect(every_wanted(), rv$od_vars %||% character(0))))) every_wanted(v)
@@ -18581,7 +18674,7 @@ server <- function(input, output, session) {
   afig_cfg_get <- function(type) {
     if (!length(type) || !nzchar(type)) return(list())
     st <- rv$afig_cfg[[type]] %||% list()
-    setNames(lapply(AFIG_FIELDS, function(f) { v <- input[[afig_id(type, f)]]; if (is.null(v)) st[[f]] else v }), AFIG_FIELDS)
+    setNames(lapply(AFIG_FIELDS, function(f) { v <- box_in(afig_id(type, f)); if (is.null(v)) st[[f]] else v }), AFIG_FIELDS)
   }
   afig_cfg_all <- function() {
     tys <- unique(c(names(rv$afig_cfg), unique(sub("__.*$", "", sub("^afig_", "", grep("^afig_.+__", names(input), value = TRUE))))))
@@ -18602,7 +18695,7 @@ server <- function(input, output, session) {
   output$afig_settings_ui <- renderUI({
     ty <- sel1("analysis_type", "metric_summary")
     caps <- afig_caps(ty)
-    val <- function(f) { v <- isolate(input[[afig_id(ty, f)]]) %||% isolate(rv$afig_cfg[[ty]][[f]]) %||% (if (f %in% AFIG_NUM_FIELDS) NA else "")
+    val <- function(f) { v <- isolate(box_in(afig_id(ty, f))) %||% isolate(rv$afig_cfg[[ty]][[f]]) %||% (if (f %in% AFIG_NUM_FIELDS) NA else "")
                          if (f %in% AFIG_NUM_FIELDS) afig_num(v) else afig_text(v) }
     txt <- function(f, lab, ph = "automatic") if (f %in% caps) textInput(afig_id(ty, f), lab, val(f), placeholder = ph)
     num <- function(f, lab, mn = NA, mx = NA, st = NA) if (f %in% caps) numericInput(afig_id(ty, f), lab, val(f), mn, mx, st)
@@ -18678,7 +18771,7 @@ server <- function(input, output, session) {
   panel_cfg_id <- function(g, f) cfg_id_k(pkey(g), f)
   panel_cfg_get <- function(g) {
     st <- rv$panel_cfg[[pkey(g)]] %||% list()
-    setNames(lapply(PANEL_CFG_FIELDS, function(f) { v <- input[[panel_cfg_id(g, f)]]; if (is.null(v)) st[[f]] else v }), PANEL_CFG_FIELDS)
+    setNames(lapply(PANEL_CFG_FIELDS, function(f) { v <- box_in(panel_cfg_id(g, f)); if (is.null(v)) st[[f]] else v }), PANEL_CFG_FIELDS)
   }
   panel_cfg_all <- function(levels) {
     out <- list()
@@ -18696,7 +18789,7 @@ server <- function(input, output, session) {
   panel_smp_get <- function(g, samples) {
     st <- rv$panel_cfg[[pkey(g)]]$samples %||% list(); out <- list()
     for (x in samples) {
-      o <- setNames(lapply(PANEL_SAMPLE_FIELDS, function(f) { v <- input[[panel_smp_id(g, x, f)]]; if (is.null(v)) st[[x]][[f]] else v }), PANEL_SAMPLE_FIELDS)
+      o <- setNames(lapply(PANEL_SAMPLE_FIELDS, function(f) { v <- box_in(panel_smp_id(g, x, f)); if (is.null(v)) st[[x]][[f]] else v }), PANEL_SAMPLE_FIELDS)
       o <- Filter(function(v) { v <- as.character(if (is.null(v)) "" else v)[1]; !is.na(v) && nzchar(trimws(v)) }, o)
       if (length(o)) out[[x]] <- lapply(o, function(v) trimws(as.character(v)[1]))
     }
@@ -18748,7 +18841,8 @@ server <- function(input, output, session) {
     id <- panel_smp_id(g, x, f)
     if (!is.null(isolate(input[[id]]))) {
       if (f == "name" || f == "color") updateTextInput(session, id, value = v) else updateSelectInput(session, id, selected = v)
-    } else {
+    }
+    if (is.null(isolate(box_in(id)))) {   # v2.51.0: no box, or one that may have left the page: the store takes it
       k <- pkey(g); cfg <- isolate(rv$panel_cfg[[k]]) %||% list(); sm <- cfg$samples %||% list(); o <- sm[[x]] %||% list()
       o[[f]] <- if (nzchar(v)) v else NULL
       sm[[x]] <- if (length(o)) o else NULL; cfg$samples <- if (length(sm)) sm else NULL
@@ -18784,7 +18878,7 @@ server <- function(input, output, session) {
     if (is.null(pm)) return(p(style = "font-size:.8em;color:#888;", "Assign the samples to two or more panels to set each panel."))
     let <- sel1("facet_letters", "none")
     L <- if (let %in% FACET_LETTER_STYLES) panel_letter(seq_along(pm$levels), let, input$panel_label) else rep("", length(pm$levels))
-    val <- function(g, f, d = "") { v <- isolate(input[[panel_cfg_id(g, f)]]) %||% rv$panel_cfg[[pkey(g)]][[f]] %||% d; if (is.null(v) || (length(v) == 1L && is.na(v))) d else v }
+    val <- function(g, f, d = "") { v <- isolate(box_in(panel_cfg_id(g, f))) %||% rv$panel_cfg[[pkey(g)]][[f]] %||% d; if (is.null(v) || (length(v) == 1L && is.na(v))) d else v }
     num <- function(g, f) { v <- suppressWarnings(as.numeric(val(g, f, NA))); if (length(v) == 1L && is.finite(v)) v else NA }
     tagList(
       p(style = "font-size:.8em;color:#555;margin:6px 0 2px;", "Each panel (blank = as the whole figure):"),
@@ -18810,7 +18904,7 @@ server <- function(input, output, session) {
           # (the others stay on the page, hidden, so every sample keeps its values). The colour has a picker and the
           # figure's own colours; blank still means "as the figure".
           { gs <- samps[vapply(samps, function(x) g %in% pm$map[[x]], NA)]; st <- isolate(rv$panel_cfg[[pkey(g)]]$samples) %||% list()
-            sv <- function(x, f) { v <- isolate(input[[panel_smp_id(g, x, f)]]) %||% st[[x]][[f]] %||% ""; if (is.na(v[1])) "" else v }
+            sv <- function(x, f) { v <- isolate(box_in(panel_smp_id(g, x, f))) %||% st[[x]][[f]] %||% ""; if (is.na(v[1])) "" else v }
             pid <- panel_idp(pkey(g))
             tags$div(class = "kc-psmp", `data-pid` = pid, `data-panel` = g,
               tags$div(class = "kc-psmp-lab", "Samples in this panel: click one to change its colour, line or marker here only"),
@@ -19058,9 +19152,10 @@ server <- function(input, output, session) {
     n <- n_panels_now(); st <- rv$panel_picks %||% list(); out <- vector("list", n)
     stk <- function(k) if (k <= length(st)) st[[k]] else list()
     for (k in seq_len(n)) {
-      nm <- input[[paste0("panelpick_", k, "_name")]]; if (is.null(nm)) nm <- stk(k)$name %||% ""
+      bx <- pick_box(k)
+      nm <- if (is.null(bx)) stk(k)$name %||% "" else bx$name
       nm <- gsub(";", ",", trimws(as.character(nm)[1]), fixed = TRUE); if (is.na(nm) || !nzchar(nm)) nm <- paste("Panel", k)
-      sm <- input[[paste0("panelpick_", k, "_samples")]]; if (is.null(sm) && is.null(input[[paste0("panelpick_", k, "_name")]])) sm <- unlist(stk(k)$samples)
+      sm <- if (is.null(bx)) unlist(stk(k)$samples) else bx$samples
       out[[k]] <- list(name = nm, samples = as.character(sm %||% character(0)))
     }
     nms <- make.unique(vapply(out, `[[`, "", "name"), sep = " ")
@@ -19083,8 +19178,9 @@ server <- function(input, output, session) {
       p(style = "font-size:.8em;color:#555;margin:6px 0 2px;", "Name each panel and pick its samples (a sample can be in several panels; one picked for none is left off)."),
       lapply(seq_len(n), function(k) {
         idn <- paste0("panelpick_", k, "_name"); ids <- paste0("panelpick_", k, "_samples")
-        nm0 <- isolate(input[[idn]]) %||% stk(k)$name %||% ""
-        sm0 <- isolate(input[[ids]]); if (is.null(sm0) && is.null(isolate(input[[idn]]))) sm0 <- unlist(stk(k)$samples)
+        bx <- isolate(pick_box(k))
+        nm0 <- if (is.null(bx)) stk(k)$name %||% "" else bx$name
+        sm0 <- if (is.null(bx)) unlist(stk(k)$samples) else bx$samples
         div(style = "border-left:2px solid #dee2e6;padding-left:6px;margin:4px 0;",
           textInput(idn, paste0("Panel ", k, " name:"), nm0, placeholder = paste("Panel", k)),
           selectizeInput(ids, "Samples:", choices = ch, selected = intersect(sm0 %||% character(0), samps), multiple = TRUE,
@@ -20747,17 +20843,18 @@ server <- function(input, output, session) {
     undo_keep("Fit journal target")
     apply_settings(list(panel_size_mode = "fit", export_units = "mm", export_width = w,
                         export_height = nin("journal_height_mm", 65), custom_aspect_ratio = FALSE))
+    undo_offer("Figure fitted to the journal target.")
   })
   before_slide <- reactiveVal(NULL)
   set_slide <- function(wide) {
     v <- slide_style_settings()
     v$panel_label <- ""; v$analysis_panel_label <- ""
     if (wide) v$export_width <- 40 / 3
-    if (is.null(before_slide())) before_slide(reactiveValuesToList(input)[names(v)])
     undo_keep(if (wide) "Slide 16:9" else "Slide look")
+    if (is.null(before_slide())) before_slide(reactiveValuesToList(input)[names(v)])
     apply_settings(v)
   }
-  observeEvent(input$wide_slide, set_slide(TRUE))
+  observeEvent(input$wide_slide, { set_slide(TRUE); undo_offer("16:9 slide look applied.") })
   observeEvent(input$undo_slide, {
     if (is.null(before_slide())) return(showNotification("Apply a slide style first."))
     apply_settings(Filter(Negate(is.null), before_slide())); before_slide(NULL)
@@ -26166,6 +26263,7 @@ server <- function(input, output, session) {
         # and the text is an ordinary text box to edit.
         key  <- tryCatch(main_legend_key(), error = function(e) NULL)
         ltxt <- tryCatch(figure_legend_string(), error = function(e) "")
+        key_png <- NULL; on.exit(if (!is.null(key_png)) unlink(key_png), add = TRUE)
         if (!is.null(key) || nzchar(ltxt)) {
           prs <- add_slide(prs, layout = "Blank", master = "Office Theme")
           prs <- ph_with(prs, value = "Legend key", location = ph_location(left = 0.3, top = 0.2, width = ss$width - 0.6, height = 0.5))
@@ -26174,11 +26272,11 @@ server <- function(input, output, session) {
             k <- key
             if (isTRUE(lay$vector)) ph_with(prs, dml(code = grid::grid.draw(k), bg = "white"),
                                             location = ph_location(left = lay$key[1], top = lay$key[2], width = lay$key[3], height = lay$key[4]))
-            else { kf <- tempfile(fileext = ".png"); write_legend_key(k, kf, "png", 300)
+            else { kf <- tempfile(fileext = ".png"); key_png <<- kf; write_legend_key(k, kf, "png", 300)
                    ph_with(prs, external_img(kf, width = lay$key[3], height = lay$key[4]),
                            location = ph_location(left = lay$key[1], top = lay$key[2], width = lay$key[3], height = lay$key[4])) }
           })
-          if (nzchar(ltxt)) prs <- ph_with(prs, value = fpar(ftext(ltxt, prop = fp_text(font.size = 12))),
+          if (nzchar(ltxt)) prs <- ph_with(prs, value = fpar(ftext(ltxt, prop = fp_text(font.size = pptx_text_size(nchar(ltxt), lay$text[3], lay$text[4])))),
                                            location = ph_location(left = lay$text[1], top = lay$text[2], width = lay$text[3], height = lay$text[4]))
         }
         if (isTRUE(input$notes_pptx_slide)) {       # v2.22: the Experiment Notebook as the last slide
@@ -26867,7 +26965,7 @@ server <- function(input, output, session) {
       if (!is.null(aes$leg_col)) updateTextInput(session, paste0("legcol_",   vid), value = as.character(aes$leg_col))
       if (!is.null(aes$group)) {     # v2.18: a v2.18 file; a missing window means "no limit", not "leave as is"
         updateTextInput(session, paste0("group_", vid), value = as.character(aes$group))
-        if (isTRUE(load_ctx$project)) {   # v2.28.3: time windows are part of the time filter: only a project restores them
+        if (isTRUE(load_ctx$project) || isTRUE(load_ctx$undo)) {   # v2.28.3: time windows are part of the time filter: only a project restores them (v2.51.0: and Undo, since Clear & Reset blanks them)
           updateNumericInput(session, paste0("tw_min_", vid), value = if (is.null(aes$tw_min)) NA else aes$tw_min)
           updateNumericInput(session, paste0("tw_max_", vid), value = if (is.null(aes$tw_max)) NA else aes$tw_max)
         }
@@ -26972,11 +27070,13 @@ server <- function(input, output, session) {
     keys <- unique(c(names(cfg), vapply(as.character(lv), function(g) isolate(pkey(g)), "")))
     n <- 0L; changed <- FALSE
     for (k in keys) for (x in samples) {
-      id <- smp_id_k(k, x, "color"); box <- isolate(input[[id]])
+      id <- smp_id_k(k, x, "color"); box <- isolate(box_in(id))
       hit_box <- is.character(box) && length(box) == 1L && !is.na(box) && nzchar(trimws(box))
       st <- cfg[[k]]$samples[[x]]$color
       hit_st <- !is.null(st) && nzchar(trimws(as.character(st)[1]))
-      if (hit_box) updateTextInput(session, id, value = "")
+      # v2.51.0: with Panels off the box is not on the page and the update never arrives: the box is marked, so the
+      # (cleared) store is used until the box reports again
+      if (hit_box) { updateTextInput(session, id, value = ""); box_mark(id) }
       if (hit_st) { cfg[[k]]$samples[[x]]$color <- NULL
                     if (!length(cfg[[k]]$samples[[x]])) cfg[[k]]$samples[[x]] <- NULL
                     if (!length(cfg[[k]]$samples)) cfg[[k]]$samples <- NULL
@@ -27045,10 +27145,10 @@ server <- function(input, output, session) {
   scheme_apply_active <- function() {
     key <- sel1("active_theme", "")          # round 4: a saved theme only ("../../x" or a list is not one: it used to reach another theme's file)
     if (!nzchar(key)) { showNotification("Choose a colour scheme first (or save the colours in use as one).", type = "warning"); return(invisible(NULL)) }
-    undo_keep("Colour scheme")
+    kept <- undo_keep("Colour scheme")
     k <- theme_apply_named(key, rv$od_vars)
     if (!is.na(k)) scheme_last$panel_cleared <- panel_colours_clear(scheme_last$coloured %||% character(0))   # v2.44.3: in every panel too
-    if (is.na(k)) { st <- isolate(undo_stack()); undo_stack(st[-length(st)]); showNotification(theme_problem_message(key), type = "warning") }   # nothing applied: nothing to undo
+    if (is.na(k)) { undo_drop(kept); showNotification(theme_problem_message(key), type = "warning") }   # nothing applied: nothing to undo
     else showNotification(scheme_applied_message(key, k), type = "message", action = actionLink("undo_last_toast", "Undo"), id = "kc_undo_toast")
     invisible(k)
   }
