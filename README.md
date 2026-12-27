@@ -238,6 +238,7 @@ Under **Save / Load Settings**, you can:
 - **Save Settings** — Downloads a `.json` file containing all your visual settings (colors, shapes, line types, axis options, etc.). Does not save your data.
 - **Load Settings** — Upload a previously saved `.json` file to restore your settings. If the sample names in the settings file match your current data, their colors/shapes/linetypes are applied automatically.
 - **Clear & Reset** — Restores every visual setting and every sample's styling to the defaults, after asking (your data, sample selection and time filter are kept). Works whether or not a settings file was loaded.
+- **Undo** — Clear & Reset, Load Settings, a colour palette or scheme, the journal preset and the one-click looks can each be taken back: the notice that says what was applied has an **Undo** link, and an **Undo** button stays under Clear & Reset. The last ten changes are kept for the session and are undone one at a time.
 
 This is useful when you want to apply the same visual style to different datasets.
 
@@ -390,7 +391,7 @@ and the pixel canvas are fine.
 
 ### PowerPoint Export
 
-Click **"Download PowerPoint (.pptx)"**. This creates a slide deck where each slide adds one more sample to the plot (a "cumulative build"), which is great for presentations where you want to walk through each sample one at a time. The final slide shows all samples together.
+Click **"Download PowerPoint (.pptx)"**. This creates a slide deck where each slide adds one more sample to the plot (a "cumulative build"), which is great for presentations where you want to walk through each sample one at a time. The final slide shows all samples together. After it comes a slide with the **legend key** (every sample with its colour, marker and line as drawn) and the **legend text** as an editable text box, so the deck names the samples even when the figure's own legend is off.
 
 ### Animated GIF Export
 
@@ -670,4 +671,4 @@ published work, please cite it using that file's metadata (GitHub and Zenodo bot
 
 ---
 
-*Lysis Curve OD Visualization App v2.50.1 (2026-12-26) — Michael Baffour Awuah / Ramsey Lab*
+*Lysis Curve OD Visualization App v2.51.0 (2026-12-26) — Michael Baffour Awuah / Ramsey Lab*
