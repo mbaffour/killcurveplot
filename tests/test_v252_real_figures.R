@@ -4,7 +4,9 @@
 #   - metric summary, time to threshold and the AUC figure on their own (square panel, the locked journal page, its own
 #     size): the first name is whole; the panel keeps its size and the figure grows, the locked page keeps its size
 #   - a legend under, above or beside a figure stays inside it (moved where the panel is off centre; on the AUC figure's page
-#     in the rows the page's width holds), and the downloaded key has the same rows
+#     in the rows the page's width holds, the page given up when that leaves the panel too little), and the downloaded key
+#     has the same rows; names and legends that were whole stay where they were
+#   - the AUC page with a key under it is not measured more than a few times
 #   - panels fitted to a journal column are the column's width; at the size of the export no key is lost to room that the
 #     names are not given
 #   - a key in two columns is one legend in every style, and the downloaded key is the same
@@ -80,9 +82,10 @@ flush <- function(e) srv(e, "session")$flushReact()
 
 # ── the real figures on their own: drawn, and the first and last tenths of a millimetre looked at ───────────────────────
 # is there anything drawn at the figure's left / right edge? (a name or a legend that is cut off is; a whole one is not)
-edge_ink <- function(g, sz = attr(g, "size_mm")) {
+edge_ink <- function(g, sz = attr(g, "size_mm"), side = "columns") {      # side = "rows": the top and the bottom edge
   cap <- ragg::agg_capture(width = sz[1], height = sz[2], units = "mm", res = 200, background = "white"); on.exit(grDevices::dev.off())
   grid::grid.newpage(); grid::grid.draw(g); m <- cap(); w <- ncol(m); ink <- matrix(!(toupper(substr(m, 1, 7)) %in% c("#FFFFFF", "WHITE")), nrow(m))
+  if (side == "rows") return(c(top = any(ink[1:2, ]), bottom = any(ink[nrow(ink) - 0:1, ])))
   c(left = any(ink[, 1:2]), right = any(ink[, (w - 1):w]))
 }
 MIXED <- c("Uninfected culture, no phage added", "Phage X", "Phage Y", "Control B", SHORT[5:8])
@@ -110,9 +113,53 @@ rb <- run_case(MIXED, function(e) { e$S(selected_samples = e$v[1:4]); key_on(e, 
 if (nzchar(Sys.getenv("KC_SHOW"))) print(lapply(rb, function(x) lapply(x, function(y) list(size = y$size, ink = y$ink, box = y$box, key = y$key))))
 for (lp in names(rb)) check(sprintf("legend %s, one long name: the lysis curve, the metric summary and the AUC figure on its page are whole at both edges", c(bottom = "underneath", top = "above", right = "beside")[[lp]]),
                             !any(unlist(lapply(rb[[lp]], function(x) x$ink))))
+keyed <- vapply(unlist(rb, recursive = FALSE), function(x) !is.null(x$box) && all(x$box > 5), NA)
+check("... every one of these figures shows its key, but for the 59 mm key beside the AUC figure on its 84 mm page (taken off as before)", identical(names(keyed)[!keyed], "right.auc"))
 check("... two rows are enough underneath, and the AUC page keeps its size", all(vapply(rb$bottom, function(x) !is.null(x$box) && x$box[2] < 17, NA)) && isTRUE(all.equal(unname(rb$bottom$auc$size), c(84, 65))))
 check("... wherever the key is on the figure the downloaded key is the same size (the same rows)",
-      all(vapply(unlist(rb, recursive = FALSE), function(x) is.null(x$box) || max(abs(x$key - x$box)) < 0.5, NA)))
+      sum(keyed) == 8L && all(vapply(unlist(rb, recursive = FALSE)[keyed], function(x) max(abs(x$key - x$box)) < 0.5, NA)))
+
+# four 20-character names slanted under the AUC figure on its page, and in a key under or beside it: the key stays, the page is
+# given up (a square panel would be under 40 % of its size, a wide one lower than its axis title is long), and a notice says why
+AT20 <- c("Uninfected culture01", "Phage X at a multi02", "Phage Y at a multi03", "Uninfected culture04")
+rp <- run_case(AT20, function(e) { e$S(auc_orientation = "angled"); key_on(e) }, function(e) {
+  said <- character(0); assign("showNotification", function(ui, ...) { said <<- c(said, as.character(ui)); invisible(NULL) }, envir = env); on.exit(assign("showNotification", function(ui, ...) invisible(NULL), envir = env))
+  lapply(list(under_square = c("bottom", TRUE), under_wide = c("bottom", FALSE), beside_square = c("right", TRUE), beside_wide = c("right", FALSE)), function(v) {
+    e$S(legend_position = v[1], panel_square = as.logical(v[2])); flush(e); said <<- character(0); g <- srv(e, "fixed_figure")(srv(e, "generate_analysis_plot")("auc"), "auc")
+    list(ink = edge_ink(g), top = edge_ink(g, side = "rows"), size = attr(g, "size_mm"), panel = attr(g, "panel_mm"), box = env$kc_with_scratch_device(function() srv(e, "guide_box_mm")(g)), said = paste(said, collapse = " ")) }) })
+if (nzchar(Sys.getenv("KC_SHOW"))) print(rp)
+check("20-character names slanted under the AUC figure with a key under or beside it: whole, with their key and axis title, on a figure larger than the page (square and wide panel)",
+      all(vapply(rp, function(x) !any(x$ink) && !any(x$top) && !is.null(x$box) && x$size[2] > 65 && isTRUE(all.equal(unname(x$panel), c(65, 65))), NA)))
+check("... and the notice names the key as well as the names", any(vapply(rp, function(x) grepl("sample names and the key leave too little room", x$said, fixed = TRUE), NA)))
+# a key of twelve names is not tried row by row
+times <- NULL
+suppressWarnings(testServer(app, {
+  S <- session$setInputs; ingest_data(synth(sprintf("Strain %02d with phage at MOI %d", 1:12, 1:12), rep(LYS[1:4], 3)), "Demo"); do.call(S, env$APP_DEFAULTS)
+  S(selected_samples = rv$od_vars, legend_position = "bottom", analysis_key_on_axis_figure = TRUE); session$flushReact(); p <- generate_analysis_plot("auc")
+  n <- 0L; old <- env$kc_with_measure_device; assign("kc_with_measure_device", function(...) { n <<- n + 1L; old(...) }, envir = env); on.exit(assign("kc_with_measure_device", old, envir = env))
+  count <- function(f) { n <<- 0L; f(); n }
+  times <<- c(page = count(function() fixed_figure(p, "auc")), key = count(function() legend_key_for(legend_as_on_figure(p, "auc"))))
+}))
+if (nzchar(Sys.getenv("KC_SHOW"))) print(times)
+check("a key of twelve names under the AUC figure: its rows are worked out from the names' lengths, not by drawing the figure for each number of rows (at most ten measurements)", all(times <= 10L))
+
+# what was whole is not touched: slanted names that end in the blank beside a square panel on the AUC page, and legends that
+# end inside the figure
+MID30 <- paste0(substr(c("Uninfected culture with no phage added", "Phage X at a multiplicity of ten in broth", "Phage Y at a multiplicity of a tenth in broth", "Uninfected culture with buffer only added",
+                         "Mock infection using heat-killed lysate", "Phage Z at a multiplicity of ten in medium", "Phage W at a multiplicity of a tenth in", "Mock infection using filtered medium in"), 1, 28), sprintf("%02d", 1:8))
+rw <- run_case(MID30, function(e) e$S(auc_orientation = "angled"), function(e) { g <- srv(e, "fixed_figure")(srv(e, "generate_analysis_plot")("auc"), "auc"); list(ink = edge_ink(g), over = attr(g, "overhang_mm"), size = attr(g, "size_mm")) })
+check("eight 30-character names beside a square panel on the AUC page: whole in the blank of the page, so no room is added and the panel stays in the middle",
+      !any(rw$ink) && isTRUE(all.equal(unname(rw$over), c(0, 0))) && isTRUE(all.equal(unname(rw$size), c(84, 65))))
+at_of <- function(demo) { out <- NULL
+  suppressWarnings(testServer(app, { S <- session$setInputs; ingest_data(env$make_demo_data(demo), "Demo"); do.call(S, env$APP_DEFAULTS); S(selected_samples = rv$od_vars, legend_position = "bottom"); session$flushReact()
+    g <- fixed_figure(generate_plot(), "main"); out <<- list(x = as.character(g$grobs[[which(g$layout$name == "guide-box-bottom")]]$vp$x), ink = edge_ink(g)) })); out }
+wh <- at_of("resistance"); mv <- at_of("hours")
+check("a legend that ends inside the figure stays centred on the panel; one that ends past the edge is moved", identical(wh$x, "0.5npc") && !any(wh$ink) && !identical(mv$x, "0.5npc") && !any(mv$ink))
+
+# a key no number of rows can make short enough (a long legend title beside its names): one name a row at the most
+rt1 <- run_case(SHORT, function(e) { e$S(legend_title = "A long title for the legend of this figure"); key_on(e, "bottom") }, function(e) {
+  g <- srv(e, "fixed_figure")(srv(e, "generate_plot")(), "main"); list(box = env$kc_with_scratch_device(function() srv(e, "guide_box_mm")(g)), rows = attr(g, "kc_legend_wrap")$k) })
+check("a key with a title as long as the figure is wide takes at most a row for each of its eight names (it took sixteen, half of them empty)", isTRUE(rt1$rows <= 8L) && rt1$box[2] < 60)
 
 # names as long as the figure is wide (six samples under the OD rate): the drawn letters are longer than the legend's columns,
 # which are measured on another device, so its end is taken from the names themselves

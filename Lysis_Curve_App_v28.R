@@ -3594,9 +3594,10 @@ legend_overflow <- function(g) {
   if (is.null(dim_mm) || !all(is.finite(dim_mm))) return(NULL)
   row <- side %in% c("top", "bottom")
   over <- if (row) dim_mm[1] - sz[1] else dim_mm[2] - sz[2]
-  ink <- tryCatch(diff(kc_with_svg_device(legend_ink_mm(gb, row))), error = function(e) NULL)      # v2.52.0: its names as they are drawn can be longer than its columns
+  ink <- tryCatch(diff(legend_ink_mm(gb, row)), error = function(e) NULL)      # v2.52.0: its names as they are drawn can be longer than its columns
   if (length(ink) == 1L && is.finite(ink)) over <- max(over, ink + 1 - sz[if (row) 1L else 2L])
-  if (over > 0.5) list(row = row, by = over) else NULL
+  if (over > 0.5) list(row = row, by = over, lines = max(2L, legend_lines_for(gb, row, sz[if (row) 1L else 2L] + 0.5, by_letters = FALSE)),
+                       n = sum(vapply(gb$grobs, function(z) if (inherits(z, "gtable")) sum(grepl("^label", z$layout$name)) else 0L, 0L))) else NULL
 }
 legend_with_rows <- function(p, k, row = TRUE) {
   gs <- tryCatch(p$guides$guides, error = function(e) NULL)
@@ -3611,17 +3612,21 @@ legend_with_rows <- function(p, k, row = TRUE) {
   }
   p + do.call(ggplot2::guides, new)
 }
-fixed_panel_grob <- function(p, panel_w_mm, panel_h_mm, wrap_legend = TRUE) {
-  g <- fixed_panel_grob_once(p, panel_w_mm, panel_h_mm)
+fixed_panel_grob <- function(p, panel_w_mm, panel_h_mm, wrap_legend = TRUE, page = NULL) {
+  g <- fixed_panel_grob_once(p, panel_w_mm, panel_h_mm, page)
   if (!isTRUE(wrap_legend) || !inherits(p, "ggplot")) return(g)
   ov <- tryCatch(legend_overflow(g), error = function(e) NULL)
   if (is.null(ov)) return(g)
-  best <- g
-  for (k in 2:16) {
-    g2 <- tryCatch(fixed_panel_grob_once(legend_with_rows(p, k, ov$row), panel_w_mm, panel_h_mm), error = function(e) NULL)
+  best <- g; least <- Inf
+  # v2.52.0: from the first number of rows (columns) its keys and names can stand in, to one name in each. When none is
+  # enough (a long legend title, one very long name) the fewest that make it shortest: it went to 16, most of them empty
+  for (k in ov$lines:max(ov$lines, min(16L, ov$n))) {
+    g2 <- tryCatch(fixed_panel_grob_once(legend_with_rows(p, k, ov$row), panel_w_mm, panel_h_mm, page), error = function(e) NULL)
     if (is.null(g2)) break
-    best <- g2; attr(best, "kc_legend_wrap") <- list(k = k, row = ov$row)   # v2.29.1: so the standalone key can be laid out the same
-    if (is.null(tryCatch(legend_overflow(g2), error = function(e) NULL))) break
+    o2 <- tryCatch(legend_overflow(g2), error = function(e) NULL)
+    if (is.null(o2) || o2$by < least - 0.1) { best <- g2; attr(best, "kc_legend_wrap") <- list(k = k, row = ov$row) }   # v2.29.1: so the standalone key can be laid out the same
+    if (is.null(o2)) break
+    least <- min(least, o2$by)
   }
   best
 }
@@ -3635,85 +3640,154 @@ kc_plot_grob <- function(p) {
   on.exit({ grDevices::dev.off(); unlink(f); if (old > 1) grDevices::dev.set(old) })
   ggplot2::ggplotGrob(p)
 }
-# v2.52.0: measured on an SVG device: pdf(NULL) cannot measure an axis title with a subscript in Arial.
+# v2.52.0: measured on an SVG device: pdf(NULL) cannot measure an axis title with a subscript in Arial. A measurement made
+# inside another one uses the device that is open (opening one takes longer than measuring on it).
+kc_svg_open <- new.env(parent = emptyenv()); kc_svg_open$dev <- 0L
 kc_with_svg_device <- function(expr) {
+  if (kc_svg_open$dev > 1L && identical(as.integer(grDevices::dev.cur()), kc_svg_open$dev)) return(expr)
   if (!requireNamespace("svglite", quietly = TRUE)) return(kc_with_measure_device(expr))
   f <- tempfile(fileext = ".svg"); old <- grDevices::dev.cur(); svglite::svglite(f, width = 400 / 25.4, height = 400 / 25.4)
-  on.exit({ grDevices::dev.off(); if (old > 1) tryCatch(grDevices::dev.set(old), error = function(e) NULL); unlink(f) }, add = TRUE)
+  outer <- kc_svg_open$dev; kc_svg_open$dev <- as.integer(grDevices::dev.cur())
+  on.exit({ kc_svg_open$dev <- outer; grDevices::dev.off(); if (old > 1) tryCatch(grDevices::dev.set(old), error = function(e) NULL); unlink(f) }, add = TRUE)
   expr
 }
-# Every text grob inside a grob, in the order it is drawn.
-kc_text_grobs <- function(x) {
-  if (inherits(x, "text")) return(list(x))
-  kids <- if (inherits(x, "gtable")) x$grobs else if (inherits(x, "gTree")) x$children else NULL
-  out <- list(); for (k in kids) out <- c(out, kc_text_grobs(k)); out
+# Everything drawn inside a grob, in the order it is drawn (its text, lines, points, boxes).
+kc_leaf_grobs <- function(x) {
+  kids <- if (inherits(x, "gtable")) x$grobs else if (inherits(x, "gTree")) x$children else return(if (inherits(x, "zeroGrob") || inherits(x, "null")) list() else list(x))
+  out <- list(); for (k in kids) out <- c(out, kc_leaf_grobs(k)); out
 }
 # v2.52.0: a slanted (or long) name under the first or the last tick reaches past the figure's edge, where it was cut
 # off: ggplot keeps no room for text that leaves its axis sideways. How far (mm) the text of the bottom / top axes
-# reaches past the left and the right edge of a figure whose panel sizes are set: c(left, right), 0 = inside.
-# page_w: a figure drawn on a page of that width (mm), whose panels take what the axes leave.
-axis_text_overhang_mm <- function(g, page_w = NULL) {
-  ax <- which(grepl("^axis-[bt]", g$layout$name)); if (!length(ax)) return(c(0, 0))
+# reaches past the left and the right edge of a figure whose panel sizes are set: c(left, right); less than 0 = the room
+# that is left, -Inf = no such text. page_w: a figure drawn on a page of that width (mm), whose panels take what the axes
+# leave. panel_w: as if every panel were that wide; room: as if this room, which the figure has, had not been added.
+axis_text_past_mm <- function(g, page_w = NULL, panel_w = NULL, room = c(0, 0)) {
+  ax <- which(grepl("^axis-[bt]", g$layout$name)); if (!length(ax)) return(c(-Inf, -Inf))
   tryCatch(kc_with_svg_device({
-    w <- as.numeric(grid::convertWidth(g$widths, "mm", valueOnly = TRUE)); over <- c(0, 0)
+    w <- as.numeric(grid::convertWidth(g$widths, "mm", valueOnly = TRUE)); past <- c(-Inf, -Inf)
     nl <- which(grid::unitType(g$widths) == "null")
     if (!is.null(page_w) && length(nl)) { sh <- as.numeric(g$widths[nl]); w[nl] <- 0; if (sum(sh) > 0) w[nl] <- max(0, page_w - sum(w)) * sh / sum(sh) }
+    if (is.numeric(panel_w)) { pl <- g$layout[grepl("^panel", g$layout$name), , drop = FALSE]; w[unique(pl$l[pl$l == pl$r])] <- panel_w }
+    w[1] <- w[1] - room[1]; w[length(w)] <- w[length(w)] - room[2]
     total <- sum(w)
     for (i in ax) {
       l <- g$layout$l[i]; x0 <- sum(w[seq_len(l - 1L)]); pw <- sum(w[seq(l, g$layout$r[i])])
       if (!is.finite(pw) || pw <= 0) next
       grid::pushViewport(grid::viewport(x = grid::unit(0, "mm"), width = grid::unit(pw, "mm"), just = "left"))
-      for (tg in kc_text_grobs(g$grobs[[i]])) {
+      for (tg in Filter(function(z) inherits(z, "text"), kc_leaf_grobs(g$grobs[[i]]))) {
         tg$vp <- NULL
         lr <- tryCatch(c(grid::convertX(grid::grobX(tg, "west"), "mm", valueOnly = TRUE), grid::convertX(grid::grobX(tg, "east"), "mm", valueOnly = TRUE)), error = function(e) c(NA, NA))
         # (2 % of the text's own reach on top: the device that draws the figure measures a font a little differently)
-        if (all(is.finite(lr))) { d <- c(-(x0 + min(lr)), x0 + max(lr) - total); over <- pmax(over, ifelse(d > 0, d + 0.02 * diff(range(lr)), d)) }
+        if (all(is.finite(lr))) { d <- c(-(x0 + min(lr)), x0 + max(lr) - total); past <- pmax(past, ifelse(d > 0, d + 0.02 * diff(range(lr)), d)) }
       }
       grid::popViewport()
     }
-    pmax(over, 0)
-  }), error = function(e) c(0, 0))
+    past
+  }), error = function(e) c(-Inf, -Inf))
 }
-# ... and room for it: added to the figure's outer margins. On a page of a set width the panels give up that room, which
-# moves the first name further out, so it is measured again.
+axis_text_overhang_mm <- function(g, page_w = NULL) pmax(axis_text_past_mm(g, page_w), 0)
+# The room (mm) to add at the left and the right for names that reach `past` the edges: what they need and half a
+# millimetre. slack: what is blank on either side of a figure centred on a page: names that end there are whole and
+# nothing is added; a name that needs more on its own side takes it from the other (what is added on one side moves a
+# centred figure by half of it).
+axis_text_room <- function(past, slack = 0) {
+  need <- ifelse(past > 0.05, past + 0.5, 0)
+  if (slack <= 0) return(need)
+  if (all(past <= slack)) return(c(0, 0))
+  if (sum(need) > 2 * slack) return(need)
+  short <- need - slack; i <- which.max(short); out <- c(0, 0); out[i] <- 2 * max(0, short[i]); out
+}
+# ... added to the figure's outer margins. page_w: the page it is drawn on, centred; panels of no set size take what the axes
+# leave of the page, so they give up the room, which moves the first name further out: the room is looked for until it stays.
 add_axis_text_room <- function(g, page_w = NULL) {
-  got <- c(0, 0)
-  for (pass in seq_len(if (is.null(page_w)) 1L else 4L)) {
-    ov <- axis_text_overhang_mm(g, page_w); if (all(ov <= 0.05)) break
-    add <- ifelse(ov > 0.05, ov + 0.5, 0); got <- got + add; n <- length(g$widths)
-    if (add[1] > 0) g$widths[1] <- g$widths[1] + grid::unit(add[1], "mm")
-    if (add[2] > 0) g$widths[n] <- g$widths[n] + grid::unit(add[2], "mm")
-  }
+  got <- c(0, 0); n <- length(g$widths); takes <- any(grid::unitType(g$widths) == "null")
+  kc_with_svg_device(for (pass in seq_len(if (takes && !is.null(page_w)) 8L else 1L)) {
+    slack <- if (takes || is.null(page_w)) 0 else max(0, (page_w - sum(grid::convertWidth(g$widths, "mm", valueOnly = TRUE))) / 2)
+    more <- axis_text_room(axis_text_past_mm(g, if (takes) page_w, room = got), slack) - got; if (all(abs(more) < 0.02)) break
+    got <- got + more
+    if (more[1] != 0) g$widths[1] <- g$widths[1] + grid::unit(more[1], "mm")
+    if (more[2] != 0) g$widths[n] <- g$widths[n] + grid::unit(more[2], "mm")
+  })
   attr(g, "overhang_mm") <- got; g
 }
-# v2.52.0: where the keys and names of a legend (a guide box) start and end inside it, in mm from its left edge (row = TRUE)
-# or its top. The box's own columns do not say it for names: they are measured on pdf(NULL), whose Arial is up to 7 %
-# narrower than the letters that are drawn, so a name ends past its column. Called on an open measuring device.
-legend_ink_mm <- function(gb, row = TRUE) {
+# The outline of a figure (its size, what lies left of its panel, the room for its names) if its panels, now `from` mm,
+# were `to` mm. A name stays as long as it is, so it reaches further past a smaller panel. Nothing is built again.
+figure_outline_at <- function(g, from, to) {
+  sz <- attr(g, "size_mm"); if (!is.numeric(sz) || length(sz) != 2L) return(g)
+  pl <- g$layout[grepl("^panel", g$layout$name), , drop = FALSE]; nc <- max(1L, length(unique(pl$l))); nr <- max(1L, length(unique(pl$t)))
+  was <- attr(g, "overhang_mm") %||% c(0, 0); now <- axis_text_room(axis_text_past_mm(g, panel_w = to[1], room = was))
+  attr(g, "size_mm") <- sz + c(nc * (to[1] - from[1]) + sum(now - was), nr * (to[2] - from[2]))
+  off <- attr(g, "panel_off_mm"); if (is.numeric(off) && length(off) == 2L) attr(g, "panel_off_mm") <- off + c(now[1] - was[1], 0)
+  attr(g, "overhang_mm") <- now; g
+}
+# The panel size at which a figure (a gtable with panels of `d` mm) is `width` mm wide: slanted names need more room beside
+# smaller panels, so the size is looked for until it stays.
+fit_figure_panels <- function(g, d, width, max_h, nc, nr) kc_with_svg_device({
+  at <- function(z, ps) fit_panel_size(width, max_h, d, attr(z, "size_mm") - c(nc * ps[1], nr * ps[2]), nc, nr)
+  ps <- at(g, d)
+  for (pass in 1:8) { new <- at(figure_outline_at(g, d, ps), ps); done <- max(abs(new - ps)) < 0.02; ps <- new; if (done) break }
+  ps
+})
+# v2.52.0: where what a legend (a guide box) draws starts and ends inside it, in mm from its left edge (row = TRUE) or its
+# top. Its columns do not say it: they are measured on pdf(NULL), whose Arial is up to 7 % narrower than the letters that
+# are drawn, so a name ends past its column; and a key or a name is lower than its row.
+legend_ink_mm <- function(gb, row = TRUE) kc_with_svg_device({
   mm <- function(u) if (row) grid::convertWidth(u, "mm", valueOnly = TRUE) else grid::convertHeight(u, "mm", valueOnly = TRUE)
   side <- function(x) mm(if (row) x$widths else x$heights)
   start <- function(w, i) sum(w[seq_len(i - 1L)]); W <- side(gb); lo <- Inf; hi <- -Inf
+  seen <- function(v) { v <- as.character(v %||% NA)[1]; !is.na(v) && !(tolower(v) %in% c("na", "transparent", "white", "#ffffff", "#ffffffff")) && !grepl("^#[0-9a-f]{6}00$", tolower(v)) }
+  # the ends of one drawn thing in its cell; NULL = nothing to see. Heights are counted from the bottom, as grid does.
+  ends_of <- function(x) {
+    x$vp <- NULL
+    if (inherits(x, "rect") && !seen(x$gp$fill) && !seen(x$gp$col)) return(NULL)
+    r <- tryCatch(if (row) c(grid::convertX(grid::grobX(x, "west"), "mm", valueOnly = TRUE), grid::convertX(grid::grobX(x, "east"), "mm", valueOnly = TRUE))
+                  else c(grid::convertY(grid::grobY(x, "south"), "mm", valueOnly = TRUE), grid::convertY(grid::grobY(x, "north"), "mm", valueOnly = TRUE)), error = function(e) NULL)
+    if (length(r) != 2L || !all(is.finite(r))) return(NULL)
+    r <- range(r); if (inherits(x, "points")) { fs <- suppressWarnings(max(as.numeric(x$gp$fontsize %||% 12))); r <- r + c(-0.5, 0.5) * 0.9 * fs / 72.27 * 25.4 }      # a symbol is about 0.9 of its size
+    r
+  }
   for (i in which(gb$layout$name == "guides")) {
     z <- gb$grobs[[i]]; if (!inherits(z, "gtable")) next
     x0 <- start(W, if (row) gb$layout$l[i] else gb$layout$t[i]); w <- side(z)
-    for (j in which(!grepl("background", z$layout$name) & !vapply(z$grobs, inherits, NA, "zeroGrob"))) {
+    for (j in which(z$layout$name != "background" & !vapply(z$grobs, inherits, NA, "zeroGrob"))) {
       a <- if (row) z$layout$l[j] else z$layout$t[j]; b <- if (row) z$layout$r[j] else z$layout$b[j]
-      from <- x0 + start(w, a); span <- sum(w[seq(a, b)]); ends <- c(0, span)
-      tx <- if (row) kc_text_grobs(z$grobs[[j]]) else list()
-      if (length(tx)) {
-        grid::pushViewport(grid::viewport(x = grid::unit(0, "mm"), width = grid::unit(max(span, 0.01), "mm"), just = "left"))
-        e <- unlist(lapply(tx, function(t) { t$vp <- NULL; tryCatch(grid::convertX(grid::unit.c(grid::grobX(t, "west"), grid::grobX(t, "east")), "mm", valueOnly = TRUE), error = function(e) NULL) }))
-        grid::popViewport(); if (length(e) && all(is.finite(e))) ends <- range(e)
-      }
-      lo <- min(lo, from + ends[1]); hi <- max(hi, from + ends[2])
+      from <- x0 + start(w, a); span <- max(sum(w[seq(a, b)]), 0.01)
+      grid::pushViewport(if (row) grid::viewport(x = grid::unit(0, "mm"), width = grid::unit(span, "mm"), just = "left") else grid::viewport(y = grid::unit(0, "mm"), height = grid::unit(span, "mm"), just = "bottom"))
+      e <- unlist(lapply(kc_leaf_grobs(z$grobs[[j]]), ends_of)); grid::popViewport()
+      if (!length(e)) next
+      e <- if (row) range(e) else span - rev(range(e))
+      lo <- min(lo, from + e[1]); hi <- max(hi, from + e[2])
     }
   }
   if (is.finite(lo) && is.finite(hi)) c(lo, hi) else NULL
-}
+})
+# v2.52.0: in how many rows (a key under or above a figure) or columns (beside it) the names of a legend have to stand to be
+# no longer than `len` mm, worked out from the legend as it is built: its keys and names keep their widths. 1 = as it is.
+# by_letters = FALSE: by its columns alone, which are never longer than what is drawn: no fewer rows than that can do.
+legend_lines_for <- function(gb, row, len, by_letters = TRUE) tryCatch(kc_with_svg_device({
+  gs <- which(gb$layout$name == "guides"); z <- if (length(gs) == 1L) gb$grobs[[gs]] else NULL
+  if (!inherits(z, "gtable")) return(1L)
+  mm <- function(u) if (row) grid::convertWidth(u, "mm", valueOnly = TRUE) else grid::convertHeight(u, "mm", valueOnly = TRUE)
+  lab <- which(grepl("^label", z$layout$name)); key <- which(grepl("^key", z$layout$name)); n <- length(lab)
+  if (n < 2L || (by_letters && diff(legend_ink_mm(gb, row)) <= len)) return(1L)
+  w <- mm(if (row) z$widths else z$heights); at <- if (row) z$layout$l else z$layout$t
+  size <- vapply(lab, function(j) mm(if (row) grid::grobWidth(z$grobs[[j]]) else grid::grobHeight(z$grobs[[j]])), 0)       # a name's own column (row), its gap to the key included
+  kw <- max(w[at[key]]); used <- sort(unique(c(at[lab], at[key]))); gaps <- setdiff(seq(min(used), max(used)), used); gap <- if (length(gaps)) max(w[gaps]) else 0
+  past <- if (row && by_letters) max(0, max(vapply(lab, function(j) { tx <- Filter(function(t) inherits(t, "text"), kc_leaf_grobs(z$grobs[[j]]))
+    max(c(0, vapply(tx, function(t) { t$vp <- NULL; grid::convertX(grid::grobX(t, "east"), "mm", valueOnly = TRUE) }, 0))) }, 0) - size)) else 0
+  for (k in 2:min(16L, n)) {
+    nc <- if (row) ceiling(n / k) else k; line <- (seq_len(n) - 1L) %% nc + 1L
+    long <- if (row) sum(tapply(size, line, max)) + nc * kw + (nc - 1L) * gap + past
+            else { nr <- ceiling(n / k); r <- (seq_len(n) - 1L) %/% k + 1L; sum(pmax(tapply(size, r, max), kw)) + (nr - 1L) * gap }
+    if (long <= len) return(k)
+  }
+  min(16L, n)
+}), error = function(e) 1L)
 # v2.52.0: a legend beside, under or above the panel is centred on the panel. In a figure with more room on one side of the
 # panel than on the other (the axis title; a long slanted name) its end lay past the figure's edge and was cut off,
-# although the legend is no longer than the figure. It is moved by what it needs to stay inside; a legend that fits stays.
-keep_legend_inside <- function(g, size_mm = attr(g, "size_mm")) {
+# although the legend is no longer than the figure. It is moved by what it needs to stay inside; a legend that is whole
+# stays where it is. page: the page (mm) the figure is drawn on, centred: the legend may use what is blank beside it.
+keep_legend_inside <- function(g, size_mm = attr(g, "size_mm"), page = NULL) {
   hit <- which(grepl("^guide-box-(left|right|top|bottom)$", g$layout$name) & !vapply(g$grobs, inherits, NA, "zeroGrob"))
   for (i in hit) g <- tryCatch({
     row <- grepl("(top|bottom)$", g$layout$name[i]); k <- if (row) 1L else 2L; gb <- g$grobs[[i]]
@@ -3725,10 +3799,10 @@ keep_legend_inside <- function(g, size_mm = attr(g, "size_mm")) {
       at <- if (row) c(g$layout$l[i], g$layout$r[i]) else c(g$layout$t[i], g$layout$b[i])
       box <- sum(mm(side(gb))); j <- if (row) as.numeric(gb$vp$x) else 1 - as.numeric(gb$vp$y); if (length(j) != 1L || !is.finite(j)) j <- 0.5
       from <- sum(w[seq_len(at[1] - 1L)]) + (sum(w[seq(at[1], at[2])]) - box) * j
-      c(from + legend_ink_mm(gb, row), sum(w))
+      c(from + legend_ink_mm(gb, row), if (is.null(page)) 0 else max(0, (page[k] - sum(w)) / 2), sum(w))
     })
-    lo <- m[1]; hi <- m[2]; total <- m[3]; edge <- max(0, min(1, (total - (hi - lo)) / 2))
-    by <- if (hi - lo > total) total / 2 - (lo + hi) / 2 else if (hi > total - 0.5) total - edge - hi else if (lo < 0.5) edge - lo else 0
+    lo <- m[1]; hi <- m[2]; a <- -m[3]; b <- m[4] + m[3]; edge <- max(0, min(1, (b - a - (hi - lo)) / 2))
+    by <- if (hi - lo > b - a) (a + b - lo - hi) / 2 else if (hi > b) b - edge - hi else if (lo < a) a + edge - lo else 0
     if (is.finite(by) && abs(by) > 0.05) {
       if (row) gb$vp$x <- gb$vp$x + grid::unit(by, "mm") else gb$vp$y <- gb$vp$y - grid::unit(by, "mm")
       g$grobs[[i]] <- gb
@@ -3737,7 +3811,7 @@ keep_legend_inside <- function(g, size_mm = attr(g, "size_mm")) {
   }, error = function(e) g)
   g
 }
-fixed_panel_grob_once <- function(p, panel_w_mm, panel_h_mm) {
+fixed_panel_grob_once <- function(p, panel_w_mm, panel_h_mm, page = NULL) {
   g   <- tryCatch(kc_plot_grob(p), error = function(e) {
     # v2.18: a figure with a plotmath colour-bar title (the heatmap) measures text while the grob is built; with no
     # device open that goes to R's default pdf() device, which cannot load Arial ("failed to find or load PDF CID
@@ -3768,10 +3842,11 @@ fixed_panel_grob_once <- function(p, panel_w_mm, panel_h_mm) {
   for (i in which(grid::unitType(g$widths)  == "null")) g$widths[i]  <- grid::unit(0, "mm")
   for (i in which(grid::unitType(g$heights) == "null")) g$heights[i] <- grid::unit(0, "mm")
   g$respect <- FALSE
-  # v2.52.0: room for an axis name that reaches past the figure's edge (the panel keeps its size, the figure grows)
-  g <- add_axis_text_room(g)
+  # v2.52.0: room for an axis name that reaches past the figure's edge (the panel keeps its size, the figure grows; on a
+  # page, mm, only what the blank beside the figure does not hold)
+  g <- add_axis_text_room(g, page[1])
   attr(g, "size_mm") <- figure_size_mm(g)
-  g <- keep_legend_inside(g)
+  g <- keep_legend_inside(g, page = page)
   attr(g, "panel_off_mm") <- tryCatch(panel_offset_mm(g), error = function(e) NULL)   # v2.29.3: where its plotting area starts (compose_fixed_figure() lines panels up by it)
   attr(g, "panel_mm") <- c(if (each) panel_w_mm else panel_w_mm / max(1, length(cols)), if (each) panel_h_mm else panel_h_mm / max(1, length(rows)))   # v2.26.0: one panel
   g
@@ -19112,15 +19187,14 @@ server <- function(input, output, session) {
     rv$panel_cfg[[k]] <- cfg
   })
   # Measure the non-data part on the export device. Keep the original plots for key downloads.
-  # v2.52.0: `names_too` = the cell also gives a slanted name the room it needs past the axis (the AUC figure's page does; a
-  # cell of the export size does not, so that room is not counted against the key).
-  fit_cell <- function(pg, mm, names_too = FALSE) {
+  fit_cell <- function(pg, mm, seen = NULL) {      # v2.52.0: seen: an environment that gets the figure it measured ($g, panel 40 x 40 mm)
     if (!inherits(pg,"ggplot") || !is.null(attr(pg,"matrix_legend")) ||
         isTRUE(attr(pg,"kc_fig_type") %in% c("heatmap","phenotype_heatmap"))) return(pg)
     side <- pg$theme$legend.position %||% "right"
     if (!isTRUE(side %in% c("left","right","bottom","top"))) return(pg)
     g <- tryCatch(fixed_panel_grob(pg,40,40,wrap_legend=FALSE),error=function(e) NULL)
-    around <- function(z) { x <- attr(z,"size_mm") - 40; if (length(x) == 2L && !isTRUE(names_too)) x[1] <- x[1] - sum(attr(z,"overhang_mm") %||% 0); x }
+    # (the room for slanted names is left out: a figure of a set size has none to give, and the key does not go for it)
+    around <- function(z) { x <- attr(z,"size_mm") - 40; if (length(x) == 2L) x[1] <- x[1] - sum(attr(z,"overhang_mm") %||% 0); x }
     extra <- around(g)
     if (length(extra)!=2L || any(!is.finite(extra))) return(pg)
     short <- mm - extra < c(24,18)
@@ -19137,13 +19211,15 @@ server <- function(input, output, session) {
         xg <- tryCatch(pg$scales$get_scales("x")$guide, error = function(e) NULL)
         pg <- pg + guides(x = if (inherits(xg, "prism_minor")) ggprism::guide_prism_minor(check.overlap = TRUE) else guide_axis(check.overlap = TRUE))
       }
-      attr(pg,"kc_separate_key") <- TRUE
+      attr(pg,"kc_separate_key") <- TRUE; g <- g0
     }
+    if (is.environment(seen)) seen$g <- g
     pg
   }
   # v2.45.0: kind = "auc": the panels of the AUC figure, laid out as the main figure's are (its own panel size where set)
   panel_composite <- function(plots = main_group_plots(min_panels = 2L), kind = "main") {   # v2.39.0: or the panels of one GIF frame
     n <- length(plots); if (n < 2L) return(NULL)
+    fit_mm <- attr(plots, "kc_fit_mm")      # v2.52.0: the size make_split() fitted these panels to, so they are not fitted twice
     # v2.50.0: in the figure as put together, a panel with no clear place for its key does not draw it when another panel
     # that shows its key names the same samples, drawn the same way (hide_repeated_keys(), as in a composed figure). The
     # panels themselves keep their keys (`alone`: one panel downloaded on its own, the ZIP, the keys, the legend text).
@@ -19181,9 +19257,10 @@ server <- function(input, output, session) {
     d <- panel_dims_mm(kind); fsm <- sel1("facet_size_mode", "share")
     pd <- if (identical(fsm, "each")) d else if (identical(fsm, "share")) pmax(10, d / c(nc, nr)) else d
     if (square_boxes()) pd <- rep(min(pd),2)
+    fitted <- startsWith(fsm, "fit_") && is.numeric(fit_mm); if (fitted) pd <- fit_mm
     items <- lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2]))
-    if (startsWith(fsm, "fit_")) {
-      pd <- panel_fit_mm(items, d, nc, nr, again = function(at) lapply(plots, function(pg) fixed_panel_grob(pg, at[1], at[2])))
+    if (startsWith(fsm, "fit_") && !fitted) {
+      pd <- panel_fit_mm(items, d, nc, nr)
       items <- lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2]))
     }
     out <- compose_fixed_figure(items, ncol = nc, tag_size = tsz, font = fnt, tag_case = tag_case, tags_on = tags_on,
@@ -20359,62 +20436,69 @@ server <- function(input, output, session) {
     }
     c(w, h)
   }
-  # v2.52.0: on a page of a set size (the AUC figure's journal page) a legend under or above the figure takes the rows, and one
-  # beside it the columns, that the page holds: in one row the last names were cut off
-  legend_on_page <- function(p, page) {
-    pos <- tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], error = function(e) "inside")
-    if (!inherits(p, "ggplot") || !isTRUE(pos %in% c("top", "bottom", "left", "right"))) return(p)
-    row <- pos %in% c("top", "bottom"); i <- if (row) 1L else 2L; n <- 16L; k <- 1L
-    repeat {
-      q <- if (k == 1L) p else legend_with_rows(p, k, row)
-      s <- tryCatch(kc_with_scratch_device(function() {                 # the length of its keys and names (its own margins left out), and how many
-        gt <- ggplot2::ggplotGrob(q); at <- which(grepl("^guide-box", gt$layout$name) & !vapply(gt$grobs, inherits, NA, "zeroGrob")); if (!length(at)) return(NULL)
-        gb <- gt$grobs[[at[1]]]; lg <- Filter(function(z) inherits(z, "gtable"), gb$grobs)[[1]]
-        c(diff(kc_with_svg_device(legend_ink_mm(gb, row))), sum(grepl("^label", lg$layout$name))) }), error = function(e) NULL)
-      if (length(s) != 2L || !all(is.finite(s))) return(p)
-      if (k == 1L) n <- min(16L, max(1L, s[2]))
-      if (s[1] <= page[i] - 2 || k >= n) break      # (a millimetre each side: the drawing device measures a font a little differently)
-      k <- k + 1L
+  # v2.52.0: the AUC figure on its journal page (locked size), as far as it can be told without drawing it: the figure with
+  # its key (in one row the last names of a key under it were cut off: the key takes the rows the page holds), the size of
+  # its panel, or small = TRUE: the names and the key leave too little of the page, and the figure is drawn at its own size.
+  # NULL: this figure is not on the page. Whether a wide key stays on the page is decided as before (fit_cell).
+  auc_on_page <- function(p) {
+    if (!isTRUE(input$auc_lock_size %||% TRUE)) return(NULL)
+    cf <- afig_cfg_get("auc"); d <- panel_dims_mm("auc")
+    page <- c(journal_target_width(),nin("journal_height_mm",65))
+    if (any(is.finite(c(afig_num(cf$panel_w),afig_num(cf$panel_h)))) || length(page) != 2 || !all(is.finite(page) & page > 0)) return(NULL)
+    seen <- new.env(); pg <- fit_cell(p,page,seen=seen)
+    least <- pmin(pmax(c(24,18),0.4*d),d)      # the smallest panel that is still read
+    if (is.null(seen$g) && !square_boxes()) return(list(p=pg,page=page,side=NA,wrap=NULL,small=NA,key=FALSE,least=least))
+    probe <- seen$g %||% fixed_panel_grob(pg,40,40,wrap_legend=FALSE)
+    box <- which(grepl("^guide-box-(left|right|top|bottom)$",probe$layout$name) & !vapply(probe$grobs,inherits,NA,"zeroGrob")); wrap <- NULL
+    if (length(box) && inherits(pg,"ggplot")) {
+      row <- grepl("(top|bottom)$",probe$layout$name[box[1]]); len <- page[if (row) 1L else 2L] - 2      # (a millimetre each side)
+      k <- legend_lines_for(probe$grobs[[box[1]]],row,len); pg0 <- pg
+      while (k > 1L) {
+        q <- legend_with_rows(pg0,k,row); at <- attributes(pg0); for (nm in setdiff(names(at),names(attributes(q)))) attr(q,nm) <- at[[nm]]
+        pr <- tryCatch(fixed_panel_grob(q,40,40,wrap_legend=FALSE),error=function(e) NULL); if (is.null(pr)) break
+        pg <- q; probe <- pr; wrap <- list(k=k,row=row)
+        ink <- tryCatch(diff(legend_ink_mm(pr$grobs[[which(pr$layout$name == probe$layout$name[box[1]])[1]]],row)),error=function(e) NULL)
+        if (length(ink) != 1L || !is.finite(ink) || ink <= len + 0.3 || k >= 16L) break
+        k <- k + 1L
+      }
     }
-    if (k == 1L) return(p)
-    at <- attributes(p); for (nm in setdiff(names(at), names(attributes(q)))) attr(q, nm) <- at[[nm]]
-    attr(q, "kc_legend_wrap") <- list(k = k, row = row); q
+    # the panel the page leaves: a slanted first name reaches further out as the panel gets smaller
+    extra <- attr(probe,"size_mm") - 40; room <- sum(attr(probe,"overhang_mm") %||% 0); extra[1] <- extra[1] - room
+    left <- page - extra; names_reach <- room > 0
+    if (names_reach) kc_with_svg_device(for (pass in 1:8) {
+      w <- page[1] - extra[1] - sum(attr(figure_outline_at(probe,c(40,40),c(max(left[1],1),40)),"overhang_mm")); done <- abs(w - left[1]) < 0.02; left[1] <- w; if (done) break })
+    # Reserve a stable margin for tick labels, title and a window warning.
+    side <- min(d[1],page[1]-28,page[2]-19,left)
+    # v2.48.1: long sample names took the room from the panel (a 34-character name left a sliver a third of the
+    # page wide; a longer one no panel at all, only overprinted text). Below 40 % of the panel's set size the
+    # page is given up instead: the panel keeps its size and the figure grows by the names, as every other figure.
+    # v2.52.0: so is a page on which a panel that is not square is left too narrow beside whole names (or the key's
+    # columns), or too low over the key's rows
+    small <- if (square_boxes()) !is.finite(side) || side < max(10, 0.4 * d[1])
+             else ((names_reach || isFALSE(wrap$row)) && !isTRUE(left[1] >= least[1])) || (isTRUE(wrap$row) && !isTRUE(left[2] >= least[2]))
+    list(p=pg,page=page,side=side,wrap=wrap,small=small,key=length(box) > 0,least=least)
   }
   # v2.29.3: dims = the panel size to use instead of the kind's own (Compose: every panel the size of the main figure's)
   fixed_figure <- function(p, kind = "main", dims = NULL) {
     d <- if (is.numeric(dims) && length(dims) == 2L && all(is.finite(dims))) dims else panel_dims_mm(kind)
     # v2.45.0: the AUC figure in the main figure's panels (not as a panel of a composed figure, which passes dims)
     if (kind %in% c("auc", "metric_summary") && is.null(dims) && inherits(p, "ggplot") && isTRUE(attr(p, "kc_auc_split"))) { pc <- auc_composite(kind); if (!is.null(pc)) return(pc) }
-    if (identical(kind,"auc") && is.null(dims) && isTRUE(input$auc_lock_size %||% TRUE)) {
-      cf <- afig_cfg_get(kind)
-      page <- c(journal_target_width(),nin("journal_height_mm",65))
-      if (!any(is.finite(c(afig_num(cf$panel_w),afig_num(cf$panel_h)))) &&
-          length(page)==2 && all(is.finite(page) & page>0)) {
-        pg <- legend_on_page(fit_cell(p,page,names_too=TRUE),page)
-        if (!square_boxes()) pg <- fit_cell(pg,page,names_too=TRUE)      # (the rows took height from the panel; a square panel has its own rule below)
-        if (square_boxes()) {
-          probe <- fixed_panel_grob(pg,40,40,wrap_legend=FALSE)
-          available <- page - (attr(probe,"size_mm") - 40)
-          # Reserve a stable margin for tick labels, title and a window warning.
-          side <- min(d[1],page[1]-28,page[2]-19,available)
-          # v2.48.1: long sample names took the room from the panel (a 34-character name left a sliver a third of the
-          # page wide; a longer one no panel at all, only overprinted text). Below 40 % of the panel's set size the
-          # page is given up instead: the panel keeps its size and the figure grows by the names, as every other figure.
-          if (is.finite(side) && side >= max(10, 0.4 * d[1])) {
-            g <- fixed_panel_grob(pg,side,side,wrap_legend=FALSE)
-            # v2.52.0: a slanted first name reaches further out as the panel gets smaller than the one measured above
-            for (pass in 1:3) { over <- attr(g,"size_mm")[1] - page[1]
-              if (sum(attr(g,"overhang_mm") %||% 0) <= 0 || !is.finite(over) || over <= 0.1 || side - over < 10) break
-              side <- side - over; g <- fixed_panel_grob(pg,side,side,wrap_legend=FALSE) }
-          } else {
-            guard_notify("auc_small", paste0("The sample names leave too little room for the AUC panel on the journal page, so the figure is drawn larger than the page and the panel keeps its size. ",
-                                             "Shorter display names, or a larger page, bring it back onto the page."), "message")
-            return(fixed_panel_grob(p, d[1], d[2]))
-          }
-        } else g <- keep_legend_inside(add_axis_text_room(kc_plot_grob(pg), page[1]), page)
-        attr(g,"size_mm") <- page; attr(g,"kc_legend_wrap") <- attr(pg,"kc_legend_wrap")
-        return(g)
+    if (identical(kind,"auc") && is.null(dims) && !is.null(on <- auc_on_page(p))) {
+      if (isTRUE(on$small)) g <- NULL
+      else if (square_boxes()) g <- fixed_panel_grob(on$p,on$side,on$side,wrap_legend=FALSE,page=on$page)
+      else {
+        g <- keep_legend_inside(add_axis_text_room(kc_plot_grob(on$p),on$page[1]),on$page)
+        # (no key outside the panel: what whole names leave of its width)
+        if (is.na(on$small) && sum(attr(g,"overhang_mm")) > 0 &&
+            on$page[1] - kc_with_svg_device(sum(grid::convertWidth(g$widths,"mm",valueOnly=TRUE))) < on$least[1]) g <- NULL
       }
+      if (is.null(g)) {
+        guard_notify("auc_small", paste0("The sample names ", if (on$key) "and the key leave" else "leave", " too little room for the AUC panel on the journal page, so the figure is drawn larger than the page and the panel keeps its size. ",
+                                         "Shorter display names, or a larger page, bring it back onto the page."), "message")
+        return(fixed_panel_grob(p, d[1], d[2]))
+      }
+      attr(g,"size_mm") <- on$page; attr(g,"kc_legend_wrap") <- on$wrap
+      return(g)
     }
     if (identical(kind, "compare")) d[1] <- d[1] * compare_panel_count(p)   # v2.22: a facet compare figure keeps the panel size per panel
     fit <- attr(p, "kc_panel_fit")
@@ -20423,11 +20507,8 @@ server <- function(input, output, session) {
       lay <- g0$layout[grepl("^panel", g0$layout$name), , drop = FALSE]
       nc <- length(unique(lay$l)); nr <- length(unique(lay$t)); sz <- attr(g0, "size_mm")
       if (nc >= 1L && nr >= 1L && length(sz) == 2L && all(is.finite(sz))) {
-        ps <- fit_panel_size(fit[["width"]], fit[["max_h"]], d, sz - c(nc * d[1], nr * d[2]), nc, nr)
-        g1 <- fixed_panel_grob(p, ps[1], ps[2])
-        if (sum(attr(g1, "overhang_mm") %||% 0) > sum(attr(g0, "overhang_mm") %||% 0) + 0.05) {   # v2.52.0: slanted names need more room beside smaller panels
-          ps <- fit_panel_size(fit[["width"]], fit[["max_h"]], d, attr(g1, "size_mm") - c(nc * ps[1], nr * ps[2]), nc, nr); g1 <- fixed_panel_grob(p, ps[1], ps[2]) }
-        return(g1)
+        ps <- fit_figure_panels(g0, d, fit[["width"]], fit[["max_h"]], nc, nr)
+        return(fixed_panel_grob(p, ps[1], ps[2]))
       }
       return(g0)
     }
@@ -21225,9 +21306,8 @@ server <- function(input, output, session) {
     if (!isTRUE(pos %in% c("top", "bottom", "left", "right"))) return(p)
     w <- tryCatch({ d <- panel_dims_mm(kind); if (identical(kind, "compare")) d[1] <- d[1] * compare_panel_count(p)
                     # v2.52.0: the AUC figure on its journal page: the rows its key has there, when the page holds the key
-                    g <- if (identical(kind, "auc") && is.null(attr(p, "kc_panel_args"))) fixed_figure(p, kind) else NULL
-                    if (is.null(g) || !any(grepl("^guide-box", g$layout$name) & !vapply(g$grobs, inherits, NA, "zeroGrob"))) g <- fixed_panel_grob(p, d[1], d[2])
-                    attr(g, "kc_legend_wrap") }, error = function(e) NULL)
+                    on <- if (identical(kind, "auc") && is.null(attr(p, "kc_panel_args"))) auc_on_page(p) else NULL
+                    if (!is.null(on) && !isTRUE(on$small) && on$key) on$wrap else attr(fixed_panel_grob(p, d[1], d[2]), "kc_legend_wrap") }, error = function(e) NULL)
     if (is.null(w)) return(p)
     q <- legend_with_rows(p, w$k, w$row); at <- attributes(p)
     for (nm in setdiff(names(at), names(attributes(q)))) attr(q, nm) <- at[[nm]]
@@ -21574,7 +21654,8 @@ server <- function(input, output, session) {
     st <- if (is.numeric(mi) && length(mi) == 1L && is.finite(mi) && mi > 0) mi else if (identical(time_conv_k(), 1)) auto_x_interval(mt)[1] else NA_real_
     c(st, if (is.finite(st)) ceiling(mt / st - 1e-9) * st else NA_real_)
   }
-  build_analysis_plot <- function(type, force_key = FALSE, samples = NULL, aes_over = NULL, panel = NULL, panel_w_mm = NULL, y_share = NULL, orient_over = NULL) {
+  # draft = TRUE (v2.52.0): built for the range of its marks only, so no corner is looked for its key
+  build_analysis_plot <- function(type, force_key = FALSE, samples = NULL, aes_over = NULL, panel = NULL, panel_w_mm = NULL, y_share = NULL, orient_over = NULL, draft = FALSE) {
     # v2.29.1: a figure that names its samples on the axis shows its key when its switch is on (force_key: for the
     # standalone key, which is cut from that same legend whether or not it is on the figure)
     axis_key <- type %in% AXIS_NAMED_FIGURES && (isTRUE(force_key) || isTRUE(input$analysis_key_on_axis_figure))
@@ -22962,7 +23043,7 @@ server <- function(input, output, session) {
     # emptiest corner". These figures gave the placement no positions, so the key always went top left, over the first
     # sample's points. Now: the corner whose box holds none of the figure's marks; with none free, beside the panel (inside
     # a composed panel: the corner holding the fewest).
-    if (axis_key && type %in% c("metric_summary", "auc", "time_to_threshold") && !nzchar(af_leg) &&
+    if (axis_key && !isTRUE(draft) && type %in% c("metric_summary", "auc", "time_to_threshold") && !nzchar(af_leg) &&
         sel1("legend_position", "right") %in% c("inside-auto", "inside-clear") &&
         identical(tryCatch(as.character(ggplot2::calc_element("legend.position", ggplot2::theme_get() + p$theme))[1], error = function(e) ""), "inside")) {
       sk <- tryCatch(slot_key_corner(p, flip = af_flip, n_entries = length(samps), label_chars = max(nchar(unname(labs_v)), 1), kind = type), error = function(e) NULL)
@@ -23154,7 +23235,9 @@ server <- function(input, output, session) {
       # v2.52.0: a panel of the AUC figure / metric summary in panels with no clear place for its key at its width: the
       # names on more lines (one column), which often fits between the marks of two samples
       if (split_p && is.null(wd_used)) {
-        en <- tryCatch(figure_key_entries(p)$label, error = function(e) NULL); nch <- if (length(en)) max(nchar(as.character(en))) else 0L
+        en <- tryCatch({ sc <- b$plot$scales$get_scales("colour"); sc$get_labels(sc$get_breaks()) }, error = function(e) NULL)      # as built, not built again
+        if (!is.character(en) || !length(en)) en <- tryCatch(figure_key_entries(p)$label, error = function(e) NULL)
+        nch <- if (length(en)) max(nchar(as.character(en))) else 0L
         if (length(en) && any(tryCatch(markup_has(en), error = function(e) TRUE))) nch <- 0L          # a name with markup is never wrapped
         for (wd in unique(pmax(10L, as.integer(c(ceiling(nch * 0.7), nch %/% 2L + 2L))))) {
           if (wd >= nch) next
@@ -23221,9 +23304,7 @@ server <- function(input, output, session) {
     c(nc, ceiling(n / nc))
   }
   # the panel size of "fit a journal column": what is left of the column after everything around the panels (items at d)
-  # `again` (v2.52.0): draws the panels at a size; names slanted past the figure's edge need more room beside smaller
-  # panels, so where there are such names the size is worked out again from the panels as fitted
-  panel_fit_mm <- function(items, d, nc, nr, again = NULL) {
+  panel_fit_mm <- function(items, d, nc, nr) {
     fam <- sel1("journal_family", "asm")
     tw <- journal_width_mm(fam, sub("^fit_", "", sel1("facet_size_mode", "share")), input$journal_custom_width_mm %||% 89)
     if (!is.numeric(tw) || !is.finite(tw)) tw <- journal_width_mm(fam, "double", input$journal_custom_width_mm %||% 89)
@@ -23231,12 +23312,10 @@ server <- function(input, output, session) {
     fit_at <- function(its, at) { cl <- compose_cells(its, nc)   # v2.29.3: the cell as it is laid out (panels lined up), not the largest panel figure
       ex <- c(cl$cw - at[1], cl$ch - at[2])
       fit_panel_size(tw, if (is.numeric(mh)) mh else NA, d, c(nc * ex[1], nr * ex[2]), nc, nr) }
-    room <- function(its) sum(vapply(its, function(g) sum(attr(g, "overhang_mm") %||% 0), 0))
-    pd <- fit_at(items, d); was <- room(items)
-    if (is.function(again)) for (pass in 1:3) {
-      its <- again(pd); now <- room(its); if (now <= was + 0.05) break
-      was <- now; pd <- fit_at(its, pd)
-    }
+    pd <- fit_at(items, d)
+    # v2.52.0: slanted names need more room beside smaller panels: the size is looked for until it stays (nothing is built again)
+    if (any(vapply(items, function(g) sum(attr(g, "overhang_mm") %||% 0) > 0 || max(axis_text_past_mm(g, panel_w = pd[1])) > 0.05, NA)))
+      kc_with_svg_device(for (pass in 1:8) { new <- fit_at(lapply(items, figure_outline_at, from = d, to = pd), pd); done <- max(abs(new - pd)) < 0.02; pd <- new; if (done) break })
     pd
   }
   # the size (mm) each of these panels is drawn at in the figure (panel_composite())
@@ -23251,8 +23330,7 @@ server <- function(input, output, session) {
     d <- panel_dims_mm("main"); fsm <- sel1("facet_size_mode", "share"); gd <- panel_grid_dims(n)
     pd <- if (identical(fsm, "share")) pmax(10, d / gd) else d
     if (square_boxes()) pd <- rep(min(pd), 2)
-    if (startsWith(fsm, "fit_") && n >= 2L) pd <- panel_fit_mm(lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2])), d, gd[1], gd[2],
-      again = function(at) lapply(plots, function(pg) fixed_panel_grob(pg, at[1], at[2])))
+    if (startsWith(fsm, "fit_") && n >= 2L) pd <- panel_fit_mm(lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2])), d, gd[1], gd[2])
     pd
   }
   # v2.50.0: ONE key for all the panels (Panels: one legend for the figure) sits in a corner of the block of panels, in
@@ -23266,8 +23344,7 @@ server <- function(input, output, session) {
   facet_panel_mm <- function(p, gt, nc, nr) {
     if (fixed_mode()) {
       d <- panel_dims_mm("main"); fit <- attr(p, "kc_panel_fit")
-      if (!is.null(fit) && is.finite(fit[["width"]])) { sz <- attr(fixed_panel_grob(p, d[1], d[2]), "size_mm")
-        return(fit_panel_size(fit[["width"]], fit[["max_h"]], d, sz - c(nc * d[1], nr * d[2]), nc, nr)) }
+      if (!is.null(fit) && is.finite(fit[["width"]])) return(fit_figure_panels(fixed_panel_grob(p, d[1], d[2]), d, fit[["width"]], fit[["max_h"]], nc, nr))
       if (isTRUE(attr(p, "kc_panel_each"))) return(d)
       if (isTRUE(attr(p, "kc_square_share"))) return(rep(min(d[1] / nc, d[2] / nr), 2))
       return(d / c(nc, nr))
@@ -23559,8 +23636,7 @@ server <- function(input, output, session) {
     d <- panel_dims_mm(type); fsm <- sel1("facet_size_mode", "share")
     pd <- if (identical(fsm, "share")) pmax(10, d / gd) else d
     if (square_boxes()) pd <- rep(min(pd), 2)
-    if (startsWith(fsm, "fit_") && n >= 2L) pd <- panel_fit_mm(lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2])), d, gd[1], gd[2],
-      again = function(at) lapply(plots, function(pg) fixed_panel_grob(pg, at[1], at[2])))
+    if (startsWith(fsm, "fit_") && n >= 2L) pd <- panel_fit_mm(lapply(plots, function(pg) fixed_panel_grob(pg, pd[1], pd[2])), d, gd[1], gd[2])
     pd
   }
   make_split <- function(type) {
@@ -23569,15 +23645,15 @@ server <- function(input, output, session) {
     part <- function(a, gs) list(shapes = a$shapes[gs], colors = a$colors[gs], line_types = a$line_types[gs], leg_labels = a$leg_labels[gs], filled_map = a$filled_map[gs])
     drawn <- samps[vapply(samps, function(x) any(gm$map[[x]] %in% lv), NA)]
     w <- auc_split_cell_mm(length(lv), type)
-    one <- function(g, orient_over = NULL, y_share = NULL) {
+    one <- function(g, orient_over = NULL, y_share = NULL, draft = FALSE) {
       gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
       if (!length(gs)) return(NULL)
       aes_g <- apply_panel_samples(part(m$aes, gs), panel_smp_get(g, gs))   # the samples' names and colours in this panel
-      tryCatch(build_analysis_plot(type, samples = gs, aes_over = aes_g, panel = g, panel_w_mm = w, y_share = y_share, orient_over = orient_over),
+      tryCatch(build_analysis_plot(type, samples = gs, aes_over = aes_g, panel = g, panel_w_mm = w, y_share = y_share, orient_over = orient_over, draft = draft),
                error = function(e) NULL)
     }
-    nm <- paste0("main_by_group:", lv)
-    plots <- setNames(lapply(lv, one), nm)
+    nm <- paste0("main_by_group:", lv); keyed <- isTRUE(input$analysis_key_on_axis_figure)
+    plots <- setNames(lapply(lv, one, draft = keyed), nm)
     ok <- !vapply(plots, is.null, NA); if (sum(ok) < 2L) return(NULL)
     left <- vapply(plots[ok], function(z) isTRUE(attr(z, "kc_auc_left")), NA); fits <- vapply(plots[ok], function(z) isTRUE(attr(z, "kc_auc_fits")), NA)
     # every panel is drawn the same way: names on the left in all of them when one needs it; turned in all when one needs it
@@ -23588,16 +23664,17 @@ server <- function(input, output, session) {
     rng <- range(unlist(lapply(plots[ok], function(z) tryCatch(
       kc_with_scratch_device(function() ggplot2::ggplot_build(z))$layout$panel_scales_y[[1]]$range$range, error = function(e) NULL))), na.rm = TRUE)
     if (!all(is.finite(rng))) rng <- NULL
-    if (!is.null(over) || !is.null(rng)) { plots <- setNames(lapply(lv, one, orient_over = over, y_share = rng), nm); ok <- !vapply(plots, is.null, NA) }
+    if (!is.null(over) || !is.null(rng) || keyed) { plots <- setNames(lapply(lv, one, orient_over = over, y_share = rng), nm); ok <- !vapply(plots, is.null, NA) }
     plots <- plots[ok]; if (length(plots) < 2L) return(NULL)
     # v2.52.0: a panel's key that the emptiest corner put over its marks is moved to a place inside the panel that is
     # clear of them (up to three columns, a key wider than the panel wrapped), measured at the size the panel is drawn
     # at; with no clear place it goes where it covers the least. Every user of the panels (the figure, a panel alone,
     # the ZIP, the keys, the legend text) gets the same placed panels. Nothing happens with the key off (the default).
-    pm <- tryCatch(split_panel_mm(plots, type), error = function(e) NULL)
+    pm <- if (keyed) tryCatch(split_panel_mm(plots, type), error = function(e) NULL) else NULL
     plots <- setNames(lapply(plots, function(z) tryCatch(uncrowd_inside_key(z, type, panel = TRUE, pmm = pm), error = function(e) z)), names(plots))
     hr <- tryCatch(hide_repeated_keys(plots), error = function(e) NULL); hd <- if (is.null(hr)) integer(0) else which(hr$donor > 0L)
     key_hidden <- if (length(hd)) setNames(names(plots)[hr$donor[hd]], names(plots)[hd]) else character(0)
+    attr(plots, "kc_fit_mm") <- pm
     list(type = type, plots = plots, levels = sub("^main_by_group:", "", names(plots)), samples = drawn, aes = part(m$aes, drawn), panel_mm = pm,
          key_hidden = key_hidden, key_crowded = setdiff(names(plots)[vapply(plots, function(z) isTRUE(attr(z, "kc_key_crowded")), NA)], names(key_hidden)),
          orient = if (!is.null(over)) over else if (any(left)) "left" else if (type == "auc" && identical(sel1("auc_orientation", "auto"), "angled")) "angled" else "below")
