@@ -2,21 +2,31 @@
 
 ## v2.52.0 — 2026-12-27
 
-**Sample names no longer cut off at the figure's edge; keys clear of the marks in the AUC figure and the metric
-summary drawn in panels.**
+**Sample names and legends no longer cut off at the figure's edge; keys clear of the marks in the AUC figure and the
+metric summary drawn in panels.**
 
 - **Fixed: a slanted sample name was cut off at the figure's left edge.** When the names under a figure do not fit
   side by side they are slanted, and a long name under the first sample then reached past the left edge of the figure
-  and lost its beginning, in the preview and in every export. This happened with the default settings in the metric
-  summary, the AUC figure with slanted names and time to threshold, on their own and as panels. The figure now grows by
-  what the name needs; the panel keeps its size. A figure whose names stay inside is the size it was. (Panels at a set
-  size, which is the default; with *fit the export size* the figure cannot grow and the name can still be cut.)
+  and lost its beginning, in the preview and in every export. This happened in the metric summary, time to threshold
+  and the AUC figure with slanted names, on their own, as panels and in a composed figure. The figure now grows by what
+  the name needs; the panel keeps its size. Where the width is set, the panel gives up the room instead: the AUC figure
+  on the locked journal page keeps the page's size, and panels fitted to a journal column stay the column's width. A
+  figure whose names stay inside is the size it was. (With *fit the export size* the figure cannot grow and the name
+  can still be cut.)
+- **Fixed: a legend outside the panel could be cut off at the figure's edge.** A legend under, above or beside the
+  panel is centred on the panel, and a panel is rarely in the middle of its figure, so the last names of a legend
+  underneath could lie past the right edge, in the lysis curve and the analysis figures alike, also with short names.
+  The legend now moves by what it needs to stay inside. On the AUC figure's journal page the legend was one row
+  however long; it now takes the rows the page's width holds, and the downloaded key has the same rows. (Rows that
+  leave the panel too little height give the page up, with the notice the app already had.)
+- **Fixed: a wide number at the right end of the time or value axis** lost its last digit at the edge of the figure.
 - **AUC figure and metric summary in the main figure's panels: a panel's key clear of its marks.** With *Place the
   key on the figure* ticked and the legend inside (*emptiest corner* or *a clear spot*), a panel's key went to the
   corner holding the fewest marks, which could still lie over a mean bar or a sample's points. Now, as in the main
   figure's panels and in a composed figure:
   - the key moves to a place inside the panel that is clear of what the panel draws: anywhere clear in one column,
-    then two or three columns, then its names on more lines (a long name wrapped);
+    then two or three columns, then its names on more lines (a long name wrapped; clicking either line still opens
+    that sample's editor);
   - it is measured at the size the panel is drawn at, and a mean bar, a box or the caps of a whisker count over their
     whole width (the key used to be judged against the sample's centre only);
   - with no clear place the key goes where it covers the least, and a panel whose samples another panel names in its
@@ -27,13 +37,19 @@ summary drawn in panels.**
   - Left as they were: the key switch off (the default), a legend beside or under the figure, a legend place set for
     the figure itself, and a panel of more than four samples (its key stays beside the panel).
 
-**How it was checked.** Synthetic data. Pictures of the panels before and after for two cases (two samples high and two
-low in each panel; long names), for both figures. `tests/test_v252_auc_panel_keys.R` (33 checks): how far a name
-reaches past the edge before and after, and that the panel and a figure with short names keep their size; in the panels,
-the marks under each key before (more than none) and after (none), the size the keys are measured at against the
-size the panels are drawn at, the downloaded key against the key on the panel, the legend text, and what must not
-change. The rule for a panel with no clear place is checked on panels marked by hand: no data with four samples or
-fewer was found that leaves a key no clear place.
+**How it was checked.** Synthetic data. `tests/test_v252_auc_panel_keys.R` (33 checks): how far a name reaches past the
+edge before and after, and that the panel and a figure with short names keep their size; in the panels, the marks under
+each key before (more than none) and after (none), the size the keys are measured at against the size the panels are
+drawn at, the downloaded key against the key on the panel, the legend text, and what must not change. The rule for a
+panel with no clear place is checked on panels marked by hand: no data with four samples or fewer was found that leaves
+a key no clear place in a panel of the usual size. `tests/test_v252_real_figures.R` (23 checks) draws the real figures
+with long names (alone, on the locked page, fitted to a column, at the size of the export, with the legend underneath)
+and looks at the picture's edges for anything cut off; it also covers keys in two columns in every style and the click
+on a wrapped name. Every figure of the five demo data sets was also exported from v2.51.0 and from this version in six
+set-ups (as it opens, in panels, after the journal preset, with the legend underneath, with it beside the panel, at the
+size of the export): 513 of the 560 files are identical. The other 47 were looked at one by one; in each a legend or an
+axis number ran past the figure's edge or close to it, and now at least 1 mm is blank there. Redrawing takes as long as
+before (a lysis curve 0.1 s, two AUC panels 0.2 s).
 
 ## v2.51.0 — 2026-12-26
 

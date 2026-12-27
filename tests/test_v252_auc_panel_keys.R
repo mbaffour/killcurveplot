@@ -26,6 +26,8 @@ env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 check("APP_VERSION is 2.52.0 or later", package_version(env$APP_VERSION) >= "2.52.0")
 `%||%` <- function(a, b) if (is.null(a)) b else a
 env$showNotification <- function(ui, ...) invisible(NULL)
+# only the server's own functions are used here, so the page's outputs are not drawn (they were most of the running time)
+for (f in c("renderPlot", "renderImage", "renderUI", "renderTable", "renderText", "renderPrint")) assign(f, function(...) shiny::renderText(""), envir = env)
 
 # eight samples, three replicates each: growth, with lysis at `lys` minutes (NA = none)
 synth <- function(nms, lys) {
