@@ -1,5 +1,40 @@
 # Changelog
 
+## v2.52.0 — 2026-12-27
+
+**Sample names no longer cut off at the figure's edge; keys clear of the marks in the AUC figure and the metric
+summary drawn in panels.**
+
+- **Fixed: a slanted sample name was cut off at the figure's left edge.** When the names under a figure do not fit
+  side by side they are slanted, and a long name under the first sample then reached past the left edge of the figure
+  and lost its beginning, in the preview and in every export. This happened with the default settings in the metric
+  summary, the AUC figure with slanted names and time to threshold, on their own and as panels. The figure now grows by
+  what the name needs; the panel keeps its size. A figure whose names stay inside is the size it was. (Panels at a set
+  size, which is the default; with *fit the export size* the figure cannot grow and the name can still be cut.)
+- **AUC figure and metric summary in the main figure's panels: a panel's key clear of its marks.** With *Place the
+  key on the figure* ticked and the legend inside (*emptiest corner* or *a clear spot*), a panel's key went to the
+  corner holding the fewest marks, which could still lie over a mean bar or a sample's points. Now, as in the main
+  figure's panels and in a composed figure:
+  - the key moves to a place inside the panel that is clear of what the panel draws: anywhere clear in one column,
+    then two or three columns, then its names on more lines (a long name wrapped);
+  - it is measured at the size the panel is drawn at, and a mean bar, a box or the caps of a whisker count over their
+    whole width (the key used to be judged against the sample's centre only);
+  - with no clear place the key goes where it covers the least, and a panel whose samples another panel names in its
+    own key does not draw its key in the figure; downloaded on its own it keeps it. A note under the figure says
+    which panels; there is no pop-up.
+  - the downloaded key of each panel is the key that panel shows (columns and wrapped names included), and the legend
+    text names every sample on one line.
+  - Left as they were: the key switch off (the default), a legend beside or under the figure, a legend place set for
+    the figure itself, and a panel of more than four samples (its key stays beside the panel).
+
+**How it was checked.** Synthetic data. Pictures of the panels before and after for two cases (two samples high and two
+low in each panel; long names), for both figures. `tests/test_v252_auc_panel_keys.R` (33 checks): how far a name
+reaches past the edge before and after, and that the panel and a figure with short names keep their size; in the panels,
+the marks under each key before (more than none) and after (none), the size the keys are measured at against the
+size the panels are drawn at, the downloaded key against the key on the panel, the legend text, and what must not
+change. The rule for a panel with no clear place is checked on panels marked by hand: no data with four samples or
+fewer was found that leaves a key no clear place.
+
 ## v2.51.0 — 2026-12-26
 
 **Undo for the changes one click makes, and the legend key in the PowerPoint.**
