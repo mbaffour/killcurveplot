@@ -76,8 +76,8 @@ at the figure's edge, and now it is whole with 0.9 mm or more blank beside it. S
 underneath were exported as PDF as well and measured in the same way.
 
 Redrawing takes as long as before (a lysis curve 0.1 s, the AUC figure 0.2 s, four AUC panels 1.2 s, with a key in each
-2.3 s), with one exception: a key of twelve names under the AUC figure takes the figure off its journal page (0.3 s
-before, 0.5 s now).
+2.3 s), with one exception: where a key under the AUC figure now takes the figure off its journal page, on which it was
+cut off before, the figure is drawn again at its own size (0.2 to 0.4 s before, 0.5 to 0.9 s now).
 
 ## v2.51.0 — 2026-12-26
 
