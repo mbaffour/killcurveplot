@@ -16,6 +16,8 @@
   - A change that did nothing (no scheme chosen, a settings file that could not be read, labels that were never
     dragged) leaves nothing to undo.
   - Undoing a palette pick puts the palette menu back as well as the colours.
+  - A settings file that already shows a notice (an older format, values out of range or of the wrong type) still
+    shows one notice: that notice carries the **Undo** link.
   - Settings that are not in use at the moment are left as they were: the picked panels while the figure is split
     another way, and the boxes of panels that are not shown.
   - Undoing a slide look also forgets the pre-slide style that look had taken, so *Restore pre-slide style* cannot
@@ -54,7 +56,7 @@ without that sample and after putting it back. Every control on the page was als
 after Undo, starting from the legacy look with those changes on top: of the 526, the reset changed 54 and Undo put all
 of them back except the way a sample's colour is shown in *Variable Styling* (above).
 
-Tests: `tests/test_v251_undo_pptx.R` (46 checks: the kept settings, the list of ten, what leaves nothing to undo, the
+Tests: `tests/test_v251_undo_pptx.R` (48 checks: the kept settings, the list of ten, what leaves nothing to undo, the
 stored value winning over a box that left the page and a typed value counting again, the picked panels, a sample that
 is not selected, panels that are not shown, where the key and text go on a slide, and the key slide of the deck with a
 legend, without one and in Panels mode, each shape's place read from the slide). A test session has no page, so the

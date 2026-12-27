@@ -27,7 +27,8 @@ env <- new.env(); app <- source("Lysis_Curve_App_v28.R", local = env)$value
 check("APP_VERSION is 2.51.0 or later", package_version(env$APP_VERSION) >= "2.51.0")
 `%||%` <- function(a, b) if (is.null(a)) b else a
 NOTES <- character(0)
-env$showNotification <- function(ui, ...) { NOTES <<- c(NOTES, paste(as.character(ui), collapse = " ")); invisible(NULL) }
+LINKS <- logical(0)
+env$showNotification <- function(ui, ..., action = NULL) { NOTES <<- c(NOTES, paste(as.character(ui), collapse = " ")); LINKS <<- c(LINKS, !is.null(action)); invisible(NULL) }
 
 # ── the page ────────────────────────────────────────────────────────────────
 ui_html <- paste(as.character(app$ui), collapse = "\n")
@@ -192,8 +193,10 @@ suppressWarnings(testServer(app, {
   # a file with one value it cannot use is applied all the same (and says so): its entry stays
   dk <- settings_json_list(); dk$global_settings$line_thickness <- "not a number"; dk$global_settings$no_such_setting <- 1
   odd <- tempfile(fileext = ".json"); jsonlite::write_json(dk, odd, auto_unbox = TRUE, digits = NA); n3 <- length(stack())
+  NOTES <<- character(0); LINKS <<- logical(0)
   S(loadSettings = list(datapath = odd, name = "odd.json")); session$flushReact()
-  R$odd_file <<- list(added = length(stack()) - n3, status = rv$settings_status$type)
+  R$odd_file <<- list(added = length(stack()) - n3, status = rv$settings_status$type,
+                      notes = NOTES, links = LINKS)
 
   # ---- ten are kept -----------------------------------------------------------
   undo_stack(list()); for (i in 1:14) undo_keep(paste("change", i))     # (kept directly: fourteen looks would redraw the app fourteen times)
@@ -201,7 +204,8 @@ suppressWarnings(testServer(app, {
   # the saved settings do not carry the Undo buttons
   R$saved_names <<- names(settings_json_list()$global_settings)
   # nothing to undo: no error, nothing changes
-  undo_apply(); R$cap_after_one <<- length(stack())
+  NOTES <<- character(0); undo_apply(); R$cap_after_one <<- length(stack())
+  R$undo_quiet <<- list(notes = NOTES, status = rv$settings_status$type, details = rv$settings_status$details %||% "")
   undo_stack(list()); session$flushReact()
   R$empty <<- tryCatch({ undo_apply(); "ok" }, error = function(e) conditionMessage(e))
   R$ui_empty <<- is.null(tryCatch(output$undo_ui, error = function(e) NULL)) || !grepl("undo_last_change", paste(unlist(tryCatch(output$undo_ui, error = function(e) "")), collapse = " "), fixed = TRUE)
@@ -287,6 +291,10 @@ check("resetting dragged labels can be undone", identical(R$labels$added, 1L) &&
         isTRUE(all.equal(unname(unlist(R$labels_back)), c(0.5, 0.4))))
 check("a settings file that was read keeps one entry", identical(R$good_file$added, 1L) && identical(R$good_file$label, "Load Settings"))
 check("a settings file with a value it cannot use is applied, and keeps its entry", identical(R$odd_file$added, 1L) && identical(R$odd_file$status, "ok"))
+check("Undo reads the kept settings back without a warning (blank number boxes are not reported as the wrong type)",
+      identical(R$undo_quiet$status, "ok") && !any(grepl("wrong type|clamped", c(R$undo_quiet$notes, R$undo_quiet$details))))
+check("that file shows ONE notice (the one that says what was ignored), and it carries the Undo link",
+      length(R$odd_file$notes) == 1L && grepl("wrong type", R$odd_file$notes) && isTRUE(R$odd_file$links))
 check("ten changes are kept, the oldest dropped, and Undo takes the newest",
       identical(R$cap, 10L) && identical(R$cap_labels, c("change 5", "change 14")) && identical(R$cap_after_one, 9L))
 check("the Undo buttons are not written into a settings file", !any(c("undo_last_change", "undo_last_toast") %in% R$saved_names))

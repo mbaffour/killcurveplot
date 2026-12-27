@@ -16747,6 +16747,14 @@ server <- function(input, output, session) {
   # v2.28.3: Load Settings "never touches your data, sample selection, or time filter": the time-filter switch and the
   # per-sample time windows are applied only when a PROJECT file is opened (load_ctx$project), never from a settings file
   load_ctx <- new.env(parent = emptyenv()); load_ctx$project <- FALSE
+  # v2.51.0: the notice a settings file already shows (old format, values clamped or ignored) carries the Undo link
+  # itself, so reading a file still shows ONE notice. load_ctx$undo_link is set by Load Settings while its entry is kept.
+  load_note <- function(msg, type, link = TRUE) {
+    if (isTRUE(load_ctx$undo_link) && isTRUE(link)) {
+      load_ctx$noted <- TRUE
+      showNotification(msg, action = actionLink("undo_last_toast", "Undo"), type = type, duration = 12, id = "kc_undo_toast")
+    } else showNotification(msg, type = type, duration = 10)
+  }
   load_ctx$undo <- FALSE   # v2.51.0: Undo reads its kept settings back: every sample (not only the selected ones) and the time windows too
   load_project <- function(path, name = basename(path)) {
     # the whole load is guarded: a file of any shape ends in a notification, never in an error that ends the session
@@ -17108,14 +17116,14 @@ server <- function(input, output, session) {
       rv$last_import <- list(kind = conv$kind, n_global = n_global, n_sample_settings = n_smp, n_ignored = n_ign,
                              ignored = c(names(conv$ignored), ignored_unknown), unselect = conv$unselect, notes = conv$notes,
                              samples = names(conv$s$sample_aesthetics), message = legacy_msg)
-      tryCatch(showNotification(legacy_msg, type = "message", duration = 10), error = function(e) invisible(NULL))
+      tryCatch(load_note(legacy_msg, "message", link = !(n_clamped > 0L || length(bad_type))), error = function(e) invisible(NULL))
     }
     if (n_clamped > 0L || length(bad_type)) {      # hardening / round 2: ONE notification for the values that were pulled into range or ignored
       adj_msg <- paste0(c(if (n_clamped > 0L) sprintf("%d setting%s %s out of range and clamped", n_clamped, if (n_clamped == 1L) "" else "s", if (n_clamped == 1L) "was" else "were"),
                           if (length(bad_type)) sprintf("%d setting%s the wrong type and %s ignored", length(bad_type), if (length(bad_type) == 1L) " had" else "s had", if (length(bad_type) == 1L) "was" else "were")),
                         collapse = "; ")
       adj_msg <- paste0(adj_msg, ".")
-      tryCatch(showNotification(adj_msg, type = "warning", duration = 10), error = function(e) invisible(NULL))
+      tryCatch(load_note(adj_msg, "warning"), error = function(e) invisible(NULL))
       details_html <- paste0(details_html %||% "", "<ul class='match-list'><li style='color:#856404'>", html_escape(adj_msg), "</li>",
                              if (length(bad_type)) paste0("<li style='color:#856404'>Ignored: ", html_escape(paste(utils::head(bad_type, 12), collapse = ", ")), if (length(bad_type) > 12) ", ..." else "", "</li>") else "",
                              "</ul>")
@@ -17141,11 +17149,15 @@ server <- function(input, output, session) {
   observeEvent(input$loadSettings, {
     req(input$loadSettings)
     kept <- undo_keep("Load Settings")
+    load_ctx$noted <- FALSE; load_ctx$undo_link <- isTRUE(kept); on.exit(load_ctx$undo_link <- FALSE, add = TRUE)
     load_settings_file(input$loadSettings$datapath)
     # a file that could not be read changed nothing: there is nothing to undo. One that failed part of the way may have
     # changed something, so its entry stays (a file with a few values it could not use is applied, and says so).
-    if (identical(rv$settings_status$type, "ok")) undo_offer("Settings file applied.")
-    else if (grepl("Nothing was changed", rv$settings_status$msg %||% "", fixed = TRUE)) undo_drop(kept)
+    # A notice the reader showed already carries the Undo link: no second one.
+    if (grepl("Nothing was changed", rv$settings_status$msg %||% "", fixed = TRUE)) {
+      undo_drop(kept); if (isTRUE(load_ctx$noted)) tryCatch(removeNotification("kc_undo_toast"), error = function(e) NULL)
+    } else if (isTRUE(load_ctx$noted)) invisible(NULL)
+    else if (identical(rv$settings_status$type, "ok")) undo_offer("Settings file applied.")
     else undo_offer("The settings file was applied in part.")
   })
   
@@ -17224,7 +17236,8 @@ server <- function(input, output, session) {
     st <- isolate(undo_stack()); if (!length(st)) return(invisible(FALSE))
     u <- st[[length(st)]]; undo_stack(st[-length(st)])
     f <- tempfile(fileext = ".json"); on.exit(unlink(f), add = TRUE)
-    ok <- tryCatch({ jsonlite::write_json(u$doc, f, auto_unbox = TRUE, digits = NA, pretty = FALSE); TRUE }, error = function(e) FALSE)
+    # a blank number box is written empty (blank = automatic), never as the text "NA"
+    ok <- tryCatch({ jsonlite::write_json(u$doc, f, auto_unbox = TRUE, digits = NA, na = "null", pretty = FALSE); TRUE }, error = function(e) FALSE)
     if (!ok) { showNotification("Could not undo: the earlier settings could not be written.", type = "error"); return(invisible(FALSE)) }
     tryCatch(removeNotification("kc_undo_toast"), error = function(e) NULL)
     load_ctx$undo <- TRUE; on.exit(load_ctx$undo <- FALSE, add = TRUE)
