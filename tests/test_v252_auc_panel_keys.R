@@ -8,6 +8,8 @@
 #     columns, then its names on more lines; measured at the size the panel is drawn at. A mean bar counts over its
 #     whole width. With no clear place the key goes where it covers the least, and a panel whose samples another panel
 #     names does not draw its key in the figure (alone it keeps it). The note under the figure says which panels.
+#   - in the pictures themselves (a panel drawn with its key and without it): nothing is under a key, or the note names
+#     its panel; a key measured alone for other columns is the size of the key of the figure built again
 #   - the downloaded key and the legend text follow the panels as placed; nothing changes with the key off (default),
 #     with a legend place set for the figure, or with the legend outside
 # Synthetic data only.
@@ -95,6 +97,7 @@ summary_of <- function(e) both(e, function(ty, si) list(
   after = vapply(si$plots, function(z) e$hits_of(z, si$panel_mm), 0), before = vapply(si$plots, function(z) e$hits_of(e$before(z, ty), si$panel_mm), 0),
   cols = vapply(si$plots, function(z) as.integer(attr(z, "kc_key_place")$k %||% 1L), 0L),
   wrapped = vapply(si$plots, function(z) isTRUE(attr(z, "kc_key_wrapped")), NA),
+  looked = !is.null(attr(si$plots, "kc_fit_mm")) || any(vapply(si$plots, function(z) !is.null(attr(z, "kc_key_entries")), NA)),      # were the keys measured?
   hidden = si$key_hidden, crowded = si$key_crowded, note = attr(srv(e, "generate_analysis_plot")(ty), "kc_key_note")))
 
 key_on <- function(e, lp = "inside-auto") e$S(analysis_key_on_axis_figure = TRUE, legend_position = lp)
@@ -106,6 +109,30 @@ for (ty in names(r)) { x <- r[[ty]]
   check(sprintf("%s in panels (short names): every key is inside its panel and covers none of its marks", ty), all(x$pos == "inside") && all(x$after == 0))
   check(sprintf("%s in panels (short names): nothing is left out or reported", ty), !length(x$hidden) && !length(x$crowded) && is.null(x$note))
 }
+# the same looked at in the picture alone (nothing of the app's own measuring): the panel drawn at its size with its key
+# and without it; the key is where the two differ. How many dark pixels of the picture without it are in that rectangle?
+ink_under_key <- function(z, pmm) {
+  shot <- function(p) { g <- env$fixed_panel_grob(p, pmm[1], pmm[2], wrap_legend = FALSE); sz <- attr(g, "size_mm")
+    cap <- ragg::agg_capture(width = sz[1], height = sz[2], units = "mm", res = 150, background = "white"); on.exit(grDevices::dev.off())
+    grid::grid.newpage(); grid::grid.draw(g); m <- cap(); matrix(toupper(substr(as.character(m), 1, 7)), nrow(m)) }
+  bare <- z + ggplot2::theme(legend.position = "none"); at <- attributes(z); for (n in setdiff(names(at), names(attributes(bare)))) attr(bare, n) <- at[[n]]
+  a <- shot(z); b <- shot(bare); d <- a != b; if (!any(d)) return(NA_integer_)
+  r <- range(which(rowSums(d) > 0)); k <- range(which(colSums(d) > 0)); sum(!(b[r[1]:r[2], k[1]:k[2]] %in% c("#FFFFFF", "WHITE")))
+}
+ru <- run_case(SHORT, function(e) { e$pick(e$v[1:4], e$v[5:8]); key_on(e) }, function(e) {
+  see <- function(...) { do.call(e$S, list(...)); srv(e, "session")$flushReact(); both(e, function(ty, si) { pm <- attr(srv(e, "auc_composite")(ty), "panel_mm")
+    note <- paste(attr(srv(e, "generate_analysis_plot")(ty), "kc_key_note"), collapse = " ")
+    data.frame(type = ty, ink = vapply(si$plots, ink_under_key, 0L, pmm = pm), named = vapply(si$levels, function(l) grepl(paste0("'", l, "'"), note, fixed = TRUE), NA)) }) }
+  reset <- lapply(srv(e, "auc_split_info")("auc")$plots, function(z) { b <- env$kc_with_scratch_device(function() ggplot2::ggplot_build(z)); full <- srv(e, "legend_box_as_drawn"); one <- srv(e, "legend_box_reset")
+    z2 <- z; z2$scales <- z$scales$clone(); for (sc in z2$scales$scales) if (inherits(sc, "ScaleDiscrete") && any(sc$aesthetics %in% c("colour", "fill", "shape", "linetype"))) sc$labels <- function(b) vapply(as.character(b), function(s) paste(env$wrap_even(s, 6), collapse = "\n"), "", USE.NAMES = FALSE)
+    max(abs(c(one(b, 2) - full(env$legend_with_rows(z, 2, row = FALSE)), one(b, 3) - full(env$legend_with_rows(z, 3, row = FALSE)), one(b, 1, 6) - full(z2), one(b, 2, 6) - full(env$legend_with_rows(z2, 2, row = FALSE))))) })
+  list(own = lapply(c(dot = "dot", box = "box", violin = "violin"), function(st) see(metric_style = st, facet_size_mode = "each")),
+       share = lapply(c(dot = "dot", bar = "bar", box = "box"), function(st) see(metric_style = st, auc_style = if (st == "bar") "bar" else "dot", facet_size_mode = "share")), reset = unlist(reset)) })
+if (nzchar(Sys.getenv("KC_SHOW"))) print(ru)
+own <- do.call(rbind, unlist(ru$own, recursive = FALSE)); shared <- do.call(rbind, unlist(ru$share, recursive = FALSE))
+check("panels of their own size, in the pictures: a key is drawn in every panel and nothing is under it (points, mean bars over their whole width, boxes, violins)", nrow(own) == 12L && all(own$ink %in% 0L))
+check("panels sharing the area (32 mm), in the pictures: nothing is under a key, or the note under the figure names its panel; some are named", nrow(shared) == 12L && all(shared$ink %in% 0L | shared$named) && any(shared$named & shared$ink > 0))
+check("a key measured alone, for two or three columns and with its names on more lines, is the size it has in the figure built again", length(ru$reset) == 2L && all(ru$reset < 0.01))
 check("metric summary in panels (short names): a key lay over a mark before (the check is not empty), and that key was moved",
       any(r$metric_summary$before > 0) && all(r$metric_summary$placed[r$metric_summary$before > 0]))
 
@@ -128,7 +155,7 @@ check("... the legend text names each sample on one line, as loaded", all(vapply
 
 # what must not change
 r_off <- run_case(LONG, function(e) { e$pick(e$v[1:4], e$v[5:8]); e$S(legend_position = "inside-auto") }, summary_of)       # the key switch off (the default)
-check("with the key off (the default) no panel has a key and nothing was looked for", all(unlist(lapply(r_off, function(x) x$pos)) == "none") &&
+check("with the key off (the default) no panel has a key and no key was measured (with it on they were)", !any(unlist(lapply(r_off, function(x) x$looked))) && all(unlist(lapply(r, function(x) x$looked))) && all(unlist(lapply(r_off, function(x) x$pos)) == "none") &&
         !any(unlist(lapply(r_off, function(x) x$placed))) && is.null(r_off$auc$note) && is.null(r_off$metric_summary$note))
 r_right <- run_case(LONG, function(e) { e$pick(e$v[1:4], e$v[5:8]); key_on(e, "right") }, summary_of)
 check("with the legend beside the figure each panel's key stays beside it", all(unlist(lapply(r_right, function(x) x$pos)) == "right") && !any(unlist(lapply(r_right, function(x) x$placed))))
