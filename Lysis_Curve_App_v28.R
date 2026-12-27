@@ -3653,7 +3653,8 @@ axis_text_overhang_mm <- function(g) {
       for (tg in texts(g$grobs[[i]])) {
         tg$vp <- NULL
         lr <- tryCatch(c(grid::convertX(grid::grobX(tg, "west"), "mm", valueOnly = TRUE), grid::convertX(grid::grobX(tg, "east"), "mm", valueOnly = TRUE)), error = function(e) c(NA, NA))
-        if (all(is.finite(lr))) over <- pmax(over, c(-(x0 + min(lr)), x0 + max(lr) - total))
+        # (2 % of the text's own reach on top: the device that draws the figure measures a font a little differently)
+        if (all(is.finite(lr))) { d <- c(-(x0 + min(lr)), x0 + max(lr) - total); over <- pmax(over, ifelse(d > 0, d + 0.02 * diff(range(lr)), d)) }
       }
       grid::popViewport()
     }
