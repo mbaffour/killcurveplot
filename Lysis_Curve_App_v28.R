@@ -11744,13 +11744,21 @@ ui <- fluidPage(lang = "en",
          function kcMarkAfig() {
            var host = document.getElementById('analysis_plot_svg'); if (!host) return;
            var data = kcAfigData(), svg = host.querySelector('svg'); if (!data || !svg) return;
+           // v2.52.1: this runs again on the same figure (page idle, tab shown, resize): what the last run marked is not read as given
+           svg.querySelectorAll('text').forEach(function(t) {
+             ['data-kc', 'data-kc-id', 'data-kc-more', 'data-kc-axis', 'data-kc-panel', 'aria-label'].forEach(function(a) { t.removeAttribute(a); });
+             t.classList.remove('kc-ed');
+           });
            var ids = data.ids || {}, ss = kcSamples(), P = null, vbb = svg.viewBox && svg.viewBox.baseVal, inPanel = kcTextPanels(svg, vbb, data.panels || []);
            // the samples a text can name: in a panel the samples of that panel, under the names they have there
            function look(t) {
              var q = inPanel(t); if (!q) return {g: -1, ss: ss};
              var p = data.panels[q.i], own = p.names || [];
-             return {g: q.i, ss: own.map(function(n) { return {name: String(n.name || '').trim(), id: n.id}; }).concat(ss.filter(function(o) {
-               return (p.samples || []).indexOf(o.id) >= 0 && !own.some(function(n) { return n.id === o.id; }); }))};
+             var here = ss.filter(function(o) { return (p.samples || []).indexOf(o.id) >= 0; });
+             function renamed(o) { return own.some(function(n) { return n.id === o.id; }); }
+             // a sample with a name of its own here is last under its other name: the panel's title can still be that one
+             return {g: q.i, ss: own.map(function(n) { return {name: String(n.name || '').trim(), id: n.id}; }).concat(
+               here.filter(function(o) { return !renamed(o); }), here.filter(renamed))};
            }
            if (vbb && vbb.width) {
              var A = vbb.width * vbb.height;

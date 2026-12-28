@@ -65,9 +65,13 @@ suppressWarnings(testServer(app, {
   # a sample called, in its panel, what a sample of the other panel is called everywhere
   S(kc_panel_sample_edit = list(panel = "Set 2", sample = v[3], field = "name", value = "Phage X", n = 7))
   get_it("others_name")
+  # each sample its own panel: the panel's title is the sample's name, also when the panel gives the sample another one
+  S(kc_panel_sample_edit = list(panel = "Set 2", sample = v[3], field = "name", value = "", n = 9)); S(facet_source = "each"); session$flushReact()
+  S(kc_panel_sample_edit = list(panel = "Phage Y", sample = v[3], field = "name", value = "Lysate 3", n = 10))
+  get_it("titles")
   get_it("single", facet_by_group = FALSE)
 }))
-check("the figure and its data are sent in every case", length(sent) == 17L && all(vapply(sent, function(x) nchar(x$svg) > 1000 && nchar(x$data) > 10, NA)))
+check("the figure and its data are sent in every case", length(sent) == 18L && all(vapply(sent, function(x) nchar(x$svg) > 1000 && nchar(x$data) > 10, NA)))
 
 # ── one legend for all the panels: what the main figure draws ───────────────────────────────────────────────────────
 has <- function(k, x) grepl(x, sent[[k]]$svg, ignore.case = TRUE)
@@ -99,11 +103,11 @@ nodes_of <- function(svg) {
 }
 funs <- c("kcNorm", "kcMarkWrapped", "kcRects", "kcMeasuredBoxes", "kcPanelAreas", "kcTextPanels", "kcMarkAfig"); src <- lapply(funs, js_fun)
 node <- Sys.which("node"); if (!nzchar(node) && file.exists(path.expand("~/.local/bin/node"))) node <- path.expand("~/.local/bin/node")
-if (!nzchar(node) || !requireNamespace("xml2", quietly = TRUE)) cat("SKIP: node or xml2 is not installed: the page functions are not run (17 checks)\n") else {
+if (!nzchar(node) || !requireNamespace("xml2", quietly = TRUE)) cat("SKIP: node or xml2 is not installed: the page functions are not run (18 checks)\n") else {
   js <- c(unlist(src), '
 var CASES = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8")), NOW = null, OUT = {};
 function E(d) { var a = {x: d.x, y: d.y, width: d.ws, height: d.h, transform: d.tr || null}; return {tagName: d.tag, textContent: d.s, getAttribute: function(k) { return a[k] === undefined || a[k] === null ? null : String(a[k]); },
-  setAttribute: function(k, v) { a[k] = v; }, removeAttribute: function(k) { delete a[k]; }, classList: {add: function() {}}, closest: function() { return d.clip ? {} : null; }, getBBox: function() { return {x: d.x, y: d.y, width: d.w, height: d.h}; }}; }
+  setAttribute: function(k, v) { a[k] = v; }, removeAttribute: function(k) { delete a[k]; }, classList: {add: function() {}, remove: function() {}}, closest: function() { return d.clip ? {} : null; }, getBBox: function() { return {x: d.x, y: d.y, width: d.w, height: d.h}; }}; }
 var document = {getElementById: function() { return NOW.host; }};
 function kcAfigData() { return NOW.data; }
 function kcSamples() { return NOW.samples; }
@@ -112,10 +116,11 @@ Object.keys(CASES).forEach(function(k) {
   var svg = {viewBox: {baseVal: {width: c.box[2], height: c.box[3]}}, getAttribute: function() { return c.spec; }, querySelectorAll: function(q) {
     return q === "rect" ? of("rect") : q === "text" ? of("text") : q === "rect, text" ? els : of("text").filter(function(e) { return e.getAttribute("data-kc") === "sample"; }); }};
   NOW = {samples: c.samples, data: JSON.parse(c.data), host: {querySelector: function() { return svg; }, querySelectorAll: function() { return of("text"); }}};
-  try { kcMarkAfig(); } catch (e) { OUT[k] = ["error " + e.message]; return; }
+  try { kcMarkAfig(); kcMarkAfig(); } catch (e) { OUT[k] = ["error " + e.message]; return; }
   OUT[k] = of("text").filter(function(e) { return e.getAttribute("data-kc") === "sample"; }).map(function(e) {
     return [e.textContent, e.getAttribute("data-kc-panel") || "-", e.getAttribute("data-kc-id"), e.getAttribute("data-kc-axis") ? "axis" : "-"].join("|"); });
 });
+// (kcMarkAfig runs again on the same figure whenever the page is idle: so it is run twice above)
 // the main figure asks without panels: only lines that start at one place are one name there, as before
 var two = [E({tag: "text", s: "Control", x: 100, y: 10, w: 40, h: 9}), E({tag: "text", s: "A", x: 117, y: 19, w: 6, h: 9}), E({tag: "text", s: "Phage", x: 200, y: 10, w: 40, h: 9}), E({tag: "text", s: "X", x: 200, y: 19, w: 6, h: 9})];
 kcMarkWrapped({querySelectorAll: function() { return two; }}, [{name: "Control A", id: "c"}, {name: "Phage X", id: "x"}]);
@@ -152,6 +157,8 @@ console.log(JSON.stringify(OUT));')
   z <- res$first_line %||% ""; z <- z[grepl("Set 2", z, fixed = TRUE)]
   check("a name whose first line is another sample's whole name in that panel: both lines are the longer name's sample", length(z) == 4L && sum(grepl(paste0("|", id("Phage Z"), "|"), z, fixed = TRUE)) == 2L && sum(grepl(paste0("|", id("Phage Y"), "|"), z, fixed = TRUE)) == 1L)
   check("a sample called in its panel what another sample is called elsewhere: the panel's sample", identical(ids_of("others_name", "Phage X"), mine))
+  check("each sample its own panel: the title opens the panel's sample, renamed in its panel or not", grepl(">Lysate 3<", sent$titles$svg) &&
+          identical(ids_of("titles", "Phage Y"), paste0("Phage Y:", id("Phage Y"))) && identical(ids_of("titles", "Lysate 3"), paste0("Phage Y:", id("Phage Y"))) && length(ids_of("titles", "Phage X")) == 2L)
   check("the main figure joins only lines that start at one place, as before (a panel's name on two centred lines is not a key's entry)", identical(res$main, c("-", "-", "x", "x")))
   check("one legend for all the panels, or one panel: a name opens the sample as it is in every figure", none("shared") && none("single"))
 }
