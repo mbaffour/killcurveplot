@@ -1,5 +1,86 @@
 # Changelog
 
+## v2.52.0 — 2026-12-27
+
+**Sample names and legends no longer cut off at the figure's edge; keys clear of the marks in the AUC figure and the
+metric summary drawn in panels.**
+
+- **Fixed: a slanted sample name was cut off at the figure's left edge.** When the names under a figure do not fit
+  side by side they are slanted, and a long name under the first sample then reached past the left edge of the figure
+  and lost its beginning, in the preview and in every export. This happened in the metric summary, time to threshold
+  and the AUC figure with slanted names, on their own, as panels and in a composed figure. The figure now grows by what
+  the name needs; the panel keeps its size. Of panels in a row only the first needs the room: the names of the others run
+  under the panel on their left. Where the width is set, the panels give up the room instead: the AUC figure on the
+  locked journal page keeps the page's size (the blank beside a square panel is used first), and panels fitted to a
+  journal column keep the column's width. Such a panel gives up to 40 % of the size it has without the room, but never
+  goes under 10 mm, nor so narrow that slanted names which stood apart lie on each other. Names that need more than that
+  make the figure wider than the column, and a notice says so. A figure whose names end clear of its edge is as it
+  was; one whose first name ended within about a millimetre of it is up to 2 mm wider, or its panel stands that much
+  further right on the journal page. (With *fit the export size* the figure cannot grow and the name can still be cut.)
+- **Fixed: names lying over each other under small panels.** The names under the AUC figure and the metric summary in
+  panels fitted to a journal column were laid out for a panel of its full size (65 mm), so under the 28 mm panels of a
+  column names of nine letters or more lay over one another. They are laid out for the size the column gives the panels
+  now: on two lines, or slanted. Names on the left of the AUC panels, which can take most of a narrow column, are slanted
+  under the panels instead when they would leave the panels less than 20 mm (with the names placed automatically). A
+  figure's own tick text size counts too: the metric summary and time to threshold were laid out for the general size.
+- **Fixed: a legend outside the panel could be cut off at the figure's edge.** A legend under, above or beside the
+  panel is centred on the panel, and a panel is rarely in the middle of its figure, so the last names of a legend
+  underneath could lie past the right edge, in the lysis curve and the analysis figures alike, also with short names.
+  The legend, with the frame round it if it has one, now moves by what it needs to stay inside, to a millimetre from the
+  edge; a legend that ends clear of the edge stays where it is (one that ended within a quarter of a millimetre of it
+  moves by about a millimetre). One with a name longer than the figure starts at the
+  figure's edge, so its keys and the start of the names are seen (the end is still cut). On the AUC figure's journal page
+  a legend underneath kept its one or two rows however long they were; it now takes the rows the page's width holds, and
+  the downloaded key has the same rows.
+- **The AUC figure's journal page.** When whole names and the key leave the panel less than 40 % of its set width or
+  height, the page is given up: the figure is drawn larger than the page with its panel at full size, and the notice says
+  so. This was the rule for a square panel and now holds for one that is not square too; that one also gives the page up
+  rather than get so narrow that names which stood apart lie on each other. The key is not taken off to make room for the
+  names, and the notice that a key was moved off the page is given only when it was.
+- **Fixed: empty rows under a key.** A key that no number of rows could make short enough, such as one with a long legend
+  title beside its names, was given sixteen rows, most of them empty (5 cm of blank paper). It now takes at most one row
+  for each name, and no more rows than make it shorter.
+- **Fixed: a wide number at the right end of the time or value axis** lost its last digit at the edge of the figure.
+- **AUC figure and metric summary in the main figure's panels: a panel's key clear of its marks.** With *Place the
+  key on the figure* ticked and the legend inside (*emptiest corner* or *a clear spot*), a panel's key went to the
+  corner holding the fewest marks, which could still lie over a mean bar or a sample's points. Now, as in the main
+  figure's panels and in a composed figure:
+  - the key moves to a place inside the panel that is clear of what the panel draws: anywhere clear in one column,
+    then two or three columns, then its names on more lines (a long name wrapped; clicking either line still opens
+    that sample's editor);
+  - it is measured at the size the panel is drawn at, and a mean bar, a box or the caps of a whisker count over their
+    whole width (the key used to be judged against the sample's centre only);
+  - with no clear place the key goes where it covers the least, and a panel whose samples another panel names in its
+    own key does not draw its key in the figure; downloaded on its own it keeps it. A note under the figure says
+    which panels; there is no pop-up.
+  - the downloaded key of each panel is the key that panel shows (columns and wrapped names included), and the legend
+    text names every sample on one line.
+  - Left as they were: the key switch off (the default), a legend beside or under the figure, a legend place set for
+    the figure itself, and a panel of more than four samples (its key stays beside the panel).
+
+**How it was checked.** Synthetic data. `tests/test_v252_auc_panel_keys.R` (36 checks): how far a name reaches past the
+edge before and after, and that the panel and a figure with short names keep their size; in the panels, the marks under
+each key before (more than none) and after (none), also in the drawn picture and for dots, boxes and violins, the size
+the keys are measured at against the size the panels are drawn at, the downloaded key against the key on the panel, the
+legend text, and what must not change. The rule for a panel with no clear place is checked on panels marked by hand: no
+data with four samples or fewer was found that leaves a key no clear place in a panel of the usual size.
+`tests/test_v252_real_figures.R` (36 checks) draws the real figures with long names (alone, on the locked page, fitted to
+a column, at the size of the export, with the legend underneath, above and beside) and looks at the picture's edges for
+anything cut off; it also covers what must stay as it was, keys in two columns in every style and the click on a wrapped
+name. `tests/test_v252_fitted_panels.R` (22 checks) draws panels fitted to a journal column with short and long names,
+one name or several under a panel: the figure as wide as the column, no name cut, covered or over another, the panels'
+smallest size, and the notice when the names need more than the column.
+
+Every figure of the five demo data sets was also exported from v2.51.0 and from this version in six set-ups (as it opens,
+in panels, after the journal preset, with the legend underneath, with it beside the panel, at the size of the export):
+528 of the 560 files are identical. The other 32 were looked at one by one: in each a legend or an axis number was cut off
+at the figure's edge, and now it is whole with 0.9 mm or more blank beside it. Sixteen figures with long names or a legend
+underneath were exported as PDF as well and measured in the same way.
+
+Redrawing takes as long as before (a lysis curve 0.1 s, the AUC figure 0.2 s, four AUC panels 1.2 s, with a key in each
+2.3 s), with one exception: where a key under the AUC figure now takes the figure off its journal page, on which it was
+cut off before, the figure is drawn again at its own size (0.2 to 0.4 s before, 0.5 to 0.9 s now).
+
 ## v2.51.0 — 2026-12-26
 
 **Undo for the changes one click makes, and the legend key in the PowerPoint.**
