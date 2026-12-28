@@ -32,7 +32,7 @@ synth <- function(nms) {
 }
 NM <- c("Control A", "Phage X", "Phage Y", "Phage Z")
 # two panels, the control in both; the control magenta and Phage Y under another name in the second only
-sent <- list()
+sent <- list(); shared_rest <- each_rest <- NULL
 suppressWarnings(testServer(app, {
   S <- session$setInputs; ingest_data(synth(NM), "Demo"); do.call(S, env$APP_DEFAULTS); v <- rv$od_vars
   S(selected_samples = v, main_tabs = "Analysis figures", analysis_type = "auc", analysis_metrics = "max_od", facet_by_group = TRUE, facet_source = "pick", facet_legends = "each", facet_n_panels = 2, analysis_panels = TRUE, panel_style_match = "own"); session$flushReact()
@@ -51,14 +51,31 @@ suppressWarnings(testServer(app, {
   get_it("metric", facet_ncol = NA, analysis_type = "metric_summary")
   get_it("fit", analysis_type = "auc", panel_size_mode = "fit", panel_square = FALSE)
   get_it("shared", panel_size_mode = "fixed", panel_square = TRUE, analysis_key_on_axis_figure = FALSE, facet_legends = "shared")
+  # what else is drawn or copied of one panel then: as the whole figure
+  tab <- main_data_table(); one_p <- tryCatch(main_group_plots(2L)[["main_by_group:Set 2"]], error = function(e) NULL)
+  shared_rest <<- list(table = unlist(lapply(tab, as.character)), alone = unique(unlist(lapply(ggplot2::ggplot_build(one_p)$data, function(d) toupper(d$colour)))))
+  S(facet_legends = "each"); session$flushReact()
+  each_rest <<- list(table = unlist(lapply(main_data_table(), as.character)), alone = unique(unlist(lapply(ggplot2::ggplot_build(main_group_plots(2L)[["main_by_group:Set 2"]])$data, function(d) toupper(d$colour)))))
+  # one name for a different sample in each panel, and a name whose first line is another sample's name in its panel
+  S(kc_panel_sample_edit = list(panel = "Set 1", sample = v[2], field = "name", value = "Treated with phage lysate", n = 3)); S(kc_panel_sample_edit = list(panel = "Set 2", sample = v[3], field = "name", value = "Treated with phage lysate", n = 4))
+  get_it("same_name", auc_orientation = "below")
+  get_it("same_name_key", analysis_key_on_axis_figure = TRUE); S(analysis_key_on_axis_figure = FALSE)
+  S(kc_panel_sample_edit = list(panel = "Set 2", sample = v[3], field = "name", value = "Phage T7", n = 5)); S(kc_panel_sample_edit = list(panel = "Set 1", sample = v[2], field = "name", value = "", n = 8)); S(kc_panel_sample_edit = list(panel = "Set 2", sample = v[4], field = "name", value = "Phage T7 with MOI 0.01", n = 6))
+  get_it("first_line")
+  # a sample called, in its panel, what a sample of the other panel is called everywhere
+  S(kc_panel_sample_edit = list(panel = "Set 2", sample = v[3], field = "name", value = "Phage X", n = 7))
+  get_it("others_name")
   get_it("single", facet_by_group = FALSE)
 }))
-check("the figure and its data are sent in every case", length(sent) == 13L && all(vapply(sent, function(x) nchar(x$svg) > 1000 && nchar(x$data) > 10, NA)))
+check("the figure and its data are sent in every case", length(sent) == 17L && all(vapply(sent, function(x) nchar(x$svg) > 1000 && nchar(x$data) > 10, NA)))
 
 # ── one legend for all the panels: what the main figure draws ───────────────────────────────────────────────────────
 has <- function(k, x) grepl(x, sent[[k]]$svg, ignore.case = TRUE)
 check("a legend in each panel: the panel's own colour and name are drawn", has("below", "#C000C0") && has("below", ">Lysate 3<") && !has("below", ">Phage Y<"))
 check("one legend for all the panels: they are not (the main figure does not draw them either)", !has("shared", "#C000C0") && !has("shared", ">Lysate 3<") && has("shared", ">Phage Y<"))
+
+check("... nor does the panel alone or the copied data of the main figure draw or name them so; with a legend in each panel they do",
+      !("#C000C0" %in% shared_rest$alone) && !("Lysate 3" %in% shared_rest$table) && "Phage Y" %in% shared_rest$table && "#C000C0" %in% each_rest$alone && "Lysate 3" %in% each_rest$table)
 
 # ── the page's own functions on what was sent ───────────────────────────────────────────────────────────────────────
 rt <- htmltools::renderTags(env$ui); h <- paste(rt$head, rt$html)
@@ -82,7 +99,7 @@ nodes_of <- function(svg) {
 }
 funs <- c("kcNorm", "kcMarkWrapped", "kcRects", "kcMeasuredBoxes", "kcPanelAreas", "kcTextPanels", "kcMarkAfig"); src <- lapply(funs, js_fun)
 node <- Sys.which("node"); if (!nzchar(node) && file.exists(path.expand("~/.local/bin/node"))) node <- path.expand("~/.local/bin/node")
-if (!nzchar(node) || !requireNamespace("xml2", quietly = TRUE)) cat("SKIP: node or xml2 is not installed: the page functions are not run (12 checks)\n") else {
+if (!nzchar(node) || !requireNamespace("xml2", quietly = TRUE)) cat("SKIP: node or xml2 is not installed: the page functions are not run (17 checks)\n") else {
   js <- c(unlist(src), '
 var CASES = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8")), NOW = null, OUT = {};
 function E(d) { var a = {x: d.x, y: d.y, width: d.ws, height: d.h, transform: d.tr || null}; return {tagName: d.tag, textContent: d.s, getAttribute: function(k) { return a[k] === undefined || a[k] === null ? null : String(a[k]); },
@@ -99,6 +116,10 @@ Object.keys(CASES).forEach(function(k) {
   OUT[k] = of("text").filter(function(e) { return e.getAttribute("data-kc") === "sample"; }).map(function(e) {
     return [e.textContent, e.getAttribute("data-kc-panel") || "-", e.getAttribute("data-kc-id"), e.getAttribute("data-kc-axis") ? "axis" : "-"].join("|"); });
 });
+// the main figure asks without panels: only lines that start at one place are one name there, as before
+var two = [E({tag: "text", s: "Control", x: 100, y: 10, w: 40, h: 9}), E({tag: "text", s: "A", x: 117, y: 19, w: 6, h: 9}), E({tag: "text", s: "Phage", x: 200, y: 10, w: 40, h: 9}), E({tag: "text", s: "X", x: 200, y: 19, w: 6, h: 9})];
+kcMarkWrapped({querySelectorAll: function() { return two; }}, [{name: "Control A", id: "c"}, {name: "Phage X", id: "x"}]);
+OUT.main = two.map(function(e) { return e.getAttribute("data-kc-id") || "-"; });
 console.log(JSON.stringify(OUT));')
   smp <- data.frame(name = NM, id = vapply(NM, env$safe_id, ""), sample = NM)
   f <- tempfile(fileext = ".js"); d <- tempfile(fileext = ".json"); writeLines(enc2utf8(js), f, useBytes = TRUE)
@@ -124,6 +145,14 @@ console.log(JSON.stringify(OUT));')
   check("at the size of the export, without square boxes: the same", identical(bare("fit"), want(2)))
   none <- function(k) length(res[[k]]) > 0L && all(grepl("|-|", res[[k]], fixed = TRUE))
   check("a name wrapped onto two centred lines under the panel opens its sample from either line", grepl(">Control<", sent$single$svg) && identical(res$single[1:2], c("Control|-|Control_A|axis", "A|-|Control_A|axis")))
+  ids_of <- function(k, s) sub("^[^|]*\\|([^|]*)\\|([^|]*)\\|.*$", "\\1:\\2", grep(paste0("^(", s, ")\\|"), res[[k]] %||% "", value = TRUE))
+  mine <- c(paste0("Set 1:", id("Phage X")), paste0("Set 2:", id("Phage Y")))
+  check("one name for a different sample in each panel, on two lines: each panel's own sample", grepl(">Treated with<", sent$same_name$svg) && identical(ids_of("same_name", "Treated with|phage lysate"), rep(mine, each = 2)))
+  check("... in the keys too", identical(unique(ids_of("same_name_key", "Treated with.*|phage lysate")), mine))
+  z <- res$first_line %||% ""; z <- z[grepl("Set 2", z, fixed = TRUE)]
+  check("a name whose first line is another sample's whole name in that panel: both lines are the longer name's sample", length(z) == 4L && sum(grepl(paste0("|", id("Phage Z"), "|"), z, fixed = TRUE)) == 2L && sum(grepl(paste0("|", id("Phage Y"), "|"), z, fixed = TRUE)) == 1L)
+  check("a sample called in its panel what another sample is called elsewhere: the panel's sample", identical(ids_of("others_name", "Phage X"), mine))
+  check("the main figure joins only lines that start at one place, as before (a panel's name on two centred lines is not a key's entry)", identical(res$main, c("-", "-", "x", "x")))
   check("one legend for all the panels, or one panel: a name opens the sample as it is in every figure", none("shared") && none("single"))
 }
 

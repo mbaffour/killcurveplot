@@ -14,7 +14,8 @@
   figure, in panels or not).
 - **Fixed: with one legend for all the panels, these two figures still used the colours and names set for single
   panels**, which the main figure does not draw then and whose boxes are off the page. They now look like the main figure.
-  The settings are kept and are back with a legend in each panel.
+  So do a panel of the main figure on its own (download, ZIP, animation, composed figure) and the copied data, which used
+  the panel's own look when the figure did not. The settings are kept and are back with a legend in each panel.
 - The notice about a figure wider than its journal column blamed the sample names alone. When keys beside the panels take
   the room too, it says so and what helps.
 
