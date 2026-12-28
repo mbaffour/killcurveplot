@@ -91,8 +91,11 @@ run_case <- function(names, setup, read, lys = LYS) {
 }
 srv <- function(e, nm) get(nm, envir = e, inherits = TRUE)        # a function of the app's server, from inside the session
 both <- function(e, f) setNames(lapply(c("auc", "metric_summary"), function(ty) f(ty, srv(e, "auc_split_info")(ty))), c("auc", "metric_summary"))
+# the size a panel has in the figure: its cell in the first of the panel figures that the composed one is put together from
+panel_cell_mm <- function(fig) { g <- attr(fig, "items")[[1]]; i <- which(grepl("^panel", g$layout$name))[1]
+  c(grid::convertWidth(g$widths[g$layout$l[i]], "mm", valueOnly = TRUE), grid::convertHeight(g$heights[g$layout$t[i]], "mm", valueOnly = TRUE)) }
 summary_of <- function(e) both(e, function(ty, si) list(
-  n = length(si$plots), pmm = si$panel_mm, drawn = attr(srv(e, "auc_composite")(ty), "panel_mm"),
+  n = length(si$plots), pmm = si$panel_mm, drawn = panel_cell_mm(srv(e, "auc_composite")(ty)),
   pos = vapply(si$plots, e$pos, ""), placed = vapply(si$plots, function(z) !is.null(attr(z, "kc_key_place")), NA),
   after = vapply(si$plots, function(z) e$hits_of(z, si$panel_mm), 0), before = vapply(si$plots, function(z) e$hits_of(e$before(z, ty), si$panel_mm), 0),
   cols = vapply(si$plots, function(z) as.integer(attr(z, "kc_key_place")$k %||% 1L), 0L),
@@ -105,7 +108,7 @@ key_on <- function(e, lp = "inside-auto") e$S(analysis_key_on_axis_figure = TRUE
 # short names, two samples high and two low in each panel: the emptiest corner still lay over a mean bar
 r <- run_case(SHORT, function(e) { e$pick(e$v[1:4], e$v[5:8]); key_on(e) }, summary_of)
 for (ty in names(r)) { x <- r[[ty]]
-  check(sprintf("%s in panels (short names): the size the keys are measured at is the size the panels are drawn at", ty), isTRUE(all.equal(unname(x$pmm), unname(x$drawn))))
+  check(sprintf("%s in panels (short names): the size the keys are measured at is the size the panels are drawn at", ty), length(x$drawn) == 2L && all(x$drawn > 5) && isTRUE(all.equal(unname(x$pmm), unname(x$drawn))))
   check(sprintf("%s in panels (short names): every key is inside its panel and covers none of its marks", ty), all(x$pos == "inside") && all(x$after == 0))
   check(sprintf("%s in panels (short names): nothing is left out or reported", ty), !length(x$hidden) && !length(x$crowded) && is.null(x$note))
 }
@@ -125,7 +128,8 @@ ru <- run_case(SHORT, function(e) { e$pick(e$v[1:4], e$v[5:8]); key_on(e) }, fun
     data.frame(type = ty, ink = vapply(si$plots, ink_under_key, 0L, pmm = pm), named = vapply(si$levels, function(l) grepl(paste0("'", l, "'"), note, fixed = TRUE), NA)) }) }
   reset <- lapply(srv(e, "auc_split_info")("auc")$plots, function(z) { b <- env$kc_with_scratch_device(function() ggplot2::ggplot_build(z)); full <- srv(e, "legend_box_as_drawn"); one <- srv(e, "legend_box_reset")
     z2 <- z; z2$scales <- z$scales$clone(); for (sc in z2$scales$scales) if (inherits(sc, "ScaleDiscrete") && any(sc$aesthetics %in% c("colour", "fill", "shape", "linetype"))) sc$labels <- function(b) vapply(as.character(b), function(s) paste(env$wrap_even(s, 6), collapse = "\n"), "", USE.NAMES = FALSE)
-    max(abs(c(one(b, 2) - full(env$legend_with_rows(z, 2, row = FALSE)), one(b, 3) - full(env$legend_with_rows(z, 3, row = FALSE)), one(b, 1, 6) - full(z2), one(b, 2, 6) - full(env$legend_with_rows(z2, 2, row = FALSE))))) })
+    apart <- function(a, b) if (length(a) == 2L && length(b) == 2L && all(c(a, b) > 1)) max(abs(a - b)) else Inf      # (nothing measured is not the same size)
+    max(apart(one(b, 2), full(env$legend_with_rows(z, 2, row = FALSE))), apart(one(b, 3), full(env$legend_with_rows(z, 3, row = FALSE))), apart(one(b, 1, 6), full(z2)), apart(one(b, 2, 6), full(env$legend_with_rows(z2, 2, row = FALSE)))) })
   list(own = lapply(c(dot = "dot", box = "box", violin = "violin"), function(st) see(metric_style = st, facet_size_mode = "each")),
        share = lapply(c(dot = "dot", bar = "bar", box = "box"), function(st) see(metric_style = st, auc_style = if (st == "bar") "bar" else "dot", facet_size_mode = "share")), reset = unlist(reset)) })
 if (nzchar(Sys.getenv("KC_SHOW"))) print(ru)

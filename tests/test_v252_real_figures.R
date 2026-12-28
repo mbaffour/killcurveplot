@@ -3,12 +3,12 @@
 # checks the measuring and the keys in panels)
 #   - metric summary, time to threshold and the AUC figure on their own (square panel, the locked journal page, its own
 #     size): the first name is whole; the panel keeps its size and the figure grows, the locked page keeps its size unless
-#     that leaves a wide panel under 40 % of its size or its names on one another
+#     that leaves a wide panel under 40 % of its size or its names on one another; so it is with a single name
 #   - a legend under, above or beside a figure stays inside it (moved where the panel is off centre; on the AUC figure's page
 #     in the rows the page's width holds, the page given up when that leaves the panel too little), and the downloaded key
 #     has the same rows; names and legends that were whole stay where they were; a legend's frame is whole too, and a legend
 #     longer than the figure starts inside it
-#   - the AUC page with a key under it is not measured more than a few times
+#   - the AUC page with a key under it is not measured more than a few times; that a key was taken off is said when it was
 #   - panels fitted to a journal column are the column's width (more in tests/test_v252_fitted_panels.R); at the size of the
 #     export no key is lost to room that the names are not given
 #   - a key in two columns is one legend in every style, and the downloaded key is the same
@@ -113,6 +113,15 @@ for (nm in c("ms", "ttt", "auc_sq", "auc_free", "auc_own"))
         !any(ra[[nm]]$ink) && ra[[nm]]$over[1] > 3)
 check("... on the locked page the page keeps its size; elsewhere the panel keeps its 65 mm and the figure grows",
       isTRUE(all.equal(unname(ra$auc_free$size), unname(ra$page))) && all(vapply(ra[c("ms", "ttt", "auc_own")], function(x) isTRUE(all.equal(unname(x$panel), c(65, 65))) && x$size[1] > 85, NA)))
+# a single slanted name (one of two samples lyses; one sample in the AUC figure): its far end was taken for where a level line
+# from its middle leaves it, and it was still cut off
+SIXTY <- paste0(substr(c("Uninfected culture grown overnight in rich broth and diluted in the morning", "Phage X at a multiplicity of ten, added to a culture at an optical density of a fifth"), 1, 58), sprintf("%02d", 1:2))
+r1n <- run_case(SIXTY, function(e) e$S(analysis_metrics = "lysis_time", auc_orientation = "angled", auc_lock_size = FALSE), function(e) {
+  fig <- function(ty) { g <- srv(e, "fixed_figure")(srv(e, "generate_analysis_plot")(ty), ty); list(ink = edge_ink(g), over = attr(g, "overhang_mm"), panel = attr(g, "panel_mm"), n = nrow(env$axis_names_mm(g))) }
+  ms <- fig("metric_summary"); e$S(selected_samples = e$v[2]); flush(e); list(ms = ms, auc = fig("auc")) }, lys = c(NA, 60))
+if (nzchar(Sys.getenv("KC_SHOW"))) print(r1n)
+check("alone, one slanted 60-character name (metric summary of the time of lysis, AUC figure of one sample): it is whole, the panel keeps its size",
+      all(vapply(r1n, function(x) x$n == 1L && !any(x$ink) && x$over[1] > 5 && isTRUE(all.equal(unname(x$panel), c(65, 65))), NA)))
 FOURTEEN <- paste0(rep(substr(MID30, 1, 26), 2)[1:14], sprintf("%02d", 1:14))      # 28 characters each
 gu <- list(low = free(LONG[1:4], 4), many = free(FOURTEEN, 14))
 if (nzchar(Sys.getenv("KC_SHOW"))) { print(ra$auc_free); print(gu) }
@@ -143,12 +152,21 @@ AT20 <- c("Uninfected culture01", "Phage X at a multi02", "Phage Y at a multi03"
 rp <- run_case(AT20, function(e) { e$S(auc_orientation = "angled"); key_on(e) }, function(e) {
   said <- character(0); assign("showNotification", function(ui, ...) { said <<- c(said, as.character(ui)); invisible(NULL) }, envir = env); on.exit(assign("showNotification", function(ui, ...) invisible(NULL), envir = env))
   lapply(list(under_square = c("bottom", TRUE), under_wide = c("bottom", FALSE), beside_square = c("right", TRUE), beside_wide = c("right", FALSE)), function(v) {
-    e$S(legend_position = v[1], panel_square = as.logical(v[2])); flush(e); said <<- character(0); g <- srv(e, "fixed_figure")(srv(e, "generate_analysis_plot")("auc"), "auc")
+    e$S(legend_position = v[1], panel_square = as.logical(v[2])); flush(e); said <<- character(0); seen <- srv(e, "guard_seen"); rm(list = ls(seen, all.names = TRUE), envir = seen); g <- srv(e, "fixed_figure")(srv(e, "generate_analysis_plot")("auc"), "auc")
     list(ink = edge_ink(g), top = edge_ink(g, side = "rows"), size = attr(g, "size_mm"), panel = attr(g, "panel_mm"), box = env$kc_with_scratch_device(function() srv(e, "guide_box_mm")(g)), said = paste(said, collapse = " ")) }) })
 if (nzchar(Sys.getenv("KC_SHOW"))) print(rp)
 check("20-character names slanted under the AUC figure with a key under or beside it: whole, with their key and axis title, on a figure larger than the page (square and wide panel)",
       all(vapply(rp, function(x) !any(x$ink) && !any(x$top) && !is.null(x$box) && x$size[2] > 65 && isTRUE(all.equal(unname(x$panel), c(65, 65))), NA)))
-check("... and the notice names the key as well as the names", any(vapply(rp, function(x) grepl("sample names and the key leave too little room", x$said, fixed = TRUE), NA)))
+check("... and the notice names the key as well as the names", all(vapply(rp, function(x) grepl("sample names and the key leave too little room", x$said, fixed = TRUE), NA)))
+# a key beside the figure that would leave the axes too little of the page is taken off, and a notice says so; where the page is
+# given up (longer names) the figure has its key, and nothing says that it went
+key_said <- function(names, lp) run_case(names, function(e) { e$S(selected_samples = e$v, auc_orientation = "angled"); key_on(e, lp) }, function(e) {
+  said <- character(0); assign("showNotification", function(ui, ...) { said <<- c(said, as.character(ui)); invisible(NULL) }, envir = env); on.exit(assign("showNotification", function(ui, ...) invisible(NULL), envir = env))
+  g <- srv(e, "fixed_figure")(srv(e, "generate_analysis_plot")("auc"), "auc"); list(size = attr(g, "size_mm"), key = !is.null(env$kc_with_scratch_device(function() srv(e, "guide_box_mm")(g))), off = any(grepl("key moved off the page", said, fixed = TRUE))) }, lys = LYS[seq_along(names)])
+ks <- list(on_page = key_said(paste0(substr(MID30[1:3], 1, 23), sprintf("%02d", 1:3)), "right"), given_up = key_said(LONG[1:3], "bottom"))
+if (nzchar(Sys.getenv("KC_SHOW"))) print(ks)
+check("a key taken off the AUC figure's page is said to be; one that is drawn, as the page is given up, is not",
+      isTRUE(all.equal(unname(ks$on_page$size), c(84, 65))) && !ks$on_page$key && ks$on_page$off && ks$given_up$size[2] > 65 && ks$given_up$key && !ks$given_up$off)
 # a key of twelve names is not tried row by row
 times <- NULL
 suppressWarnings(testServer(app, {

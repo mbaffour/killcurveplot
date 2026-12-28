@@ -3676,7 +3676,10 @@ axis_text_past_mm <- function(g, page_w = NULL, panel_w = NULL, room = c(0, 0)) 
       grid::pushViewport(grid::viewport(x = grid::unit(0, "mm"), width = grid::unit(pw, "mm"), just = "left"))
       for (tg in Filter(function(z) inherits(z, "text"), kc_leaf_grobs(g$grobs[[i]]))) {
         tg$vp <- NULL
-        lr <- tryCatch(c(grid::convertX(grid::grobX(tg, "west"), "mm", valueOnly = TRUE), grid::convertX(grid::grobX(tg, "east"), "mm", valueOnly = TRUE)), error = function(e) c(NA, NA))
+        # its middle and half its width on either side (grobX() of a single slanted name is where a level line from its
+        # middle leaves it, not where the name ends)
+        lr <- tryCatch(mean(c(grid::convertX(grid::grobX(tg, "west"), "mm", valueOnly = TRUE), grid::convertX(grid::grobX(tg, "east"), "mm", valueOnly = TRUE))) +
+                         c(-0.5, 0.5) * grid::convertWidth(grid::grobWidth(tg), "mm", valueOnly = TRUE), error = function(e) c(NA, NA))
         # (2 % of the text's own reach on top: the device that draws the figure measures a font a little differently)
         if (all(is.finite(lr))) { d <- c(-(x0 + min(lr)), x0 + max(lr) - total); past <- pmax(past, ifelse(d > 0, d + 0.02 * diff(range(lr)), d)) }
       }
@@ -3787,8 +3790,8 @@ names_run_under <- function(g, left) {
   }), error = function(e) FALSE)
 }
 # The panel size at which a figure (a gtable with panels of `d` mm) is `width` mm wide: slanted names need more room beside
-# smaller panels, so the size is looked for until it stays. attr "wide": the names leave less than a panel needs, so the
-# figure is wider than that.
+# smaller panels, so the size is looked for until it stays. (Where the names leave less than a panel needs, the figure is
+# wider than that.)
 fit_figure_panels <- function(g, d, width, max_h, nc, nr) kc_with_svg_device({
   at <- function(z, ps) fit_panel_size(width, max_h, d, attr(z, "size_mm") - c(nc * ps[1], nr * ps[2]), nc, nr)
   bare <- at(without_axis_room(g), d)
@@ -3798,8 +3801,7 @@ fit_figure_panels <- function(g, d, width, max_h, nc, nr) kc_with_svg_device({
 # names need to stand apart, at(size) = the size that is left when the panels are `size` mm.
 fit_beside_names <- function(bare, need, at) {
   ps <- bare; for (pass in 1:8) { new <- at(ps); done <- max(abs(new - ps)) < 0.02; ps <- new; if (done) break }
-  least <- least_named_panel_mm(bare[1], need); if (ps[1] >= least - 0.02) return(ps)
-  structure(bare * least / bare[1], wide = TRUE)
+  least <- least_named_panel_mm(bare[1], need); if (ps[1] >= least - 0.02) ps else bare * least / bare[1]
 }
 # v2.52.0: where what a legend (a guide box) draws starts and ends inside it, in mm from its left edge (row = TRUE) or its
 # top. Its columns do not say it: they are measured on pdf(NULL), whose Arial is up to 7 % narrower than the letters that
@@ -19278,8 +19280,11 @@ server <- function(input, output, session) {
     }
     rv$panel_cfg[[k]] <- cfg
   })
+  say_key_off <- function() guard_notify("cell_key","Outside key moved off the page to keep the axes readable. Save the legend key or Figure kit, or use a wider layout.")
   # Measure the non-data part on the export device. Keep the original plots for key downloads.
-  fit_cell <- function(pg, mm, seen = NULL) {      # v2.52.0: seen: an environment that gets the figure it measured ($g, panel 40 x 40 mm)
+  # v2.52.0: seen: an environment that gets the figure it measured ($g, panel 40 x 40 mm) and whether the key went ($key_off:
+  # the caller says so, once it is known that the figure stays on the page)
+  fit_cell <- function(pg, mm, seen = NULL) {
     if (!inherits(pg,"ggplot") || !is.null(attr(pg,"matrix_legend")) ||
         isTRUE(attr(pg,"kc_fig_type") %in% c("heatmap","phenotype_heatmap"))) return(pg)
     side <- pg$theme$legend.position %||% "right"
@@ -19297,7 +19302,7 @@ server <- function(input, output, session) {
       extra0 <- around(g0)
       if (length(extra0)!=2L || any(!is.finite(extra0))) extra0 <- c(0,0)
       if (!any(short & (extra0 < extra - 0.5))) return(pg)
-      guard_notify("cell_key","Outside key moved off the page to keep the axes readable. Save the legend key or Figure kit, or use a wider layout.")
+      if (is.environment(seen)) seen$key_off <- TRUE else say_key_off()
       pg <- pg + theme(legend.position="none")
       if (mm[1] < 60 && is.null(attr(pg,"kc_fig_type"))) {   # v2.44.1: the minor ticks stay (their guide thins the labels too)
         xg <- tryCatch(pg$scales$get_scales("x")$guide, error = function(e) NULL)
@@ -19358,7 +19363,7 @@ server <- function(input, output, session) {
     out <- compose_fixed_figure(items, ncol = nc, tag_size = tsz, font = fnt, tag_case = tag_case, tags_on = tags_on,
                                 tag_labels = tag_labels, whole_tag = whole, whole_size = nin("panel_label_size", 8))
     attr(out, "panel_mm") <- attr(items[[1]], "panel_mm"); attr(out, "n_panels") <- n
-    if (startsWith(fsm, "fit_") && is.numeric(attr(pd, "wide"))) say_wider_than_column(attr(pd, "wide"), out)
+    if (startsWith(fsm, "fit_") && kind != "main") say_wider_than_column(fit_column_mm()[1], out, items)
     for (nm in names(key_hidden)) { k <- match(nm, names(plots)); if (!is.na(k)) items[[k]] <- fixed_panel_grob(alone[[nm]], pd[1], pd[2]) }   # v2.50.0: on its own a panel keeps its key
     attr(out, "items") <- items   # v2.39.0: each panel as it is drawn in the figure (one panel downloaded on its own)
     key_notes(out)
@@ -20569,7 +20574,7 @@ server <- function(input, output, session) {
     # when names that stood clear of one another would lie on each other in the narrower panel
     small <- if (square_boxes()) !is.finite(side) || side < max(10, 0.4 * d[1])
              else (names_reach && !page_holds(probe,left,least,bare)) || (isFALSE(wrap$row) && !isTRUE(left[1] >= least[1])) || (isTRUE(wrap$row) && !isTRUE(left[2] >= least[2]))
-    list(p=pg,page=page,side=side,wrap=wrap,small=small,key=length(box) > 0,least=least)
+    list(p=pg,page=page,side=side,wrap=wrap,small=small,key=length(box) > 0,least=least,key_off=isTRUE(seen$key_off))
   }
   # does the page leave a panel that gives up room for long names enough? g: the figure, left: the panel (mm) on the page,
   # least: the smallest that is still read, bare: its width without that room
@@ -20598,6 +20603,7 @@ server <- function(input, output, session) {
                                          "Shorter display names, or a larger page, bring it back onto the page."), "message")
         return(fixed_panel_grob(p, d[1], d[2]))
       }
+      if (isTRUE(on$key_off)) say_key_off()
       attr(g,"size_mm") <- on$page; attr(g,"kc_legend_wrap") <- on$wrap
       return(g)
     }
@@ -20608,9 +20614,8 @@ server <- function(input, output, session) {
       lay <- g0$layout[grepl("^panel", g0$layout$name), , drop = FALSE]
       nc <- length(unique(lay$l)); nr <- length(unique(lay$t)); sz <- attr(g0, "size_mm")
       if (nc >= 1L && nr >= 1L && length(sz) == 2L && all(is.finite(sz))) {
-        ps <- fit_figure_panels(g0, d, fit[["width"]], fit[["max_h"]], nc, nr); g <- fixed_panel_grob(p, ps[1], ps[2])
-        if (isTRUE(attr(ps, "wide"))) say_wider_than_column(fit[["width"]], g)
-        return(g)
+        ps <- fit_figure_panels(g0, d, fit[["width"]], fit[["max_h"]], nc, nr)
+        return(fixed_panel_grob(p, ps[1], ps[2]))
       }
       return(g0)
     }
@@ -21840,7 +21845,8 @@ server <- function(input, output, session) {
         # v2.45.0: the names from their measured widths: horizontal when they fit their facet (a long name on two lines),
         # else turned 45 degrees; never staggered onto two rows
         ms_w   <- if (is.numeric(panel_w_mm) && length(panel_w_mm) == 1L && is.finite(panel_w_mm)) panel_w_mm else figure_panel_width_mm("metric_summary", length(mets))
-        ms_lay <- axis_name_layout(levels(long$sample), ms_w / (nlevels(long$sample) + 0.2), afig_tick_pt(type),
+        ms_lv  <- if (isTRUE(attr(ms_w, "fitted"))) levels(droplevels(long$sample)) else levels(long$sample)      # v2.52.0: (a sample without a value has no name under it)
+        ms_lay <- axis_name_layout(ms_lv, name_slot_mm(ms_w, length(ms_lv)), afig_tick_pt(type),
                                    { f <- sel1("font_family", "Arial"); if (f %in% c("sans", "serif", "mono")) "" else f },
                                    if (identical(orient_over, "angled")) "angled" else "auto")
         ms_fits <- isTRUE(ms_lay$fits)
@@ -22837,7 +22843,7 @@ server <- function(input, output, session) {
         orient <- sel1("auc_orientation","auto")
         tick_pt <- afig_tick_pt("auc")
         fam <- sel1("font_family", "Arial"); if (fam %in% c("sans", "serif", "mono")) fam <- ""
-        slot <- (if (is.numeric(panel_w_mm) && length(panel_w_mm) == 1L && is.finite(panel_w_mm)) panel_w_mm else auc_panel_width_mm()) / (nlevels(long$sample) + 0.2)
+        slot <- name_slot_mm(if (is.numeric(panel_w_mm) && length(panel_w_mm) == 1L && is.finite(panel_w_mm)) panel_w_mm else auc_panel_width_mm(), nlevels(long$sample))
         lay <- axis_name_layout(levels(long$sample), slot, tick_pt, fam,
                                 if (identical(orient_over, "angled")) "angled" else if (orient %in% c("angled", "vertical")) orient else "auto")
         # Automatic keeps the area on the y-axis: names below (as they are, on two lines, or turned 45 degrees). They go on
@@ -23440,13 +23446,17 @@ server <- function(input, output, session) {
       if (any(vapply(items, function(g) sum(attr(g, "overhang_mm") %||% 0) > 0 || max(axis_text_past_mm(g, panel_w = pd[1])) > 0.05, NA)))
         pd <- fit_beside_names(pd, max(vapply(items, slanted_names_need_mm, 0)), function(ps) fit_at(lapply(items, figure_outline_at, from = d, to = ps), ps))
     })
-    if (isTRUE(attr(pd, "wide"))) attr(pd, "wide") <- tw
     pd
   }
-  # v2.52.0: said once: panels fitted to a column whose slanted names need more than the panels can give up
-  say_wider_than_column <- function(column_mm, g) guard_notify("fit_names", sprintf(
-    "The sample names leave too little room for the panels in a column of %s mm, so the figure is %s mm wide. Shorter display names or fewer panels in a row bring it back to the column.",
-    format(round(column_mm, 1), trim = TRUE), format(round(attr(g, "size_mm")[1], 1), trim = TRUE)), "message")
+  # v2.52.0: said once: a figure of panels with the samples' names on their axis, fitted to a column, is wider than it, and
+  # one of its panels has room for its names
+  say_wider_than_column <- function(column_mm, g, panels) {
+    wide <- attr(g, "size_mm")[1]
+    if (!isTRUE(wide > column_mm + 0.1) || !any(vapply(panels, function(z) sum(attr(z, "overhang_mm") %||% 0) > 0.05, NA))) return(invisible(NULL))
+    guard_notify("fit_names", sprintf(
+      "The sample names leave too little room for the panels in a column of %s mm, so the figure is %s mm wide. Shorter display names or fewer panels in a row bring it back to the column.",
+      format(round(column_mm, 1), trim = TRUE), format(round(wide, 1), trim = TRUE)), "message")
+  }
   # the size (mm) each of these panels is drawn at in the figure (panel_composite())
   main_panel_mm <- function(plots) {
     n <- length(plots)
@@ -23750,6 +23760,9 @@ server <- function(input, output, session) {
     v <- if ("tick_pt" %in% afig_caps(type)) afig_num(afig_cfg_get(type)$tick_pt) else NA_real_
     if (is.finite(v)) max(4, min(48, v)) else nin("axis_text_font_size", 7)
   }
+  # v2.52.0: the width (mm) each of n names has under a panel. One name under a small fitted panel (attr "fitted") may be as
+  # wide as the panel: there is none beside it
+  name_slot_mm <- function(panel_w_mm, n) if (n == 1L && isTRUE(attr(panel_w_mm, "fitted"))) as.numeric(panel_w_mm) + 1 else as.numeric(panel_w_mm) / (n + 0.2)
   auc_split_cell_mm <- function(n, type = "auc") {     # the width of one panel's plotting area
     fnc <- suppressWarnings(as.numeric(input$facet_ncol)); nc <- if (length(fnc) == 1L && is.finite(fnc) && fnc >= 1) min(as.integer(fnc), n) else ggplot2::wrap_dims(n)[2]
     nr <- ceiling(n / nc)
@@ -23759,7 +23772,7 @@ server <- function(input, output, session) {
     if (square_boxes()) pd <- rep(min(pd), 2)
     # v2.52.0: about the size the column leaves beside the axes (the names were laid out for a panel of its own size, and
     # lay on each other under the smaller ones of a column)
-    if (startsWith(fsm, "fit_") && n >= 2L) { cl <- fit_column_mm(); pd <- fit_panel_size(cl[1], cl[2], d, c(nc, nr) * (5 + 10 * afig_tick_pt(type) / 8), nc, nr) }
+    if (startsWith(fsm, "fit_") && n >= 2L) { cl <- fit_column_mm(); return(structure(fit_panel_size(cl[1], cl[2], d, c(nc, nr) * (5 + 10 * afig_tick_pt(type) / 8), nc, nr)[1], fitted = TRUE)) }
     pd[1]
   }
   # the size (mm) a panel of the split figure is drawn at in the figure (panel_composite(kind = type))

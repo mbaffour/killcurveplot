@@ -12,8 +12,9 @@ metric summary drawn in panels.**
   the name needs; the panel keeps its size. Of panels in a row only the first needs the room: the names of the others run
   under the panel on their left. Where the width is set, the panels give up the room instead: the AUC figure on the
   locked journal page keeps the page's size (the blank beside a square panel is used first), and panels fitted to a
-  journal column keep the column's width, down to 60 % of the size they have without the room. Names that need more than
-  that make the figure wider than the column, and a notice says so. A figure whose names end clear of its edge is as it
+  journal column keep the column's width. Such a panel gives up to 40 % of the size it has without the room, but never
+  goes under 10 mm, nor so narrow that slanted names which stood apart lie on each other. Names that need more than that
+  make the figure wider than the column, and a notice says so. A figure whose names end clear of its edge is as it
   was; one whose first name ended within about a millimetre of it is up to 2 mm wider, or its panel stands that much
   further right on the journal page. (With *fit the export size* the figure cannot grow and the name can still be cut.)
 - **Fixed: names lying over each other under small panels.** The names under the AUC figure and the metric summary in
@@ -32,9 +33,10 @@ metric summary drawn in panels.**
   a legend underneath kept its one or two rows however long they were; it now takes the rows the page's width holds, and
   the downloaded key has the same rows.
 - **The AUC figure's journal page.** When whole names and the key leave the panel less than 40 % of its set width or
-  height, or so narrow that names which stood apart would lie on each other, the page is given up: the figure is drawn
-  larger than the page with its panel at full size, and the notice says so. The 40 % was the rule for a square panel and
-  now holds for one that is not square too. The key is not taken off to make room for the names.
+  height, the page is given up: the figure is drawn larger than the page with its panel at full size, and the notice says
+  so. This was the rule for a square panel and now holds for one that is not square too; that one also gives the page up
+  rather than get so narrow that names which stood apart lie on each other. The key is not taken off to make room for the
+  names, and the notice that a key was moved off the page is given only when it was.
 - **Fixed: empty rows under a key.** A key that no number of rows could make short enough, such as one with a long legend
   title beside its names, was given sixteen rows, most of them empty (5 cm of blank paper). It now takes at most one row
   for each name, and no more rows than make it shorter.
@@ -62,12 +64,12 @@ each key before (more than none) and after (none), also in the drawn picture and
 the keys are measured at against the size the panels are drawn at, the downloaded key against the key on the panel, the
 legend text, and what must not change. The rule for a panel with no clear place is checked on panels marked by hand: no
 data with four samples or fewer was found that leaves a key no clear place in a panel of the usual size.
-`tests/test_v252_real_figures.R` (34 checks) draws the real figures with long names (alone, on the locked page, fitted to
+`tests/test_v252_real_figures.R` (36 checks) draws the real figures with long names (alone, on the locked page, fitted to
 a column, at the size of the export, with the legend underneath, above and beside) and looks at the picture's edges for
 anything cut off; it also covers what must stay as it was, keys in two columns in every style and the click on a wrapped
-name. `tests/test_v252_fitted_panels.R` (14 checks) draws panels fitted to a journal column with short and long names:
-the figure as wide as the column, no name cut, covered or over another, the panels' smallest size, and the notice when
-the names need more than the column.
+name. `tests/test_v252_fitted_panels.R` (22 checks) draws panels fitted to a journal column with short and long names,
+one name or several under a panel: the figure as wide as the column, no name cut, covered or over another, the panels'
+smallest size, and the notice when the names need more than the column.
 
 Every figure of the five demo data sets was also exported from v2.51.0 and from this version in six set-ups (as it opens,
 in panels, after the journal preset, with the legend underneath, with it beside the panel, at the size of the export):
