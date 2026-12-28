@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.52.1 — 2026-12-28
+
+**Click a sample's name in a panel of the AUC figure or the metric summary and edit it for that panel.**
+
+- **Fixed: the editor was about the wrong colour.** With a legend in each panel, a sample can have its own colour, marker
+  or name in one panel. The main figure's names open that panel's settings. In the AUC figure and the metric summary the
+  same click showed the sample's colour in all figures, and a change of colour changed it in every one. It now shows
+  what this panel draws and changes this panel only, in both figures. This holds for names under a panel, slanted or
+  not, on its left, and in its key on any side.
+- **Fixed: a name given to a sample in one panel only could not be clicked in these two figures.**
+- **Fixed: a name that stands on two lines on the axis could not be clicked** (metric summary, time to threshold and AUC
+  figure, in panels or not).
+- **Fixed: with one legend for all the panels, these two figures still used the colours and names set for single
+  panels**, which the main figure does not draw then and whose boxes are off the page. They now look like the main figure.
+  So do a panel of the main figure on its own (download, ZIP, animation, composed figure) and the copied data, which used
+  the panel's own look when the figure did not (also *one panel per group* in a composed figure while the main figure is not
+  split). The settings are kept and are back with a legend in each panel.
+- The notice about a figure wider than its journal column blamed the sample names alone. When keys beside the panels take
+  the room too, it says so and what helps.
+
 ## v2.52.0 — 2026-12-27
 
 **Sample names and legends no longer cut off at the figure's edge; keys clear of the marks in the AUC figure and the

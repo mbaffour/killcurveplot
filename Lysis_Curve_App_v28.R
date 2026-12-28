@@ -331,7 +331,7 @@ kc_with_measure_device <- function(expr) {
 # Single source of truth for the app version. Used in the HTML report footer
 # and the saved-settings JSON so a bundle/session can be tied back to the code
 # that produced it (audit KC-8: the settings JSON used to hardcode "2.5").
-APP_VERSION <- "2.52.0"
+APP_VERSION <- "2.52.1"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -11697,34 +11697,40 @@ ui <- fluidPage(lang = "en",
          // v2.50.1: a name wrapped onto lines in a key (v2.49.0) is that sample too. Lines one under the other that start
          // at one place and read, joined, as a sample's name are marked as that sample: a click opens its editor and the
          // key they are in can be dragged (a key with a wrapped name had no handle).
-         function kcMarkWrapped(host, ss) {
+         // v2.52.1: look (the analysis figure): the panel a text is in and the samples it can name there, {g, ss}. The lines of
+         // one name are in one panel, and on an axis they are centred under the panel or end at it on its left.
+         function kcMarkWrapped(host, ss, look) {
            var loose = [];
            function norm(s) { return String(s || '').replace(/\\s+/g, ' ').trim(); }
            host.querySelectorAll('svg text').forEach(function(t) {
              var kc = t.getAttribute('data-kc'); if (kc && kc !== 'sample') return;
              var s = norm(t.textContent), b; if (!s) return;
              try { b = t.getBBox(); } catch (e) { return; }
-             if (b.width > 0) loose.push({t: t, s: s, b: b, known: !!kc});   // known: a line that reads as a (shorter) sample's name on its own
+             if (b.width > 0) loose.push({t: t, s: s, b: b, known: !!kc, at: look ? look(t) : {g: -1, ss: ss}});   // known: a line that reads as a (shorter) sample's name on its own
            });
            if (loose.length < 2 || !loose.some(function(o) { return !o.known; })) return;
-           var names = ss.map(function(o) { return norm(o.name); });
-           loose.sort(function(a, b) { return Math.abs(a.b.x - b.b.x) > 0.5 ? a.b.x - b.b.x : a.b.y - b.b.y; });
-           for (var i = 0; i < loose.length - 1; i++) {
-             var run = [loose[i]], joined = loose[i].s;
-             for (var j = i + 1; j < loose.length && run.length < 6; j++) {
-               var last = run[run.length - 1], q = loose[j];
-               if (Math.abs(q.b.x - loose[i].b.x) > 0.5 || q.b.y <= last.b.y || q.b.y - last.b.y > 1.8 * last.b.height) break;
-               run.push(q); joined += ' ' + q.s;
-               var hit = names.indexOf(joined);
-               if (hit < 0 || !run.some(function(o) { return !o.known; })) continue;   // whole names one under the other are not one name
-               run.forEach(function(o, li) {
-                 o.t.setAttribute('data-kc', 'sample'); if (ss[hit].id) o.t.setAttribute('data-kc-id', ss[hit].id);
-                 if (li > 0) o.t.setAttribute('data-kc-more', '1');          // a further line of the same entry
-                 o.t.classList.add('kc-ed'); o.t.setAttribute('aria-label', 'Click to edit ' + ss[hit].name);
-               });
-               i = j; break;
+           (look ? [0, 0.5, 1] : [0]).forEach(function(al) {
+             function ax(o) { return o.b.x + al * o.b.width; }
+             var L = loose.filter(function(o) { return !o.done; });
+             L.sort(function(a, b) { return a.at.g !== b.at.g ? a.at.g - b.at.g : Math.abs(ax(a) - ax(b)) > 0.5 ? ax(a) - ax(b) : a.b.y - b.b.y; });
+             for (var i = 0; i < L.length - 1; i++) {
+               var run = [L[i]], joined = L[i].s;
+               for (var j = i + 1; j < L.length && run.length < 6; j++) {
+                 var last = run[run.length - 1], q = L[j];
+                 if (q.at.g !== L[i].at.g || Math.abs(ax(q) - ax(L[i])) > 0.5 || q.b.y <= last.b.y || q.b.y - last.b.y > 1.8 * last.b.height) break;
+                 run.push(q); joined += ' ' + q.s;
+                 var hit = L[i].at.ss.filter(function(o) { return norm(o.name) === joined; })[0];
+                 if (!hit || !run.some(function(o) { return !o.known; })) continue;   // whole names one under the other are not one name
+                 run.forEach(function(o, li) {
+                   o.done = true;
+                   o.t.setAttribute('data-kc', 'sample'); if (hit.id) o.t.setAttribute('data-kc-id', hit.id);
+                   if (li > 0) o.t.setAttribute('data-kc-more', '1');          // a further line of the same entry
+                   o.t.classList.add('kc-ed'); o.t.setAttribute('aria-label', 'Click to edit ' + hit.name);
+                 });
+                 i = j; break;
+               }
              }
-           }
+           });
          }
          // v2.34.0: the analysis figure (#analysis_plot_svg). Its title and axis titles are matched to the plain text in
          // #kc_afig_data row by row (a subscript's pieces are one title) and write to that figure's own boxes; the sample
@@ -11738,7 +11744,22 @@ ui <- fluidPage(lang = "en",
          function kcMarkAfig() {
            var host = document.getElementById('analysis_plot_svg'); if (!host) return;
            var data = kcAfigData(), svg = host.querySelector('svg'); if (!data || !svg) return;
-           var ids = data.ids || {}, ss = kcSamples(), P = null, vbb = svg.viewBox && svg.viewBox.baseVal;
+           // v2.52.1: this runs again on the same figure (page idle, tab shown, resize): what the last run marked is not read as given
+           svg.querySelectorAll('text').forEach(function(t) {
+             ['data-kc', 'data-kc-id', 'data-kc-more', 'data-kc-axis', 'data-kc-panel', 'aria-label'].forEach(function(a) { t.removeAttribute(a); });
+             t.classList.remove('kc-ed');
+           });
+           var ids = data.ids || {}, ss = kcSamples(), P = null, vbb = svg.viewBox && svg.viewBox.baseVal, inPanel = kcTextPanels(svg, vbb, data.panels || []);
+           // the samples a text can name: in a panel the samples of that panel, under the names they have there
+           function look(t) {
+             var q = inPanel(t); if (!q) return {g: -1, ss: ss};
+             var p = data.panels[q.i], own = p.names || [];
+             var here = ss.filter(function(o) { return (p.samples || []).indexOf(o.id) >= 0; });
+             function renamed(o) { return own.some(function(n) { return n.id === o.id; }); }
+             // a sample with a name of its own here is last under its other name: the panel's title can still be that one
+             return {g: q.i, ss: own.map(function(n) { return {name: String(n.name || '').trim(), id: n.id}; }).concat(
+               here.filter(function(o) { return !renamed(o); }), here.filter(renamed))};
+           }
            if (vbb && vbb.width) {
              var A = vbb.width * vbb.height;
              kcRects(svg).forEach(function(q) { var a = q.w * q.h; if (a < 0.98 * A && (!P || a > P.w * P.h)) P = q; });
@@ -11749,7 +11770,7 @@ ui <- fluidPage(lang = "en",
              t.classList.add('kc-ed'); t.setAttribute('aria-label', 'Click to edit ' + label);
            }
            function box(t) { try { var b = t.getBBox(); return b.width > 0 ? b : null; } catch (e) { return null; } }
-           function onAxis(b) {      // a name beside (flipped) or just under the panel: a name on the axis, not in the key
+           function onAxis(b, P) {      // a name beside (flipped) or just under the panel: a name on the axis, not in the key
              if (!P || !b) return false;
              if (data.flipped) return b.x+b.width<=P.x+0.5 && b.x+b.width>=P.x-0.15*P.w && b.y+b.height/2>=P.y && b.y+b.height/2<=P.y+P.h;
              return b.y >= P.y + P.h - 0.5 && b.y <= P.y + P.h + 0.16 * P.h && b.x + b.width / 2 >= P.x && b.x + b.width / 2 <= P.x + P.w;
@@ -11757,11 +11778,11 @@ ui <- fluidPage(lang = "en",
            var rest = [];
            svg.querySelectorAll('text').forEach(function(t) {
              if (/rotate\\(-90/.test(t.getAttribute('transform') || '')) { if (data.ylab && ids.ylab) tag(t, ids.ylab, null, 'the y-axis title'); return; }
-             var s = (t.textContent || '').trim(), i, b;
-             for (i = 0; i < ss.length; i++) if (s && ss[i].name === s) {
-               tag(t, 'sample', ss[i].id, s); b = box(t);
+             var s = (t.textContent || '').trim(), i, b, may = look(t).ss;
+             for (i = 0; i < may.length; i++) if (s && may[i].name === s) {
+               tag(t, 'sample', may[i].id, s); b = box(t);
                t.removeAttribute('data-kc-axis');
-               if (onAxis(b)) t.setAttribute('data-kc-axis', '1');
+               if (onAxis(b, P)) t.setAttribute('data-kc-axis', '1');
                return;
              }
              b = box(t); if (b) rest.push({t: t, b: b});
@@ -11791,8 +11812,28 @@ ui <- fluidPage(lang = "en",
              }
            });
            // v2.52.0: a name wrapped onto lines in a panel's key opens its sample too, as on the main figure (v2.50.1)
-           kcMarkWrapped(host, ss);
-           svg.querySelectorAll('text[data-kc=sample]').forEach(function(t) { if (onAxis(box(t))) t.setAttribute('data-kc-axis', '1'); });
+           kcMarkWrapped(host, ss, look);
+           svg.querySelectorAll('text[data-kc=sample]').forEach(function(t) {
+             var q = inPanel(t);
+             if (onAxis(box(t), q ? q.box : P)) t.setAttribute('data-kc-axis', '1'); else if (q) t.removeAttribute('data-kc-axis');
+             if (q) t.setAttribute('data-kc-panel', data.panels[q.i].name); else t.removeAttribute('data-kc-panel');
+           });
+         }
+         // v2.52.1: which panel each text of an analysis figure in panels belongs to: the panel whose plotting area was drawn
+         // last before it (a panel is drawn whole, area first, before the next one starts). So it holds for slanted names,
+         // names on the left and a key on any side, where the nearest panel can be the wrong one.
+         function kcTextPanels(svg, vb, list) {
+           if (!list.length || !vb || !vb.width) return function() { return null; };
+           var boxes = kcMeasuredBoxes(svg, vb, list.length), texts = [], at = [], cur = -1;
+           if (!boxes.length) boxes = kcPanelAreas(svg, vb) || [];
+           if (boxes.length !== list.length) return function() { return null; };
+           svg.querySelectorAll('rect, text').forEach(function(e) {
+             if (String(e.tagName).toLowerCase() === 'text') { texts.push(e); at.push(cur); return; }
+             if (e.closest('clipPath')) return;
+             var q = ['x', 'y', 'width', 'height'].map(function(k) { return parseFloat(e.getAttribute(k)) || 0; });
+             boxes.forEach(function(b, i) { if (Math.abs(b.x - q[0]) < 0.1 && Math.abs(b.y - q[1]) < 0.1 && Math.abs(b.w - q[2]) < 0.1 && Math.abs(b.h - q[3]) < 0.1) cur = i; });
+           });
+           return function(t) { var i = at[texts.indexOf(t)]; return i >= 0 ? {i: i, box: boxes[i]} : null; };
          }
          // the text the box shows when it is blank (automatic): what the figure draws
          function kcAfigCur(kind) {
@@ -15536,7 +15577,7 @@ server <- function(input, output, session) {
     # v2.37.0: a name drawn with its line and marker needs the key's width (and 1 mm) more room on its left
     km <- if (!isTRUE(input$float_with_key)) 0 else (key_mm %||% float_kw_seen[[float_kw_slot(panel)]] %||% float_key_mm_est(samples)) + 1
     # v2.44.2: in a panel, the name as that panel draws it (a name of its own there is often longer)
-    pn_lab <- if (is.null(panel)) list() else tryCatch(lapply(panel_smp_get(panel, samples), `[[`, "name"), error = function(e) list())
+    pn_lab <- if (is.null(panel)) list() else tryCatch(lapply(panel_smp_drawn(panel, samples), `[[`, "name"), error = function(e) list())
     for (vn in samples) {
       k <- if (is.null(panel)) vn else float_pkey(panel, vn)
       if (!is.null(st[[k]])) out[[vn]] <- st[[k]]
@@ -15776,7 +15817,7 @@ server <- function(input, output, session) {
     lapply(setNames(gm$levels, gm$levels), function(g) {
       gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
       aes_g <- apply_panel_samples(list(shapes = aes_v$shapes[gs], colors = aes_v$colors[gs], line_types = aes_v$line_types[gs],
-                                        leg_labels = aes_v$leg_labels[gs], filled_map = aes_v$filled_map[gs]), panel_smp_get(g, gs))
+                                        leg_labels = aes_v$leg_labels[gs], filled_map = aes_v$filled_map[gs]), panel_smp_drawn(g, gs))
       list(samples = gs, labels = aes_g$leg_labels)
     })
   }
@@ -19094,6 +19135,9 @@ server <- function(input, output, session) {
     }
     out
   }
+  # v2.52.1: what a figure draws of it: with one legend for all the panels every sample looks as it does everywhere, and the
+  # boxes that set a panel's own look are off the page (a panel alone and the copied data had it all the same)
+  panel_smp_drawn <- function(g, samples) if (panel_legend_mode()) panel_smp_get(g, samples) else list()
   panel_smp_all <- function(g) {
     sm <- sel_samples(); if (!length(sm)) return(list())
     st <- rv$panel_cfg[[pkey(g)]]$samples %||% list()
@@ -20414,7 +20458,7 @@ server <- function(input, output, session) {
       gs    <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
       aes_g <- list(shapes = aes_v$shapes[gs], colors = aes_v$colors[gs], line_types = aes_v$line_types[gs],
                     leg_labels = aes_v$leg_labels[gs], filled_map = aes_v$filled_map[gs])   # no groups: a plain panel
-      aes_g <- apply_panel_samples(aes_g, panel_smp_get(g, gs))            # v2.26.0: the samples' styles in this panel
+      aes_g <- apply_panel_samples(aes_g, panel_smp_drawn(g, gs))            # v2.26.0: the samples' styles in this panel
       tryCatch({ pg <- if (is.null(frame)) build_plot(pd[pd$variable %in% gs, , drop = FALSE], gs, aes_g, facets = FALSE, panel_inside = TRUE, panel = g) + labs(tag = NULL)   # (the set's letter goes on the set)
                        else frame_panel_plot(pd, g, gs, aes_g, frame)
                  if (show_names) pg <- pg + labs(title = text_label(g))
@@ -21122,6 +21166,12 @@ server <- function(input, output, session) {
     if (is.null(sv)) return(p(class = "kc-qe-note", "Figure too large for on-canvas editing; untick 'Edit labels on the figure' to see the preview."))
     p0 <- tryCatch(generate_analysis_plot(ty), error = function(e) NULL)
     cd <- if (inherits(p0, "ggplot") && !is_placeholder_plot(p0)) tryCatch(afig_click_data(ty, p0), error = function(e) NULL) else NULL
+    # v2.52.1: a figure in the main figure's panels, a legend in each: the panels, so that a name opens its sample's editor
+    # for the panel it is in (the one the main figure has), and the names given to samples in one panel only
+    if (!is.null(cd) && isTRUE(attr(p0, "kc_auc_split")) && panel_legend_mode()) cd$panels <- tryCatch({
+      si <- auc_split_info(ty); pl <- panel_legend_layout()$panels; names(pl) <- vapply(pl, `[[`, "", "name")
+      mp <- panel_membership_now(si$samples, resolve_aesthetics_drawn(si$samples), min_panels = 2L)$map
+      unname(lapply(si$levels, function(g) list(name = g, names = pl[[g]]$names, samples = I(safe_id(si$samples[vapply(si$samples, function(x) g %in% mp[[x]], NA)]))))) }, error = function(e) NULL)
     # the key can be dragged when it lists the samples (not a colour bar) and the figure is one panel
     pll <- if (!is.null(cd) && isTRUE(cd$legend) && !isTRUE(cd$faceted) && !(ty %in% c("heatmap", "phenotype_heatmap")) && !isTRUE(attr(p0, "kc_auc_split")))
       list(panels = list(list(name = ty, pos = { lp <- afig_text(afig_cfg_get(ty)$legend); if (nzchar(lp)) lp else sel1("legend_position", "right") })))
@@ -23453,8 +23503,12 @@ server <- function(input, output, session) {
   say_wider_than_column <- function(column_mm, g, panels) {
     wide <- attr(g, "size_mm")[1]
     if (!isTRUE(wide > column_mm + 0.1) || !any(vapply(panels, function(z) sum(attr(z, "overhang_mm") %||% 0) > 0.05, NA))) return(invisible(NULL))
+    # v2.52.1: keys beside the panels take their room from the column too: the notice named the sample names alone
+    keys <- any(vapply(panels, function(z) { i <- which(z$layout$name %in% c("guide-box-right", "guide-box-left"))
+      length(i) > 0L && any(vapply(z$grobs[i], function(x) !inherits(x, "zeroGrob"), NA)) }, NA))
     guard_notify("fit_names", sprintf(
-      "The sample names leave too little room for the panels in a column of %s mm, so the figure is %s mm wide. Shorter display names or fewer panels in a row bring it back to the column.",
+      if (keys) "The sample names and the keys beside the panels leave too little room for the panels in a column of %s mm, so the figure is %s mm wide. Keys inside the panels, shorter display names or fewer panels in a row bring it back to the column."
+      else "The sample names leave too little room for the panels in a column of %s mm, so the figure is %s mm wide. Shorter display names or fewer panels in a row bring it back to the column.",
       format(round(column_mm, 1), trim = TRUE), format(round(wide, 1), trim = TRUE)), "message")
   }
   # the size (mm) each of these panels is drawn at in the figure (panel_composite())
@@ -23799,7 +23853,7 @@ server <- function(input, output, session) {
     one <- function(g, orient_over = NULL, y_share = NULL, draft = FALSE) {
       gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
       if (!length(gs)) return(NULL)
-      aes_g <- apply_panel_samples(part(m$aes, gs), panel_smp_get(g, gs))   # the samples' names and colours in this panel
+      aes_g <- apply_panel_samples(part(m$aes, gs), panel_smp_drawn(g, gs))   # the samples' names and colours in this panel
       tryCatch(build_analysis_plot(type, samples = gs, aes_over = aes_g, panel = g, panel_w_mm = w, y_share = y_share, orient_over = orient_over, draft = draft),
                error = function(e) NULL)
     }
@@ -26897,7 +26951,7 @@ server <- function(input, output, session) {
     do.call(rbind, lapply(lv, function(g) {
       gs <- samps[vapply(samps, function(x) g %in% gm$map[[x]], NA)]
       lab <- apply_panel_samples(list(leg_labels = aes_v$leg_labels[gs], colors = aes_v$colors[gs], shapes = aes_v$shapes[gs],
-                                      line_types = aes_v$line_types[gs], filled_map = aes_v$filled_map[gs]), panel_smp_get(g, gs))$leg_labels
+                                      line_types = aes_v$line_types[gs], filled_map = aes_v$filled_map[gs]), panel_smp_drawn(g, gs))$leg_labels
       curve_data_table(gs, lab, if (length(lv) > 1L || !identical(target, "whole")) g)
     }))
   }

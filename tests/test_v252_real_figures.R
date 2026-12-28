@@ -262,14 +262,14 @@ js_fun <- function(name) {
     if (seen && depth == 0L) return(paste(ch[seq_len(i)], collapse = "")) }
   NULL
 }
-mark <- js_fun("kcMarkAfig"); wrapped <- js_fun("kcMarkWrapped"); norm <- js_fun("kcNorm")
-check("the analysis figure marks the lines of a wrapped name after the names and titles", !is.null(mark) && grepl("kcMarkWrapped(host, ss);", mark, fixed = TRUE) &&
-        regexpr("want.push", mark, fixed = TRUE) < regexpr("kcMarkWrapped(host, ss);", mark, fixed = TRUE))
+mark <- js_fun("kcMarkAfig"); wrapped <- js_fun("kcMarkWrapped"); norm <- js_fun("kcNorm"); in_panels <- js_fun("kcTextPanels")   # (v2.52.1)
+check("the analysis figure marks the lines of a wrapped name after the names and titles", !is.null(mark) && grepl("kcMarkWrapped(host, ss, look);", mark, fixed = TRUE) &&
+        regexpr("want.push", mark, fixed = TRUE) < regexpr("kcMarkWrapped(host, ss, look);", mark, fixed = TRUE))
 node <- Sys.which("node"); if (!nzchar(node) && file.exists(path.expand("~/.local/bin/node"))) node <- path.expand("~/.local/bin/node")
 if (!nzchar(node) || is.null(mark) || is.null(wrapped) || is.null(norm)) cat("SKIP: node is not installed: the page function is not run (3 checks)\n") else {
-  js <- c(norm, wrapped, mark, '
+  js <- c(norm, wrapped, in_panels, mark, '
 function E(s, x, y, w, h) { var a = {}; return {textContent: s, a: a, getAttribute: function(k) { return a[k] === undefined ? null : a[k]; }, hasAttribute: function(k) { return a[k] !== undefined; },
-  setAttribute: function(k, v) { a[k] = v; }, removeAttribute: function(k) { delete a[k]; }, classList: {add: function() {}}, getBBox: function() { return {x: x, y: y, width: w, height: h}; }}; }
+  setAttribute: function(k, v) { a[k] = v; }, removeAttribute: function(k) { delete a[k]; }, classList: {add: function() {}, remove: function() {}}, getBBox: function() { return {x: x, y: y, width: w, height: h}; }}; }
 // one panel (200 x 200 at 120, 10) with its names on the left, the first wrapped on the axis too; the key inside it
 var els = [E("Uninfected culture,",20,30,90,9), E("no phage added",45,40,65,9), E("Phage X",75,80,35,9), E("Uninfected culture,",160,100,90,9), E("no phage added",160,110,65,9), E("Phage X",160,125,35,9), E("AUC (min)",190,225,60,11)];
 var svg = {viewBox: {baseVal: {width: 330, height: 240}}, querySelectorAll: function(q) { return q === "text" ? els : els.filter(function(e) { return e.a["data-kc"] === "sample"; }); }};
